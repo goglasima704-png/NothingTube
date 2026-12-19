@@ -1,0 +1,126 @@
+package com.nothingtube.app.ui.theme
+
+import android.app.Activity
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import com.nothingtube.app.data.AppSettings
+
+object NothingColors {
+    var isLightTheme by mutableStateOf(false)
+
+    val Black: Color get() = if (isLightTheme) Color(0xFFF5F5F7) else Color(0xFF000000)
+    val Surface: Color get() = if (isLightTheme) Color(0xFFFFFFFF) else Color(0xFF0E0E10)
+    val SurfaceElevated: Color get() = if (isLightTheme) Color(0xFFECECF1) else Color(0xFF161619)
+    val Border: Color get() = if (isLightTheme) Color(0xFFDADAE2) else Color(0xFF26262C)
+    val BorderSubtle: Color get() = if (isLightTheme) Color(0xFFE6E6EC) else Color(0xFF1C1C22)
+    val White: Color get() = if (isLightTheme) Color(0xFF111114) else Color(0xFFFFFFFF)
+    val TextPrimary: Color get() = if (isLightTheme) Color(0xFF111114) else Color(0xFFFFFFFF)
+    val TextSecondary: Color get() = if (isLightTheme) Color(0xFF555562) else Color(0xFF9A9AA6)
+    val TextMuted: Color get() = if (isLightTheme) Color(0xFF828290) else Color(0xFF6B6B76)
+    val Red: Color = Color(0xFFD71921)
+    val RedGlow: Color = Color(0x33D71921)
+    val DotGrid: Color get() = if (isLightTheme) Color(0x18111114) else Color(0x22FFFFFF)
+}
+
+val NothingTypography = Typography(
+    displayLarge = TextStyle(
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.Bold,
+        fontSize = 26.sp,
+        letterSpacing = 1.6.sp
+    ),
+    titleLarge = TextStyle(
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.Bold,
+        fontSize = 18.sp,
+        letterSpacing = 1.2.sp
+    ),
+    titleMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 16.sp
+    ),
+    bodyMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Normal,
+        fontSize = 14.sp
+    ),
+    labelSmall = TextStyle(
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.Bold,
+        fontSize = 10.sp,
+        letterSpacing = 1.2.sp
+    )
+)
+
+@Composable
+fun NothingTubeTheme(content: @Composable () -> Unit) {
+    val themeMode by AppSettings.themeMode.collectAsState()
+    val systemDark = isSystemInDarkTheme()
+    val useDark = when (themeMode) {
+        "dark" -> true
+        "light" -> false
+        else -> systemDark
+    }
+    NothingColors.isLightTheme = !useDark
+
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window
+            if (window != null) {
+                val controller = WindowCompat.getInsetsController(window, view)
+                controller.isAppearanceLightStatusBars = !useDark
+                controller.isAppearanceLightNavigationBars = !useDark
+            }
+        }
+    }
+
+    val scheme = if (useDark) {
+        darkColorScheme(
+            primary = NothingColors.Red,
+            onPrimary = Color.White,
+            background = Color(0xFF000000),
+            onBackground = Color.White,
+            surface = Color(0xFF0E0E10),
+            onSurface = Color.White,
+            surfaceVariant = Color(0xFF161619),
+            onSurfaceVariant = Color(0xFF9A9AA6),
+            outline = Color(0xFF26262C)
+        )
+    } else {
+        lightColorScheme(
+            primary = NothingColors.Red,
+            onPrimary = Color.White,
+            background = Color(0xFFF5F5F7),
+            onBackground = Color(0xFF111114),
+            surface = Color(0xFFFFFFFF),
+            onSurface = Color(0xFF111114),
+            surfaceVariant = Color(0xFFECECF1),
+            onSurfaceVariant = Color(0xFF555562),
+            outline = Color(0xFFDADAE2)
+        )
+    }
+
+    MaterialTheme(
+        colorScheme = scheme,
+        typography = NothingTypography,
+        content = content
+    )
+}

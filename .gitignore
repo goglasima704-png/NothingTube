@@ -1,0 +1,16 @@
+.gradle/
+.idea/
+build/
+app/build/
+captures/
+local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+*.jks
+*.keystore
+.patcher_backups/
+Patcher.java
+Patcher.class

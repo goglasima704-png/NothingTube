@@ -1,0 +1,131 @@
+package com.nothingtube.app.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+
+object UserLibraryManager {
+    private const val PREFS_NAME = "nothingtube_user_library_v1"
+    private const val KEY_WATCH_LATER = "watch_later_json"
+    private const val KEY_LIKED = "liked_videos_json"
+    private const val MAX_ITEMS = 250
+
+    @Volatile
+    private var prefs: SharedPreferences? = null
+
+    private val _watchLater = MutableStateFlow<List<VideoCardItem>>(emptyList())
+    val watchLater: StateFlow<List<VideoCardItem>> = _watchLater.asStateFlow()
+
+    private val _likedVideos = MutableStateFlow<List<VideoCardItem>>(emptyList())
+    val likedVideos: StateFlow<List<VideoCardItem>> = _likedVideos.asStateFlow()
+
+    fun init(context: Context) {
+        if (prefs != null) return
+        val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs = sp
+        _watchLater.value = decodeList(sp.getString(KEY_WATCH_LATER, null))
+        _likedVideos.value = decodeList(sp.getString(KEY_LIKED, null))
+    }
+
+    fun isInWatchLater(videoUrl: String): Boolean {
+        val key = WatchHistoryManager.canonicalKey(videoUrl)
+        return _watchLater.value.any { WatchHistoryManager.canonicalKey(it.url) == key }
+    }
+
+    fun toggleWatchLater(video: VideoCardItem): Boolean {
+        val key = WatchHistoryManager.canonicalKey(video.url)
+        val current = _watchLater.value
+        val exists = current.any { WatchHistoryManager.canonicalKey(it.url) == key }
+        val updated = if (exists) {
+            current.filterNot { WatchHistoryManager.canonicalKey(it.url) == key }
+        } else {
+            (listOf(video) + current.filterNot { WatchHistoryManager.canonicalKey(it.url) == key }).take(MAX_ITEMS)
+        }
+        _watchLater.value = updated
+        persist(KEY_WATCH_LATER, updated)
+        return !exists
+    }
+
+    fun removeFromWatchLater(videoUrl: String) {
+        val key = WatchHistoryManager.canonicalKey(videoUrl)
+        val updated = _watchLater.value.filterNot { WatchHistoryManager.canonicalKey(it.url) == key }
+        _watchLater.value = updated
+        persist(KEY_WATCH_LATER, updated)
+    }
+
+    fun setLikedVideo(video: VideoCardItem, liked: Boolean) {
+        val key = WatchHistoryManager.canonicalKey(video.url)
+        val current = _likedVideos.value
+        val updated = if (liked) {
+            (listOf(video) + current.filterNot { WatchHistoryManager.canonicalKey(it.url) == key }).take(MAX_ITEMS)
+        } else {
+            current.filterNot { WatchHistoryManager.canonicalKey(it.url) == key }
+        }
+        _likedVideos.value = updated
+        persist(KEY_LIKED, updated)
+    }
+
+    fun removeFromLiked(videoUrl: String) {
+        val key = WatchHistoryManager.canonicalKey(videoUrl)
+        val updated = _likedVideos.value.filterNot { WatchHistoryManager.canonicalKey(it.url) == key }
+        _likedVideos.value = updated
+        persist(KEY_LIKED, updated)
+    }
+
+    private fun persist(key: String, list: List<VideoCardItem>) {
+        val sp = prefs ?: return
+        val arr = JSONArray()
+        for (v in list) {
+            val o = JSONObject().apply {
+                put("id", v.id)
+                put("url", v.url)
+                put("title", v.title)
+                put("channel", v.channel)
+                put("avatarUrl", v.avatarUrl ?: "")
+                put("thumbnailUrl", v.thumbnailUrl ?: "")
+                put("durationText", v.durationText)
+                put("metaText", v.metaText)
+                put("isLive", v.isLive)
+                put("channelUrl", v.channelUrl ?: "")
+                put("isShort", v.isShort)
+            }
+            arr.put(o)
+        }
+        sp.edit().putString(key, arr.toString()).apply()
+    }
+
+    private fun decodeList(raw: String?): List<VideoCardItem> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val out = ArrayList<VideoCardItem>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val url = o.optString("url", "").trim()
+                if (url.isBlank()) continue
+                out.add(
+                    VideoCardItem(
+                        id = o.optString("id", url).ifBlank { url },
+                        url = url,
+                        title = o.optString("title", "Видео").ifBlank { "Видео" },
+                        channel = o.optString("channel", "YouTube").ifBlank { "YouTube" },
+                        avatarUrl = o.optString("avatarUrl", "").takeIf { it.isNotBlank() },
+                        thumbnailUrl = o.optString("thumbnailUrl", "").takeIf { it.isNotBlank() },
+                        durationText = o.optString("durationText", ""),
+                        metaText = o.optString("metaText", ""),
+                        isLive = o.optBoolean("isLive", false),
+                        channelUrl = o.optString("channelUrl", "").takeIf { it.isNotBlank() },
+                        isShort = o.optBoolean("isShort", false)
+                    )
+                )
+            }
+            out
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+}

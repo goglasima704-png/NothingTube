@@ -1,0 +1,527 @@
+package com.nothingtube.app.data
+
+import androidx.media3.common.MimeTypes
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URI
+import java.util.Collections
+import java.util.Locale
+
+object InnerTubeFallback {
+    private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+    private const val SAFARI_UA =
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15"
+    private const val TIZEN_UA =
+        "Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) 85.0.4183.93/6.5 TV Safari/537.36"
+    private const val VR_UA =
+        "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+
+    private data class ClientProfile(
+        val label: String,
+        val name: String,
+        val version: String,
+        val clientId: String,
+        val userAgent: String,
+        val deviceMake: String? = null,
+        val deviceModel: String? = null,
+        val osName: String? = null,
+        val osVersion: String? = null,
+        val androidSdk: Int? = null,
+        val referer: String? = null,
+        val isEmbed: Boolean = false,
+        val preferHls: Boolean = false,
+        val supportsWebAuth: Boolean = false
+    )
+
+    private val profiles = listOf(
+        ClientProfile(
+            label = "WEB_SAFARI_AUTH",
+            name = "WEB",
+            version = "2.20260901.00.00",
+            clientId = "1",
+            userAgent = SAFARI_UA,
+            referer = "https://www.youtube.com/",
+            preferHls = true,
+            supportsWebAuth = true
+        ),
+        ClientProfile(
+            label = "TV_AUTH",
+            name = "TVHTML5",
+            version = "7.20250219.14.00",
+            clientId = "7",
+            userAgent = TIZEN_UA,
+            referer = "https://www.youtube.com/tv",
+            supportsWebAuth = true
+        ),
+        ClientProfile(
+            label = "EMBED_AUTH",
+            name = "WEB_EMBEDDED_PLAYER",
+            version = "1.20260707.01.00",
+            clientId = "56",
+            userAgent = SAFARI_UA,
+            referer = "https://www.youtube-nocookie.com/",
+            isEmbed = true,
+            preferHls = true,
+            supportsWebAuth = true
+        ),
+        ClientProfile(
+            label = "VISIONOS",
+            name = "VISIONOS",
+            version = "1.02",
+            clientId = "101",
+            userAgent = SAFARI_UA,
+            deviceMake = "Apple",
+            deviceModel = "RealityDevice14,1",
+            osName = "visionOS",
+            osVersion = "2.0",
+            preferHls = true
+        ),
+        ClientProfile(
+            label = "ANDROID_VR",
+            name = "ANDROID_VR",
+            version = "1.65.10",
+            clientId = "28",
+            userAgent = VR_UA,
+            deviceMake = "Oculus",
+            deviceModel = "Quest 3",
+            osName = "Android",
+            osVersion = "12L",
+            androidSdk = 32
+        )
+    )
+
+    fun extractVideoId(videoUrl: String): String? {
+        val clean = videoUrl.trim()
+        val vMatch = Regex("[?&]v=([a-zA-Z0-9_-]{11})").find(clean)
+        if (vMatch != null) return vMatch.groupValues[1]
+        val shortMatch = Regex("(?:youtu\\.be/|/shorts/|/live/|/embed/)([a-zA-Z0-9_-]{11})").find(clean)
+        if (shortMatch != null) return shortMatch.groupValues[1]
+        return if (clean.length == 11) clean else null
+    }
+
+    fun isStreamReachable(url: String, userAgent: String, isHls: Boolean): Boolean {
+        return try {
+            val b = Request.Builder()
+                .url(url)
+                .header("User-Agent", userAgent)
+                .header("Accept", "*/*")
+                .get()
+            if (!isHls) {
+                b.header("Range", "bytes=0-1023")
+            }
+            NetworkClient.probeHttpClient.newCall(b.build()).execute().use { resp ->
+                resp.code == 200 || resp.code == 206
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    suspend fun fetchStreamDetailsFast(videoUrl: String): StreamDetails = coroutineScope {
+        val videoId = extractVideoId(videoUrl)
+            ?: throw IllegalStateException("Не удалось определить ID видео")
+
+        val activeProfiles = profiles.filter { !it.supportsWebAuth || YouTubeAuthManager.isLoggedIn() }
+        val resultChannel = Channel<StreamDetails?>(activeProfiles.size)
+        val errors = Collections.synchronizedList(ArrayList<String>())
+
+        val jobs = activeProfiles.map { profile ->
+            launch(Dispatchers.IO) {
+                try {
+                    val res = fetchSingleProfile(videoUrl, videoId, profile)
+                    resultChannel.trySend(res)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    val msg = "${profile.label}: ${t.message ?: t.javaClass.simpleName}"
+                    errors.add(msg)
+                    NetworkClient.log(msg)
+                    resultChannel.trySend(null)
+                }
+            }
+        }
+
+        try {
+            for (i in 0 until activeProfiles.size) {
+                val candidate = resultChannel.receive()
+                if (candidate != null) {
+                    jobs.forEach { it.cancel() }
+                    return@coroutineScope candidate
+                }
+            }
+        } finally {
+            jobs.forEach { it.cancel() }
+            resultChannel.close()
+        }
+
+        throw IllegalStateException(errors.firstOrNull() ?: "YouTube отклонил прямые потоки")
+    }
+
+    private fun fetchSingleProfile(videoUrl: String, videoId: String, profile: ClientProfile): StreamDetails {
+        val useAuth = profile.supportsWebAuth && YouTubeAuthManager.isLoggedIn()
+        val root = requestPlayer(videoId, profile, useAuth)
+        val playability = root.optJSONObject("playabilityStatus")
+        val status = playability?.optString("status", "") ?: ""
+        if (status != "OK") {
+            val reason = playability?.optString("reason", "")?.ifBlank { status } ?: status
+            throw IllegalStateException(reason)
+        }
+
+        val parsed = parsePlayerResponse(videoUrl, root, profile)
+        val hasHls = !parsed.hlsUrl.isNullOrBlank() && parsed.qualities.any { it.isHls }
+        if (hasHls) {
+            NetworkClient.log("${profile.label}: HLS OK (${parsed.qualities.size} кач.)")
+            return parsed
+        }
+        if (parsed.qualities.isEmpty()) {
+            throw IllegalStateException("Потоки защищены SABR/cipher")
+        }
+
+        val sample = parsed.qualities.firstOrNull { it.height in 360..1080 } ?: parsed.qualities.first()
+        val videoOk = isStreamReachable(sample.videoUrl, sample.userAgent, sample.isHls)
+        val audioOk = sample.audioUrl.isNullOrBlank() ||
+            isStreamReachable(sample.audioUrl, sample.userAgent, sample.isHls)
+        if (!videoOk || !audioOk) {
+            throw IllegalStateException("HTTP 403")
+        }
+        NetworkClient.log("${profile.label}: MP4 OK (${parsed.qualities.size} кач.)")
+        return parsed
+    }
+
+    private fun requestPlayer(videoId: String, profile: ClientProfile, useAuth: Boolean): JSONObject {
+        val clientJson = JSONObject().apply {
+            put("clientName", profile.name)
+            put("clientVersion", profile.version)
+            put("hl", "ru")
+            put("gl", "RU")
+            if (profile.deviceMake != null) put("deviceMake", profile.deviceMake)
+            if (profile.deviceModel != null) put("deviceModel", profile.deviceModel)
+            if (profile.osName != null) put("osName", profile.osName)
+            if (profile.osVersion != null) put("osVersion", profile.osVersion)
+            if (profile.androidSdk != null) put("androidSdkVersion", profile.androidSdk)
+        }
+        val contextJson = JSONObject().apply {
+            put("client", clientJson)
+            if (profile.isEmbed) {
+                put("thirdParty", JSONObject().put("embedUrl", "https://www.youtube-nocookie.com/"))
+            }
+        }
+        val payload = JSONObject().apply {
+            put("videoId", videoId)
+            put("context", contextJson)
+            put("contentCheckOk", true)
+            put("racyCheckOk", true)
+        }
+
+        val reqBuilder = Request.Builder()
+            .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+            .post(payload.toString().toRequestBody(JSON_MEDIA))
+            .header("User-Agent", profile.userAgent)
+            .header("Accept-Language", "ru-RU,ru;q=0.9")
+            .header("Content-Type", "application/json")
+            .header("Origin", "https://www.youtube.com")
+            .header("X-YouTube-Client-Name", profile.clientId)
+            .header("X-YouTube-Client-Version", profile.version)
+
+        if (!profile.referer.isNullOrBlank()) {
+            reqBuilder.header("Referer", profile.referer)
+        }
+        if (useAuth) {
+            val cookie = YouTubeAuthManager.getCookieString()
+            val hash = YouTubeAuthManager.buildSapisidHash("https://www.youtube.com")
+            if (!cookie.isNullOrBlank()) reqBuilder.header("Cookie", cookie)
+            if (!hash.isNullOrBlank()) {
+                reqBuilder.header("Authorization", hash)
+                reqBuilder.header("X-Origin", "https://www.youtube.com")
+                reqBuilder.header("X-Goog-AuthUser", "0")
+            }
+        }
+
+        NetworkClient.probeHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+            val body = resp.body?.string() ?: ""
+            if (!resp.isSuccessful || body.isBlank()) {
+                throw IllegalStateException("HTTP ${resp.code}")
+            }
+            return JSONObject(body)
+        }
+    }
+
+    private fun parsePlayerResponse(videoUrl: String, root: JSONObject, profile: ClientProfile): StreamDetails {
+        val ua = profile.userAgent
+        val videoDetails = root.optJSONObject("videoDetails")
+        val title = videoDetails?.optString("title").orEmpty().trim()
+        val author = videoDetails?.optString("author").orEmpty().trim()
+        val channelId = videoDetails?.optString("channelId").orEmpty().trim()
+        val channelUrl = if (channelId.isNotBlank()) "https://www.youtube.com/channel/$channelId" else null
+        val description = videoDetails?.optString("shortDescription").orEmpty().trim()
+        val viewCount = videoDetails?.optString("viewCount")?.toLongOrNull() ?: -1L
+        val meta = if (viewCount >= 0L) YouTubeRepository.formatViews(viewCount) else ""
+
+        val streamingData = root.optJSONObject("streamingData")
+        var verifiedHlsUrl: String? = null
+        val rawHlsUrl = streamingData?.optString("hlsManifestUrl")?.takeIf { it.isNotBlank() }
+        val qualityMap = LinkedHashMap<Int, VideoQualityOption>()
+
+        if (!rawHlsUrl.isNullOrBlank()) {
+            val hlsQualities = parseMasterHlsQualities(rawHlsUrl, ua)
+            if (hlsQualities.isNotEmpty()) {
+                verifiedHlsUrl = rawHlsUrl
+                for (hq in hlsQualities) {
+                    if (!qualityMap.containsKey(hq.height)) { qualityMap[hq.height] = hq }
+                }
+            }
+        }
+
+        if (!profile.preferHls || qualityMap.isEmpty()) {
+            val adaptive = streamingData?.optJSONArray("adaptiveFormats") ?: JSONArray()
+            val progressive = streamingData?.optJSONArray("formats") ?: JSONArray()
+
+            var bestAudioUrl: String? = null
+            var bestAudioScore = -1L
+            val videoOnlyCandidates = ArrayList<Triple<Int, Int, String>>()
+
+            for (i in 0 until adaptive.length()) {
+                val item = adaptive.optJSONObject(i) ?: continue
+                val url = item.optString("url", "")
+                if (url.isBlank()) continue
+                val mime = item.optString("mimeType", "").lowercase(Locale.US)
+                if (mime.startsWith("audio/")) {
+                    val bitrate = item.optLong("bitrate", 0L)
+                    val audioTrack = item.optJSONObject("audioTrack")
+                    val trackId = audioTrack?.optString("id", "").orEmpty().lowercase(Locale.US)
+                    val trackName = audioTrack?.optString("displayName", "").orEmpty().lowercase(Locale.US)
+                    val isDefault = audioTrack?.optBoolean("audioIsDefault", false) == true
+                    val isRussian = trackId.startsWith("ru") || trackName.contains("рус") || trackName.contains("russian")
+                    val isOriginal = trackName.contains("оригинал") || trackName.contains("original")
+                    var score = bitrate
+                    if (mime.contains("mp4") || mime.contains("mp4a")) score += 100_000_000L
+                    if (isDefault) score += 500_000_000L
+                    if (isOriginal) score += 1_000_000_000L
+                    if (isRussian) score += 5_000_000_000L
+                    if (score > bestAudioScore) {
+                        bestAudioScore = score
+                        bestAudioUrl = url
+                    }
+                } else if (mime.startsWith("video/")) {
+                    val height = item.optInt("height", 0)
+                    if (height > 0) {
+                        val codecScore = when {
+                            mime.contains("mp4") && mime.contains("avc1") -> 3
+                            mime.contains("mp4") -> 2
+                            else -> 1
+                        }
+                        videoOnlyCandidates.add(Triple(height, codecScore, url))
+                    }
+                }
+            }
+
+            if (!bestAudioUrl.isNullOrBlank()) {
+                videoOnlyCandidates
+                    .sortedWith(
+                        compareByDescending<Triple<Int, Int, String>> { it.first }
+                            .thenByDescending { it.second }
+                    )
+                    .forEach { (h, codecScore, url) ->
+                        if (!qualityMap.containsKey(h)) {
+                            qualityMap[h] = VideoQualityOption(
+                                label = if (h >= 2160) "4K" else "${h}P",
+                                height = h,
+                                videoUrl = url,
+                                audioUrl = bestAudioUrl,
+                                isVideoOnly = true,
+                                isMp4 = codecScore >= 2,
+                                isHls = false,
+                                userAgent = ua
+                            )
+                        }
+                    }
+            }
+
+            for (i in 0 until progressive.length()) {
+                val item = progressive.optJSONObject(i) ?: continue
+                val url = item.optString("url", "")
+                val height = item.optInt("height", 0)
+                if (url.isNotBlank() && height > 0 && !qualityMap.containsKey(height)) {
+                    qualityMap[height] = VideoQualityOption(
+                        label = "${height}P",
+                        height = height,
+                        videoUrl = url,
+                        audioUrl = null,
+                        isVideoOnly = false,
+                        isMp4 = true,
+                        isHls = false,
+                        userAgent = ua
+                    )
+                }
+            }
+
+            if (!bestAudioUrl.isNullOrBlank()) {
+                qualityMap[1] = VideoQualityOption(
+                    label = "АУДИО",
+                    height = 1,
+                    videoUrl = bestAudioUrl,
+                    audioUrl = null,
+                    isVideoOnly = false,
+                    isMp4 = false,
+                    isHls = false,
+                    userAgent = ua
+                )
+            }
+        }
+
+        val subtitles = ArrayList<SubtitleOption>()
+        val captionTracks = root.optJSONObject("captions")
+            ?.optJSONObject("playerCaptionsTracklistRenderer")
+            ?.optJSONArray("captionTracks")
+
+        if (captionTracks != null) {
+            val seen = HashSet<String>()
+            for (i in 0 until captionTracks.length()) {
+                val track = captionTracks.optJSONObject(i) ?: continue
+                val rawUrl = track.optString("baseUrl", "")
+                val lang = track.optString("languageCode", "")
+                if (rawUrl.isBlank() || lang.isBlank()) continue
+                val isAuto = track.optString("kind", "") == "asr"
+                if (!seen.add("${lang}_$isAuto")) continue
+
+                val nameObj = track.optJSONObject("name")
+                val simpleName = nameObj?.optString("simpleText").orEmpty()
+                    .ifBlank {
+                        nameObj?.optJSONArray("runs")?.optJSONObject(0)?.optString("text").orEmpty()
+                    }
+                    .ifBlank { lang.uppercase(Locale.US) }
+
+                val vttUrl = if (rawUrl.contains("fmt=")) rawUrl else "$rawUrl&fmt=vtt"
+                subtitles.add(
+                    SubtitleOption(
+                        label = if (isAuto) "$simpleName (АВТО)" else simpleName,
+                        languageTag = lang,
+                        url = vttUrl,
+                        mimeType = MimeTypes.TEXT_VTT,
+                        isAuto = isAuto
+                    )
+                )
+            }
+        }
+
+        val sortedSubs = subtitles.sortedWith(
+            compareBy<SubtitleOption> { it.isAuto }
+                .thenByDescending { it.languageTag.startsWith("ru", ignoreCase = true) }
+                .thenByDescending { it.languageTag.startsWith("en", ignoreCase = true) }
+        )
+
+        return StreamDetails(
+            url = videoUrl,
+            title = title,
+            channel = author,
+            avatarUrl = null,
+            metaText = meta,
+            hlsUrl = verifiedHlsUrl,
+            streamUserAgent = ua,
+            qualities = qualityMap.values.sortedByDescending { it.height },
+            subtitles = sortedSubs,
+            related = emptyList(),
+            description = description,
+            channelUrl = channelUrl
+        )
+    }
+
+    private fun parseMasterHlsQualities(masterUrl: String, ua: String): List<VideoQualityOption> {
+        return try {
+            val req = Request.Builder()
+                .url(masterUrl)
+                .header("User-Agent", ua)
+                .get()
+                .build()
+            val text = NetworkClient.probeHttpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
+            }
+            if (text.isBlank()) return emptyList()
+
+            val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            var bestAudioUrl: String? = null
+            var bestAudioScore = -1
+            for (line in lines) {
+                if (line.startsWith("#EXT-X-MEDIA:") && line.contains("TYPE=AUDIO", ignoreCase = true)) {
+                    val m = Regex("URI=\"([^\"]+)\"").find(line)
+                    val u = m?.groupValues?.get(1)
+                    if (!u.isNullOrBlank()) {
+                        val low = line.lowercase(Locale.US)
+                        var score = 0
+                        if (low.contains("language=\"ru") || low.contains("рус") || low.contains("russian")) score += 1000
+                        if (low.contains("оригинал") || low.contains("original")) score += 200
+                        if (low.contains("default=yes")) score += 100
+                        if (score > bestAudioScore) {
+                            bestAudioScore = score
+                            bestAudioUrl = resolveUrl(masterUrl, u)
+                        }
+                    }
+                }
+            }
+
+            val map = LinkedHashMap<Int, VideoQualityOption>()
+            var idx = 0
+            while (idx < lines.size) {
+                val line = lines[idx]
+                if (line.startsWith("#EXT-X-STREAM-INF:") && idx + 1 < lines.size) {
+                    val next = lines[idx + 1]
+                    if (!next.startsWith("#")) {
+                        val res = Regex("RESOLUTION=(\\d+)x(\\d+)").find(line)
+                        val w = res?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                        val h = res?.groupValues?.get(2)?.toIntOrNull() ?: 0
+                        val normH = normalizeHeight(w, h)
+                        if (normH > 0 && !map.containsKey(normH)) {
+                            val variantUrl = resolveUrl(masterUrl, next)
+                            map[normH] = VideoQualityOption(
+                                label = if (normH >= 2160) "4K" else "${normH}P",
+                                height = normH,
+                                videoUrl = variantUrl,
+                                audioUrl = bestAudioUrl,
+                                isVideoOnly = bestAudioUrl != null,
+                                isMp4 = false,
+                                isHls = true,
+                                userAgent = ua
+                            )
+                        }
+                    }
+                }
+                idx++
+            }
+            map.values.sortedByDescending { it.height }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    private fun normalizeHeight(w: Int, h: Int): Int {
+        val shortSide = minOf(w, h).takeIf { it > 0 } ?: h
+        return when {
+            shortSide >= 2000 -> 2160
+            shortSide >= 1350 -> 1440
+            shortSide >= 1000 -> 1080
+            shortSide >= 680 -> 720
+            shortSide >= 450 -> 480
+            shortSide >= 330 -> 360
+            shortSide >= 220 -> 240
+            shortSide > 0 -> 144
+            else -> 0
+        }
+    }
+
+    private fun resolveUrl(base: String, ref: String): String {
+        if (ref.startsWith("http://") || ref.startsWith("https://")) return ref
+        return try {
+            URI(base).resolve(ref).toString()
+        } catch (_: Throwable) {
+            ref
+        }
+    }
+}

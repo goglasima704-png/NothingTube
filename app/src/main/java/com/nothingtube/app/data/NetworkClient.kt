@@ -1,0 +1,116 @@
+package com.nothingtube.app.data
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
+import okhttp3.Dns
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+
+object NetworkClient {
+    const val USER_AGENT =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+    private val logBuffer = ArrayDeque<String>()
+    private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+
+    private val ipv4FirstDns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            val addresses = Dns.SYSTEM.lookup(hostname)
+            val v4 = addresses.filterIsInstance<Inet4Address>()
+            val other = addresses.filter { it !is Inet4Address }
+            return if (v4.isNotEmpty()) v4 + other else addresses
+        }
+    }
+
+    val okHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .dns(ipv4FirstDns)
+            .proxySelector(NothingDpiProxy.dynamicProxySelector)
+            .connectionPool(ConnectionPool(12, 5, TimeUnit.MINUTES))
+            .connectTimeout(7, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .writeTimeout(12, TimeUnit.SECONDS)
+            .callTimeout(16, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .addInterceptor { chain ->
+                val original = chain.request()
+                val req = if (original.header("User-Agent") == null) {
+                    original.newBuilder().header("User-Agent", USER_AGENT).build()
+                } else {
+                    original
+                }
+                chain.proceed(req)
+            }
+            .build()
+    }
+
+    val streamingHttpClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .callTimeout(0, TimeUnit.SECONDS)
+            .build()
+    }
+
+    val probeHttpClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .callTimeout(6, TimeUnit.SECONDS)
+            .build()
+    }
+
+    fun log(message: String) {
+        synchronized(logBuffer) {
+            val ts = timeFmt.format(Date())
+            logBuffer.addFirst("[$ts] $message")
+            while (logBuffer.size > 25) {
+                logBuffer.removeLast()
+            }
+        }
+    }
+
+    fun getLogs(): List<String> = synchronized(logBuffer) { logBuffer.toList() }
+
+    suspend fun runDiagnostics(): List<String> = withContext(Dispatchers.IO) {
+        val targets = listOf(
+            "youtube.com" to "https://www.youtube.com/generate_204",
+            "youtubei API" to "https://youtubei.googleapis.com/generate_204",
+            "обложки ytimg" to "https://i.ytimg.com/generate_204"
+        )
+        coroutineScope {
+            targets.map { (label, url) ->
+                async {
+                    val start = System.currentTimeMillis()
+                    try {
+                        val req = Request.Builder().url(url).get().build()
+                        okHttpClient.newCall(req).execute().use { resp ->
+                            val ms = System.currentTimeMillis() - start
+                            val line = "$label: OK (${resp.code}, ${ms} мс)"
+                            log(line)
+                            line
+                        }
+                    } catch (t: Throwable) {
+                        val ms = System.currentTimeMillis() - start
+                        val reason = t.javaClass.simpleName + ": " + (t.message ?: "нет ответа")
+                        val line = "$label: ОШИБКА (${ms} мс) — $reason"
+                        log(line)
+                        line
+                    }
+                }
+            }.awaitAll()
+        }
+    }
+}

@@ -1,0 +1,607 @@
+package com.nothingtube.app.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Build
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+object AppSettings {
+    private const val PREFS_NAME = "nothingtube_settings"
+    private const val KEY_AUTO_SKIP_ADS = "auto_skip_ads"
+    private const val KEY_SUBTITLE_SIZE = "subtitle_size_sp"
+    private const val KEY_SUBTITLE_ALIGN = "subtitle_align"
+    private const val KEY_THEME_MODE = "theme_mode"
+    private const val KEY_MINI_PLAYER = "mini_player_enabled"
+    private const val KEY_PIP_ENABLED = "pip_enabled"
+    private const val KEY_SWIPE_GESTURES = "swipe_gestures_enabled"
+    private const val KEY_BRIGHTNESS_ON_LEFT = "brightness_on_left"
+    private const val KEY_BRIGHTNESS_ZONE_PCT = "brightness_zone_pct"
+    private const val KEY_VOLUME_ZONE_PCT = "volume_zone_pct"
+    private const val KEY_GESTURE_HUD_SCALE = "gesture_hud_scale"
+    private const val KEY_AI_ENHANCE_MODE = "ai_enhance_mode"
+    private const val KEY_AI_ENHANCE_STRENGTH = "ai_enhance_strength"
+    private const val KEY_WIFI_QUALITY = "wifi_quality_height"
+    private const val KEY_MOBILE_QUALITY = "mobile_quality_height"
+    private const val KEY_SB_ENABLED = "sb_enabled"
+    private const val KEY_SB_CATEGORIES = "sb_categories_csv"
+    private const val KEY_SHOW_QUICK_NOTIFS = "ui_show_quick_notifs"
+    private const val KEY_SHOW_QUICK_QUALITY = "ui_show_quick_quality"
+    private const val KEY_SHOW_CATEGORIES_ROW = "ui_show_categories_row"
+    private const val KEY_CATEGORIES_ABOVE_QUICK = "ui_categories_above_quick"
+    private const val KEY_NAV_TAB_ORDER = "ui_nav_tab_order_csv"
+    private const val KEY_HIDDEN_NAV_TABS = "ui_hidden_nav_tabs_csv"
+    private const val KEY_NAV_BAR_POSITION = "ui_nav_bar_position"
+    private const val KEY_NAV_BAR_STYLE = "ui_nav_bar_style"
+    private const val KEY_MINI_PLAYER_CORNER = "ui_mini_player_corner"
+    private const val KEY_COMPACT_FEED_CARDS = "ui_compact_feed_cards"
+    private const val KEY_STARTUP_ANIM = "ui_startup_animation"
+    private const val KEY_DPI_MODE = "net_dpi_bypass_mode"
+    private const val KEY_DPI_AUTO_VPN = "net_dpi_auto_vpn"
+    private const val KEY_PL_SHOW_AI = "pl_show_ai"
+    private const val KEY_PL_SHOW_NET_Q = "pl_show_net_q"
+    private const val KEY_PL_SHOW_SB = "pl_show_sb"
+    private const val KEY_PL_SHOW_GESTURES = "pl_show_gestures"
+    private const val KEY_PL_SHOW_DPI = "pl_show_dpi"
+    private const val KEY_PL_SHOW_LOCK = "pl_show_lock"
+    private const val KEY_PL_SHOW_QUALITY = "pl_show_quality"
+    private const val KEY_PL_SHOW_SPEED = "pl_show_speed"
+    private const val KEY_PL_SHOW_SUBS = "pl_show_subs"
+    private const val KEY_PL_SHOW_NIGHT_AUDIO = "pl_show_night_audio"
+    private const val KEY_NIGHT_AUDIO = "player_night_audio"
+
+    val defaultNavTabOrder = listOf("feed", "shorts", "downloads", "profile", "system")
+    val defaultSbCategories = setOf("sponsor", "selfpromo")
+    val allSbCategories = listOf(
+        "sponsor",
+        "selfpromo",
+        "intro",
+        "outro",
+        "interaction",
+        "preview",
+        "filler",
+        "music_offtopic"
+    )
+
+    @Volatile
+    private var prefs: SharedPreferences? = null
+
+    private val _autoSkipAds = MutableStateFlow(true)
+    val autoSkipAds: StateFlow<Boolean> = _autoSkipAds.asStateFlow()
+
+    private val _subtitleSizeSp = MutableStateFlow(16)
+    val subtitleSizeSp: StateFlow<Int> = _subtitleSizeSp.asStateFlow()
+
+    private val _subtitleAlign = MutableStateFlow("center")
+    val subtitleAlign: StateFlow<String> = _subtitleAlign.asStateFlow()
+
+    private val _themeMode = MutableStateFlow("system")
+    val themeMode: StateFlow<String> = _themeMode.asStateFlow()
+
+    private val _miniPlayerEnabled = MutableStateFlow(true)
+    val miniPlayerEnabled: StateFlow<Boolean> = _miniPlayerEnabled.asStateFlow()
+
+    private val _pipEnabled = MutableStateFlow(true)
+    val pipEnabled: StateFlow<Boolean> = _pipEnabled.asStateFlow()
+
+    private val _swipeGesturesEnabled = MutableStateFlow(true)
+    val swipeGesturesEnabled: StateFlow<Boolean> = _swipeGesturesEnabled.asStateFlow()
+
+    private val _brightnessOnLeft = MutableStateFlow(true)
+    val brightnessOnLeft: StateFlow<Boolean> = _brightnessOnLeft.asStateFlow()
+
+    private val _brightnessZonePercent = MutableStateFlow(35)
+    val brightnessZonePercent: StateFlow<Int> = _brightnessZonePercent.asStateFlow()
+
+    private val _volumeZonePercent = MutableStateFlow(35)
+    val volumeZonePercent: StateFlow<Int> = _volumeZonePercent.asStateFlow()
+
+    private val _gestureHudScale = MutableStateFlow(1.0f)
+    val gestureHudScale: StateFlow<Float> = _gestureHudScale.asStateFlow()
+
+    private val _aiEnhanceMode = MutableStateFlow("off")
+    val aiEnhanceMode: StateFlow<String> = _aiEnhanceMode.asStateFlow()
+
+    private val _aiEnhanceStrength = MutableStateFlow(0.75f)
+    val aiEnhanceStrength: StateFlow<Float> = _aiEnhanceStrength.asStateFlow()
+
+    private val _wifiQualityHeight = MutableStateFlow(0)
+    val wifiQualityHeight: StateFlow<Int> = _wifiQualityHeight.asStateFlow()
+
+    private val _mobileQualityHeight = MutableStateFlow(0)
+    val mobileQualityHeight: StateFlow<Int> = _mobileQualityHeight.asStateFlow()
+
+    private val _sbEnabled = MutableStateFlow(true)
+    val sbEnabled: StateFlow<Boolean> = _sbEnabled.asStateFlow()
+
+    private val _sbCategories = MutableStateFlow(defaultSbCategories)
+    val sbCategories: StateFlow<Set<String>> = _sbCategories.asStateFlow()
+
+    private val _showQuickNotifs = MutableStateFlow(true)
+    val showQuickNotifs: StateFlow<Boolean> = _showQuickNotifs.asStateFlow()
+
+    private val _showQuickQuality = MutableStateFlow(true)
+    val showQuickQuality: StateFlow<Boolean> = _showQuickQuality.asStateFlow()
+
+    private val _showCategoriesRow = MutableStateFlow(true)
+    val showCategoriesRow: StateFlow<Boolean> = _showCategoriesRow.asStateFlow()
+
+    private val _categoriesAboveQuickBar = MutableStateFlow(false)
+    val categoriesAboveQuickBar: StateFlow<Boolean> = _categoriesAboveQuickBar.asStateFlow()
+
+    private val _navTabOrder = MutableStateFlow(defaultNavTabOrder)
+    val navTabOrder: StateFlow<List<String>> = _navTabOrder.asStateFlow()
+
+    private val _hiddenNavTabs = MutableStateFlow<Set<String>>(emptySet())
+    val hiddenNavTabs: StateFlow<Set<String>> = _hiddenNavTabs.asStateFlow()
+
+    private val _navBarPosition = MutableStateFlow("bottom")
+    val navBarPosition: StateFlow<String> = _navBarPosition.asStateFlow()
+
+    private val _navBarStyle = MutableStateFlow("liquid")
+    val navBarStyle: StateFlow<String> = _navBarStyle.asStateFlow()
+
+    private val _miniPlayerCorner = MutableStateFlow("bottom_end")
+    val miniPlayerCorner: StateFlow<String> = _miniPlayerCorner.asStateFlow()
+
+    private val _compactFeedCards = MutableStateFlow(false)
+    val compactFeedCards: StateFlow<Boolean> = _compactFeedCards.asStateFlow()
+
+    private val _startupAnimationEnabled = MutableStateFlow(true)
+    val startupAnimationEnabled: StateFlow<Boolean> = _startupAnimationEnabled.asStateFlow()
+
+    private val _dpiBypassMode = MutableStateFlow("off")
+    val dpiBypassMode: StateFlow<String> = _dpiBypassMode.asStateFlow()
+
+    private val _dpiAutoVpn = MutableStateFlow(true)
+    val dpiAutoVpn: StateFlow<Boolean> = _dpiAutoVpn.asStateFlow()
+
+    private val _playerShowAi = MutableStateFlow(true)
+    val playerShowAi: StateFlow<Boolean> = _playerShowAi.asStateFlow()
+
+    private val _playerShowNetQuality = MutableStateFlow(true)
+    val playerShowNetQuality: StateFlow<Boolean> = _playerShowNetQuality.asStateFlow()
+
+    private val _playerShowSponsorBlock = MutableStateFlow(true)
+    val playerShowSponsorBlock: StateFlow<Boolean> = _playerShowSponsorBlock.asStateFlow()
+
+    private val _playerShowGestures = MutableStateFlow(true)
+    val playerShowGestures: StateFlow<Boolean> = _playerShowGestures.asStateFlow()
+
+    private val _playerShowDpi = MutableStateFlow(true)
+    val playerShowDpi: StateFlow<Boolean> = _playerShowDpi.asStateFlow()
+
+    private val _playerShowLock = MutableStateFlow(true)
+    val playerShowLock: StateFlow<Boolean> = _playerShowLock.asStateFlow()
+
+    private val _playerShowQuality = MutableStateFlow(true)
+    val playerShowQuality: StateFlow<Boolean> = _playerShowQuality.asStateFlow()
+
+    private val _playerShowSpeed = MutableStateFlow(true)
+    val playerShowSpeed: StateFlow<Boolean> = _playerShowSpeed.asStateFlow()
+
+    private val _playerShowSubtitles = MutableStateFlow(true)
+    val playerShowSubtitles: StateFlow<Boolean> = _playerShowSubtitles.asStateFlow()
+
+    private val _playerShowNightAudio = MutableStateFlow(true)
+    val playerShowNightAudio: StateFlow<Boolean> = _playerShowNightAudio.asStateFlow()
+
+    private val _nightAudioEnabled = MutableStateFlow(false)
+    val nightAudioEnabled: StateFlow<Boolean> = _nightAudioEnabled.asStateFlow()
+
+    fun init(context: Context) {
+        if (prefs == null) {
+            val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs = sp
+            _autoSkipAds.value = sp.getBoolean(KEY_AUTO_SKIP_ADS, true)
+            _subtitleSizeSp.value = sp.getInt(KEY_SUBTITLE_SIZE, 16).coerceIn(12, 28)
+            val savedAlign = sp.getString(KEY_SUBTITLE_ALIGN, "center") ?: "center"
+            _subtitleAlign.value = if (savedAlign in listOf("left", "center", "right")) savedAlign else "center"
+            val savedTheme = sp.getString(KEY_THEME_MODE, "system") ?: "system"
+            _themeMode.value = if (savedTheme in listOf("system", "dark", "light")) savedTheme else "system"
+            _miniPlayerEnabled.value = sp.getBoolean(KEY_MINI_PLAYER, true)
+            _pipEnabled.value = sp.getBoolean(KEY_PIP_ENABLED, true)
+            _swipeGesturesEnabled.value = sp.getBoolean(KEY_SWIPE_GESTURES, true)
+            _brightnessOnLeft.value = sp.getBoolean(KEY_BRIGHTNESS_ON_LEFT, true)
+            _brightnessZonePercent.value = sp.getInt(KEY_BRIGHTNESS_ZONE_PCT, 35).coerceIn(15, 50)
+            _volumeZonePercent.value = sp.getInt(KEY_VOLUME_ZONE_PCT, 35).coerceIn(15, 50)
+            _gestureHudScale.value = sp.getFloat(KEY_GESTURE_HUD_SCALE, 1.0f).coerceIn(0.75f, 1.8f)
+            val savedAi = sp.getString(KEY_AI_ENHANCE_MODE, "off") ?: "off"
+            _aiEnhanceMode.value = if (savedAi in listOf("off", "auto", "sharp", "vivid")) savedAi else "off"
+            _aiEnhanceStrength.value = sp.getFloat(KEY_AI_ENHANCE_STRENGTH, 0.75f).coerceIn(0.2f, 1.0f)
+            _wifiQualityHeight.value = sp.getInt(KEY_WIFI_QUALITY, 0)
+            _mobileQualityHeight.value = sp.getInt(KEY_MOBILE_QUALITY, 0)
+            _sbEnabled.value = sp.getBoolean(KEY_SB_ENABLED, true)
+            val sbCsv = sp.getString(KEY_SB_CATEGORIES, null)
+            _sbCategories.value = if (sbCsv == null) {
+                defaultSbCategories
+            } else {
+                sbCsv.split(",").map { it.trim() }.filter { it in allSbCategories }.toSet()
+            }
+            _showQuickNotifs.value = sp.getBoolean(KEY_SHOW_QUICK_NOTIFS, true)
+            _showQuickQuality.value = sp.getBoolean(KEY_SHOW_QUICK_QUALITY, true)
+            _showCategoriesRow.value = sp.getBoolean(KEY_SHOW_CATEGORIES_ROW, true)
+            _categoriesAboveQuickBar.value = sp.getBoolean(KEY_CATEGORIES_ABOVE_QUICK, false)
+            _navTabOrder.value = parseNavOrder(sp.getString(KEY_NAV_TAB_ORDER, null))
+            val hiddenCsv = sp.getString(KEY_HIDDEN_NAV_TABS, "") ?: ""
+            _hiddenNavTabs.value = hiddenCsv.split(",")
+                .map { it.trim() }
+                .filter { it in listOf("shorts", "downloads", "profile") }
+                .toSet()
+            val pos = sp.getString(KEY_NAV_BAR_POSITION, "bottom") ?: "bottom"
+            _navBarPosition.value = if (pos in listOf("bottom", "top")) pos else "bottom"
+            val style = sp.getString(KEY_NAV_BAR_STYLE, "liquid") ?: "liquid"
+            _navBarStyle.value = if (style in listOf("liquid", "dock", "compact")) style else "liquid"
+            val corner = sp.getString(KEY_MINI_PLAYER_CORNER, "bottom_end") ?: "bottom_end"
+            _miniPlayerCorner.value = if (corner in listOf("bottom_end", "bottom_start", "top_end", "top_start")) corner else "bottom_end"
+            _compactFeedCards.value = sp.getBoolean(KEY_COMPACT_FEED_CARDS, false)
+            _startupAnimationEnabled.value = sp.getBoolean(KEY_STARTUP_ANIM, true)
+            val savedDpi = sp.getString(KEY_DPI_MODE, "tls_split") ?: "tls_split"
+            _dpiBypassMode.value = if (savedDpi in listOf("off", "tls_split", "tls_multi", "external_byedpi")) savedDpi else "tls_split"
+            _dpiAutoVpn.value = sp.getBoolean(KEY_DPI_AUTO_VPN, true)
+            _playerShowAi.value = sp.getBoolean(KEY_PL_SHOW_AI, true)
+            _playerShowNetQuality.value = sp.getBoolean(KEY_PL_SHOW_NET_Q, true)
+            _playerShowSponsorBlock.value = sp.getBoolean(KEY_PL_SHOW_SB, true)
+            _playerShowGestures.value = sp.getBoolean(KEY_PL_SHOW_GESTURES, true)
+            _playerShowDpi.value = sp.getBoolean(KEY_PL_SHOW_DPI, true)
+            _playerShowLock.value = sp.getBoolean(KEY_PL_SHOW_LOCK, true)
+            _playerShowQuality.value = sp.getBoolean(KEY_PL_SHOW_QUALITY, true)
+            _playerShowSpeed.value = sp.getBoolean(KEY_PL_SHOW_SPEED, true)
+            _playerShowSubtitles.value = sp.getBoolean(KEY_PL_SHOW_SUBS, true)
+            _playerShowNightAudio.value = sp.getBoolean(KEY_PL_SHOW_NIGHT_AUDIO, true)
+            _nightAudioEnabled.value = sp.getBoolean(KEY_NIGHT_AUDIO, false)
+        }
+    }
+
+    private fun parseNavOrder(csv: String?): List<String> {
+        if (csv.isNullOrBlank()) return defaultNavTabOrder
+        val parsed = csv.split(",").map { it.trim() }.filter { it in defaultNavTabOrder }.distinct().toMutableList()
+        for (tab in defaultNavTabOrder) {
+            if (tab !in parsed) parsed.add(tab)
+        }
+        return parsed
+    }
+
+    fun isWifiConnected(context: Context): Boolean {
+        return try {
+            val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val net = cm.activeNetwork ?: return false
+                val caps = cm.getNetworkCapabilities(net) ?: return false
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+            } else {
+                @Suppress("DEPRECATION")
+                cm.activeNetworkInfo?.type == ConnectivityManager.TYPE_WIFI
+            }
+        } catch (_: Throwable) {
+            true
+        }
+    }
+
+    fun getPreferredQualityHeight(context: Context): Int {
+        return if (isWifiConnected(context)) _wifiQualityHeight.value else _mobileQualityHeight.value
+    }
+
+    fun qualityHeightLabel(height: Int): String = when (height) {
+        2160 -> "4K"
+        1440 -> "2K"
+        1080 -> "1080P"
+        720 -> "720P"
+        480 -> "480P"
+        360 -> "360P"
+        240 -> "240P"
+        else -> "АВТО"
+    }
+
+    fun aiModeLabel(mode: String): String = when (mode) {
+        "auto" -> "Макс. HD/4K"
+        "sharp" -> "Макс. + Звук"
+        "vivid" -> "Макс. + HDR"
+        else -> "Стандарт"
+    }
+
+    fun dpiModeLabel(mode: String): String = when (mode) {
+        "tls_split" -> "TLS Split"
+        "tls_multi" -> "Агрессивный"
+        "external_byedpi" -> "ByeDPI :1080"
+        else -> "Выкл"
+    }
+
+    fun setAutoSkipAds(enabled: Boolean) {
+        _autoSkipAds.value = enabled
+        prefs?.edit()?.putBoolean(KEY_AUTO_SKIP_ADS, enabled)?.apply()
+        NetworkClient.log("Автопропуск рекламы: ${if (enabled) "ВКЛ" else "ВЫКЛ"}")
+    }
+
+    fun setSubtitleSizeSp(sizeSp: Int) {
+        val safe = sizeSp.coerceIn(12, 28)
+        _subtitleSizeSp.value = safe
+        prefs?.edit()?.putInt(KEY_SUBTITLE_SIZE, safe)?.apply()
+        NetworkClient.log("Размер субтитров: ${safe}sp")
+    }
+
+    fun setSubtitleAlign(align: String) {
+        val safe = if (align in listOf("left", "center", "right")) align else "center"
+        _subtitleAlign.value = safe
+        prefs?.edit()?.putString(KEY_SUBTITLE_ALIGN, safe)?.apply()
+        NetworkClient.log("Позиция субтитров: $safe")
+    }
+
+    fun setThemeMode(mode: String) {
+        val safe = if (mode in listOf("system", "dark", "light")) mode else "system"
+        _themeMode.value = safe
+        prefs?.edit()?.putString(KEY_THEME_MODE, safe)?.apply()
+        NetworkClient.log("Тема оформления: $safe")
+    }
+
+    fun setMiniPlayerEnabled(enabled: Boolean) {
+        _miniPlayerEnabled.value = enabled
+        prefs?.edit()?.putBoolean(KEY_MINI_PLAYER, enabled)?.apply()
+        NetworkClient.log("Мини-плеер: ${if (enabled) "ВКЛ" else "ВЫКЛ"}")
+    }
+
+    fun setPipEnabled(enabled: Boolean) {
+        _pipEnabled.value = enabled
+        prefs?.edit()?.putBoolean(KEY_PIP_ENABLED, enabled)?.apply()
+        NetworkClient.log("Картинка в картинке (PiP): ${if (enabled) "ВКЛ" else "ВЫКЛ"}")
+    }
+
+    fun setSwipeGesturesEnabled(enabled: Boolean) {
+        _swipeGesturesEnabled.value = enabled
+        prefs?.edit()?.putBoolean(KEY_SWIPE_GESTURES, enabled)?.apply()
+        NetworkClient.log("Жесты яркости/громкости: ${if (enabled) "ВКЛ" else "ВЫКЛ"}")
+    }
+
+    fun setBrightnessOnLeft(onLeft: Boolean) {
+        _brightnessOnLeft.value = onLeft
+        prefs?.edit()?.putBoolean(KEY_BRIGHTNESS_ON_LEFT, onLeft)?.apply()
+    }
+
+    fun setBrightnessZonePercent(pct: Int) {
+        val safe = pct.coerceIn(15, 50)
+        _brightnessZonePercent.value = safe
+        prefs?.edit()?.putInt(KEY_BRIGHTNESS_ZONE_PCT, safe)?.apply()
+    }
+
+    fun setVolumeZonePercent(pct: Int) {
+        val safe = pct.coerceIn(15, 50)
+        _volumeZonePercent.value = safe
+        prefs?.edit()?.putInt(KEY_VOLUME_ZONE_PCT, safe)?.apply()
+    }
+
+    fun setGestureHudScale(scale: Float) {
+        val safe = scale.coerceIn(0.75f, 1.8f)
+        _gestureHudScale.value = safe
+        prefs?.edit()?.putFloat(KEY_GESTURE_HUD_SCALE, safe)?.apply()
+    }
+
+    fun setAiEnhanceMode(mode: String) {
+        val safe = if (mode in listOf("off", "auto", "sharp", "vivid")) mode else "off"
+        _aiEnhanceMode.value = safe
+        prefs?.edit()?.putString(KEY_AI_ENHANCE_MODE, safe)?.apply()
+        NetworkClient.log("Улучшение качества: ${aiModeLabel(safe)}")
+    }
+
+    fun setAiEnhanceStrength(strength: Float) {
+        val safe = strength.coerceIn(0.2f, 1.0f)
+        _aiEnhanceStrength.value = safe
+        prefs?.edit()?.putFloat(KEY_AI_ENHANCE_STRENGTH, safe)?.apply()
+    }
+
+    fun setWifiQualityHeight(height: Int) {
+        _wifiQualityHeight.value = height
+        prefs?.edit()?.putInt(KEY_WIFI_QUALITY, height)?.apply()
+        NetworkClient.log("Качество по Wi-Fi: ${qualityHeightLabel(height)}")
+    }
+
+    fun setMobileQualityHeight(height: Int) {
+        _mobileQualityHeight.value = height
+        prefs?.edit()?.putInt(KEY_MOBILE_QUALITY, height)?.apply()
+        NetworkClient.log("Качество по 4G/LTE: ${qualityHeightLabel(height)}")
+    }
+
+    fun setSbEnabled(enabled: Boolean) {
+        _sbEnabled.value = enabled
+        prefs?.edit()?.putBoolean(KEY_SB_ENABLED, enabled)?.apply()
+        NetworkClient.log("SponsorBlock: ${if (enabled) "ВКЛ" else "ВЫКЛ"}")
+    }
+
+    fun toggleSbCategory(cat: String) {
+        if (cat !in allSbCategories) return
+        val next = _sbCategories.value.toMutableSet()
+        if (!next.add(cat)) next.remove(cat)
+        _sbCategories.value = next
+        prefs?.edit()?.putString(KEY_SB_CATEGORIES, next.joinToString(","))?.apply()
+    }
+
+    fun resetSponsorBlockSettings() {
+        _sbEnabled.value = true
+        _sbCategories.value = defaultSbCategories
+        prefs?.edit()
+            ?.putBoolean(KEY_SB_ENABLED, true)
+            ?.putString(KEY_SB_CATEGORIES, defaultSbCategories.joinToString(","))?.apply()
+    }
+
+    fun setShowQuickNotifs(show: Boolean) {
+        _showQuickNotifs.value = show
+        prefs?.edit()?.putBoolean(KEY_SHOW_QUICK_NOTIFS, show)?.apply()
+    }
+
+    fun setShowQuickQuality(show: Boolean) {
+        _showQuickQuality.value = show
+        prefs?.edit()?.putBoolean(KEY_SHOW_QUICK_QUALITY, show)?.apply()
+    }
+
+    fun setShowCategoriesRow(show: Boolean) {
+        _showCategoriesRow.value = show
+        prefs?.edit()?.putBoolean(KEY_SHOW_CATEGORIES_ROW, show)?.apply()
+    }
+
+    fun setCategoriesAboveQuickBar(above: Boolean) {
+        _categoriesAboveQuickBar.value = above
+        prefs?.edit()?.putBoolean(KEY_CATEGORIES_ABOVE_QUICK, above)?.apply()
+    }
+
+    fun moveNavTab(tabId: String, delta: Int) {
+        val cur = _navTabOrder.value.toMutableList()
+        val idx = cur.indexOf(tabId)
+        if (idx < 0) return
+        val target = (idx + delta).coerceIn(0, cur.lastIndex)
+        if (target == idx) return
+        val item = cur.removeAt(idx)
+        cur.add(target, item)
+        _navTabOrder.value = cur
+        prefs?.edit()?.putString(KEY_NAV_TAB_ORDER, cur.joinToString(","))?.apply()
+    }
+
+    fun toggleNavTabHidden(tabId: String) {
+        if (tabId == "feed" || tabId == "system") return
+        val next = _hiddenNavTabs.value.toMutableSet()
+        if (!next.add(tabId)) next.remove(tabId)
+        _hiddenNavTabs.value = next
+        prefs?.edit()?.putString(KEY_HIDDEN_NAV_TABS, next.joinToString(","))?.apply()
+    }
+
+    fun setNavBarPosition(pos: String) {
+        val safe = if (pos in listOf("bottom", "top")) pos else "bottom"
+        _navBarPosition.value = safe
+        prefs?.edit()?.putString(KEY_NAV_BAR_POSITION, safe)?.apply()
+    }
+
+    fun setNavBarStyle(style: String) {
+        val safe = if (style in listOf("liquid", "dock", "compact")) style else "liquid"
+        _navBarStyle.value = safe
+        prefs?.edit()?.putString(KEY_NAV_BAR_STYLE, safe)?.apply()
+    }
+
+    fun setMiniPlayerCorner(corner: String) {
+        val safe = if (corner in listOf("bottom_end", "bottom_start", "top_end", "top_start")) corner else "bottom_end"
+        _miniPlayerCorner.value = safe
+        prefs?.edit()?.putString(KEY_MINI_PLAYER_CORNER, safe)?.apply()
+    }
+
+    fun setCompactFeedCards(compact: Boolean) {
+        _compactFeedCards.value = compact
+        prefs?.edit()?.putBoolean(KEY_COMPACT_FEED_CARDS, compact)?.apply()
+    }
+
+    fun setStartupAnimationEnabled(enabled: Boolean) {
+        _startupAnimationEnabled.value = enabled
+        prefs?.edit()?.putBoolean(KEY_STARTUP_ANIM, enabled)?.apply()
+    }
+
+    fun setDpiBypassMode(mode: String) {
+        val safe = if (mode in listOf("off", "tls_split", "tls_multi", "external_byedpi")) mode else "off"
+        _dpiBypassMode.value = safe
+        prefs?.edit()?.putString(KEY_DPI_MODE, safe)?.apply()
+        NothingDpiProxy.applyMode(safe)
+        NetworkClient.log("Обход DPI: ${dpiModeLabel(safe)}")
+    }
+
+    fun setDpiAutoVpn(enabled: Boolean) {
+        _dpiAutoVpn.value = enabled
+        prefs?.edit()?.putBoolean(KEY_DPI_AUTO_VPN, enabled)?.apply()
+        if (enabled && _dpiBypassMode.value == "off") {
+            _dpiBypassMode.value = "tls_split"
+            prefs?.edit()?.putString(KEY_DPI_MODE, "tls_split")?.apply()
+        }
+        NothingDpiProxy.setAutoVpn(enabled)
+        NothingDpiProxy.applyMode(_dpiBypassMode.value)
+        NetworkClient.log("Автоопределение VPN: ${if (enabled) "ВКЛ" else "ВЫКЛ"}")
+    }
+
+    fun setPlayerShowAi(show: Boolean) {
+        _playerShowAi.value = show
+        prefs?.edit()?.putBoolean(KEY_PL_SHOW_AI, show)?.apply()
+    }
+
+    fun setPlayerShowNetQuality(show: Boolean) {
+        _playerShowNetQuality.value = show
+        prefs?.edit()?.putBoolean(KEY_PL_SHOW_NET_Q, show)?.apply()
+    }
+
+    fun setPlayerShowSponsorBlock(show: Boolean) {
+        _playerShowSponsorBlock.value = show
+        prefs?.edit()?.putBoolean(KEY_PL_SHOW_SB, show)?.apply()
+    }
+
+    fun setPlayerShowGestures(show: Boolean) {
+        _playerShowGestures.value = show
+        prefs?.edit()?.putBoolean(KEY_PL_SHOW_GESTURES, show)?.apply()
+    }
+
+    fun setPlayerShowDpi(show: Boolean) {
+        _playerShowDpi.value = show
+        prefs?.edit()?.putBoolean(KEY_PL_SHOW_DPI, show)?.apply()
+    }
+
+    fun setPlayerShowLock(show: Boolean) {
+        _playerShowLock.value = show
+        prefs?.edit()?.putBoolean(KEY_PL_SHOW_LOCK, show)?.apply()
+    }
+
+    fun setPlayerShowQuality(show: Boolean) {
+        _playerShowQuality.value = show
+        prefs?.edit()?.putBoolean(KEY_PL_SHOW_QUALITY, show)?.apply()
+    }
+
+    fun setPlayerShowSpeed(show: Boolean) {
+        _playerShowSpeed.value = show
+        prefs?.edit()?.putBoolean(KEY_PL_SHOW_SPEED, show)?.apply()
+    }
+
+    fun setPlayerShowSubtitles(show: Boolean) {
+        _playerShowSubtitles.value = show
+        prefs?.edit()?.putBoolean(KEY_PL_SHOW_SUBS, show)?.apply()
+    }
+
+    fun setPlayerShowNightAudio(show: Boolean) {
+        _playerShowNightAudio.value = show
+        prefs?.edit()?.putBoolean(KEY_PL_SHOW_NIGHT_AUDIO, show)?.apply()
+    }
+
+    fun setNightAudioEnabled(enabled: Boolean) {
+        _nightAudioEnabled.value = enabled
+        prefs?.edit()?.putBoolean(KEY_NIGHT_AUDIO, enabled)?.apply()
+        NetworkClient.log("Ночной режим звука: ${if (enabled) "ВКЛ" else "ВЫКЛ"}")
+    }
+
+    fun resetUiLayoutSettings() {
+        setShowQuickNotifs(true)
+        setShowQuickQuality(true)
+        setShowCategoriesRow(true)
+        setCategoriesAboveQuickBar(false)
+        _navTabOrder.value = defaultNavTabOrder
+        _hiddenNavTabs.value = emptySet()
+        prefs?.edit()
+            ?.putString(KEY_NAV_TAB_ORDER, defaultNavTabOrder.joinToString(","))
+            ?.putString(KEY_HIDDEN_NAV_TABS, "")?.apply()
+        setNavBarPosition("bottom")
+        setNavBarStyle("liquid")
+        setMiniPlayerCorner("bottom_end")
+        setCompactFeedCards(false)
+        setStartupAnimationEnabled(true)
+        setPlayerShowAi(true)
+        setPlayerShowNetQuality(true)
+        setPlayerShowSponsorBlock(true)
+        setPlayerShowGestures(true)
+        setPlayerShowDpi(true)
+        setPlayerShowLock(true)
+        setPlayerShowQuality(true)
+        setPlayerShowSpeed(true)
+        setPlayerShowSubtitles(true)
+        setPlayerShowNightAudio(true)
+    }
+
+    fun resetGestureSettings() {
+        setBrightnessOnLeft(true)
+        setBrightnessZonePercent(35)
+        setVolumeZonePercent(35)
+        setGestureHudScale(1.0f)
+    }
+}

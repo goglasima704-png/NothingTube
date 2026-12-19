@@ -1,0 +1,375 @@
+package com.nothingtube.app.data
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class AccountFeedPage(
+    val items: List<VideoCardItem>,
+    val continuation: String?
+)
+
+object YouTubeAccountApi {
+    private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+    private const val WEB_VERSION = "2.20251201.00.00"
+
+    suspend fun fetchHomeFeed(continuation: String? = null): AccountFeedPage = withTimeout(22_000L) {
+        withContext(Dispatchers.IO) {
+            val root = postInnerTube(
+                endpoint = "browse",
+                browseId = if (continuation == null) "FEwhat_to_watch" else null,
+                videoId = null,
+                continuation = continuation
+            )
+            parseFeedResponse(root)
+        }
+    }
+
+    suspend fun fetchHistoryFeed(continuation: String? = null): AccountFeedPage = withTimeout(22_000L) {
+        withContext(Dispatchers.IO) {
+            val root = postInnerTube(
+                endpoint = "browse",
+                browseId = if (continuation == null) "FEhistory" else null,
+                videoId = null,
+                continuation = continuation
+            )
+            parseFeedResponse(root)
+        }
+    }
+
+    suspend fun fetchRelatedVideos(videoUrl: String, continuation: String? = null): AccountFeedPage = withTimeout(20_000L) {
+        withContext(Dispatchers.IO) {
+            val videoId = InnerTubeFallback.extractVideoId(videoUrl)
+                ?: return@withContext AccountFeedPage(emptyList(), null)
+            val root = postInnerTube(
+                endpoint = "next",
+                browseId = null,
+                videoId = if (continuation == null) videoId else null,
+                continuation = continuation
+            )
+            parseFeedResponse(root)
+        }
+    }
+
+    private fun postInnerTube(
+        endpoint: String,
+        browseId: String?,
+        videoId: String?,
+        continuation: String?
+    ): JSONObject {
+        val clientJson = JSONObject().apply {
+            put("clientName", "WEB")
+            put("clientVersion", WEB_VERSION)
+            put("hl", "ru")
+            put("gl", "RU")
+            put("utcOffsetMinutes", 180)
+        }
+        val payload = JSONObject().apply {
+            put("context", JSONObject().put("client", clientJson))
+            if (!continuation.isNullOrBlank()) {
+                put("continuation", continuation)
+            } else {
+                if (!browseId.isNullOrBlank()) put("browseId", browseId)
+                if (!videoId.isNullOrBlank()) put("videoId", videoId)
+            }
+        }
+
+        val reqBuilder = Request.Builder()
+            .url("https://www.youtube.com/youtubei/v1/$endpoint?prettyPrint=false")
+            .post(payload.toString().toRequestBody(JSON_MEDIA))
+            .header("User-Agent", NetworkClient.USER_AGENT)
+            .header("Content-Type", "application/json")
+            .header("Origin", "https://www.youtube.com")
+            .header("X-Origin", "https://www.youtube.com")
+            .header("X-YouTube-Client-Name", "1")
+            .header("X-YouTube-Client-Version", WEB_VERSION)
+
+        if (YouTubeAuthManager.isLoggedIn()) {
+            val cookie = YouTubeAuthManager.getCookieString()
+            val hash = YouTubeAuthManager.buildSapisidHash("https://www.youtube.com")
+            if (!cookie.isNullOrBlank()) reqBuilder.header("Cookie", cookie)
+            if (!hash.isNullOrBlank()) {
+                reqBuilder.header("Authorization", hash)
+                reqBuilder.header("X-Goog-AuthUser", "0")
+            }
+        }
+
+        val tag = browseId ?: videoId ?: "next_page"
+        NetworkClient.okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+            val raw = resp.body?.string() ?: ""
+            NetworkClient.log("YT $endpoint($tag): HTTP ${resp.code}")
+            if (!resp.isSuccessful || raw.isBlank()) {
+                throw IllegalStateException("YouTube $endpoint вернул HTTP ${resp.code}")
+            }
+            return JSONObject(raw)
+        }
+    }
+
+    private fun parseFeedResponse(root: JSONObject): AccountFeedPage {
+        val items = ArrayList<VideoCardItem>()
+        val seen = HashSet<String>()
+        val continuationHolder = arrayOfNulls<String>(1)
+        walkJson(root, items, seen, continuationHolder)
+        return AccountFeedPage(items = items, continuation = continuationHolder[0])
+    }
+
+    private fun walkJson(
+        node: Any?,
+        items: MutableList<VideoCardItem>,
+        seen: MutableSet<String>,
+        continuationHolder: Array<String?>
+    ) {
+        when (node) {
+            is JSONObject -> {
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val value = node.opt(key)
+                    when (key) {
+                        "videoRenderer", "compactVideoRenderer" -> {
+                            if (value is JSONObject) {
+                                parseClassicRenderer(value)?.let { card ->
+                                    if (seen.add(card.id)) items.add(card)
+                                }
+                            }
+                        }
+                        "lockupViewModel" -> {
+                            if (value is JSONObject) {
+                                parseLockupViewModel(value)?.let { card ->
+                                    if (seen.add(card.id)) items.add(card)
+                                }
+                            }
+                        }
+                        "continuationItemRenderer" -> {
+                            if (value is JSONObject && continuationHolder[0] == null) {
+                                val token = value.optJSONObject("continuationEndpoint")
+                                    ?.optJSONObject("continuationCommand")
+                                    ?.optString("token")
+                                    ?.takeIf { it.isNotBlank() }
+                                if (token != null) continuationHolder[0] = token
+                            }
+                        }
+                        else -> walkJson(value, items, seen, continuationHolder)
+                    }
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    walkJson(node.opt(i), items, seen, continuationHolder)
+                }
+            }
+        }
+    }
+
+    private fun isLiveText(text: String): Boolean {
+        val t = text.trim()
+        return t.equals("LIVE", ignoreCase = true) ||
+            t.equals("ЭФИР", ignoreCase = true) ||
+            t.equals("В ЭФИРЕ", ignoreCase = true)
+    }
+
+    private fun parseClassicRenderer(obj: JSONObject): VideoCardItem? {
+        val videoId = obj.optString("videoId", "").trim()
+        if (videoId.length != 11) return null
+        val title = extractText(obj.optJSONObject("title")).ifBlank { return null }
+        val channel = extractText(obj.optJSONObject("ownerText"))
+            .ifBlank { extractText(obj.optJSONObject("longBylineText")) }
+            .ifBlank { extractText(obj.optJSONObject("shortBylineText")) }
+            .ifBlank { "YouTube" }
+
+        var lengthText = extractText(obj.optJSONObject("lengthText"))
+        var isLive = isLiveText(lengthText)
+
+        val overlays = obj.optJSONArray("thumbnailOverlays")
+        if (overlays != null && lengthText.isBlank()) {
+            for (i in 0 until overlays.length()) {
+                val ts = overlays.optJSONObject(i)?.optJSONObject("thumbnailOverlayTimeStatusRenderer") ?: continue
+                val style = ts.optString("style", "")
+                val txt = extractText(ts.optJSONObject("text"))
+                if (style.equals("LIVE", ignoreCase = true) || isLiveText(txt)) {
+                    isLive = true
+                    lengthText = "ЭФИР"
+                    break
+                } else if (txt.isNotBlank()) {
+                    lengthText = txt
+                    break
+                }
+            }
+        }
+
+        val badges = obj.optJSONArray("badges")
+        if (!isLive && badges != null) {
+            for (i in 0 until badges.length()) {
+                val br = badges.optJSONObject(i)?.optJSONObject("metadataBadgeRenderer") ?: continue
+                val style = br.optString("style", "")
+                val label = br.optString("label", "")
+                if (style.contains("LIVE", ignoreCase = true) || isLiveText(label)) {
+                    isLive = true
+                    break
+                }
+            }
+        }
+
+        val views = extractText(obj.optJSONObject("shortViewCountText"))
+            .ifBlank { extractText(obj.optJSONObject("viewCountText")) }
+        val published = extractText(obj.optJSONObject("publishedTimeText"))
+        val meta = listOf(views, published).filter { it.isNotBlank() }.joinToString(" • ").ifBlank { "YOUTUBE" }
+
+        val thumb = lastImageUrl(obj.optJSONObject("thumbnail")?.optJSONArray("thumbnails"))
+            ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+        val avatar = lastImageUrl(
+            obj.optJSONObject("channelThumbnailSupportedRenderers")
+                ?.optJSONObject("channelThumbnailWithLinkRenderer")
+                ?.optJSONObject("thumbnail")
+                ?.optJSONArray("thumbnails")
+        ) ?: lastImageUrl(obj.optJSONObject("channelThumbnail")?.optJSONArray("thumbnails"))
+
+        val url = "https://www.youtube.com/watch?v=$videoId"
+        return VideoCardItem(
+            id = url,
+            url = url,
+            title = title,
+            channel = channel,
+            avatarUrl = avatar,
+            thumbnailUrl = thumb,
+            durationText = if (isLive) "ЭФИР" else lengthText,
+            metaText = meta,
+            isLive = isLive
+        )
+    }
+
+    private fun parseLockupViewModel(obj: JSONObject): VideoCardItem? {
+        val videoId = obj.optString("contentId", "").trim()
+        if (videoId.length != 11) return null
+        val contentType = obj.optString("contentType", "")
+        if (contentType.contains("PLAYLIST", ignoreCase = true) ||
+            contentType.contains("CHANNEL", ignoreCase = true)
+        ) return null
+
+        val metaVm = obj.optJSONObject("metadata")?.optJSONObject("lockupMetadataViewModel") ?: return null
+        val title = metaVm.optJSONObject("title")?.optString("content", "").orEmpty().trim()
+        if (title.isBlank()) return null
+
+        val rows = metaVm.optJSONObject("metadata")
+            ?.optJSONObject("contentMetadataViewModel")
+            ?.optJSONArray("metadataRows")
+
+        var channel = "YouTube"
+        val metaParts = ArrayList<String>()
+        if (rows != null) {
+            for (i in 0 until rows.length()) {
+                val parts = rows.optJSONObject(i)?.optJSONArray("metadataParts") ?: continue
+                val rowTexts = ArrayList<String>()
+                for (j in 0 until parts.length()) {
+                    val txt = parts.optJSONObject(j)?.optJSONObject("text")?.optString("content", "").orEmpty().trim()
+                    if (txt.isNotEmpty()) rowTexts.add(txt)
+                }
+                if (i == 0 && rowTexts.isNotEmpty()) {
+                    channel = rowTexts[0]
+                    if (rowTexts.size > 1) metaParts.addAll(rowTexts.drop(1))
+                } else {
+                    metaParts.addAll(rowTexts)
+                }
+            }
+        }
+
+        val thumbVm = obj.optJSONObject("contentImage")?.optJSONObject("thumbnailViewModel")
+        val thumb = lastImageUrl(thumbVm?.optJSONObject("image")?.optJSONArray("sources"))
+            ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+        val avatar = lastImageUrl(
+            metaVm.optJSONObject("image")
+                ?.optJSONObject("decoratedAvatarViewModel")
+                ?.optJSONObject("avatar")
+                ?.optJSONObject("avatarViewModel")
+                ?.optJSONObject("image")
+                ?.optJSONArray("sources")
+        )
+
+        val badgeInfo = extractLockupBadge(thumbVm?.opt("overlays"))
+        val duration = badgeInfo.first
+        val isLive = badgeInfo.second
+        val url = "https://www.youtube.com/watch?v=$videoId"
+
+        return VideoCardItem(
+            id = url,
+            url = url,
+            title = title,
+            channel = channel,
+            avatarUrl = avatar,
+            thumbnailUrl = thumb,
+            durationText = if (isLive) "ЭФИР" else duration,
+            metaText = metaParts.joinToString(" • ").ifBlank { "YOUTUBE" },
+            isLive = isLive
+        )
+    }
+
+    private fun extractLockupBadge(node: Any?): Pair<String, Boolean> {
+        var foundText = ""
+        var foundLive = false
+
+        fun scan(cur: Any?) {
+            when (cur) {
+                is JSONObject -> {
+                    val bvm = cur.optJSONObject("thumbnailBadgeViewModel")
+                    if (bvm != null) {
+                        val txt = bvm.optString("text", "").trim()
+                        val style = bvm.optString("badgeStyle", "")
+                        if (style.contains("LIVE", ignoreCase = true) || isLiveText(txt)) {
+                            foundLive = true
+                            foundText = "ЭФИР"
+                            return
+                        }
+                        if (txt.isNotEmpty() && txt.contains(":")) {
+                            foundText = txt
+                        } else if (foundText.isEmpty() && txt.isNotEmpty() && txt.length <= 10) {
+                            foundText = txt
+                        }
+                    }
+                    val keys = cur.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        if (k != "thumbnailBadgeViewModel") {
+                            scan(cur.opt(k))
+                        }
+                    }
+                }
+                is JSONArray -> {
+                    for (i in 0 until cur.length()) {
+                        scan(cur.opt(i))
+                    }
+                }
+            }
+        }
+
+        scan(node)
+        return Pair(foundText, foundLive)
+    }
+
+    private fun extractText(obj: JSONObject?): String {
+        if (obj == null) return ""
+        val simple = obj.optString("simpleText", "").trim()
+        if (simple.isNotEmpty()) return simple
+        val runs = obj.optJSONArray("runs") ?: return ""
+        val sb = StringBuilder()
+        for (i in 0 until runs.length()) {
+            sb.append(runs.optJSONObject(i)?.optString("text", "").orEmpty())
+        }
+        return sb.toString().trim()
+    }
+
+    private fun lastImageUrl(arr: JSONArray?): String? {
+        if (arr == null || arr.length() == 0) return null
+        var best: String? = null
+        for (i in 0 until arr.length()) {
+            val u = arr.optJSONObject(i)?.optString("url", "")?.trim().orEmpty()
+            if (u.startsWith("http")) best = u
+            else if (u.startsWith("//")) best = "https:$u"
+        }
+        return best
+    }
+}

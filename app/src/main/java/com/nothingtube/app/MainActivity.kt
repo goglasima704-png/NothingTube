@@ -1,0 +1,2650 @@
+package com.nothingtube.app
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.Color as AndroidColor
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.NotificationsNone
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.NorthWest
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.unit.sp
+import coil.Coil
+import coil.ImageLoader
+import com.nothingtube.app.data.AppSettings
+import com.nothingtube.app.data.GoogleSyncApi
+import com.nothingtube.app.data.IncomingLinkHandler
+import com.nothingtube.app.data.InnerTubeFallback
+import com.nothingtube.app.data.NetworkClient
+import com.nothingtube.app.data.SearchSuggestionsApi
+import com.nothingtube.app.data.WatchHistoryManager
+import com.nothingtube.app.data.VideoCardItem
+import com.nothingtube.app.data.VideoDownloadManager
+import com.nothingtube.app.data.YouTubeAccountApi
+import com.nothingtube.app.data.YouTubeAuthManager
+import com.nothingtube.app.data.YouTubeRepository
+import com.nothingtube.app.ui.auth.GoogleLoginScreen
+import com.nothingtube.app.ui.components.DotMatrixPlayEmblem
+import com.nothingtube.app.ui.components.NothingBottomBar
+import com.nothingtube.app.ui.components.NothingNavTab
+import com.nothingtube.app.ui.components.NothingPillTag
+import com.nothingtube.app.ui.components.NothingSkeletonCard
+import com.nothingtube.app.ui.components.NothingVideoCard
+import com.nothingtube.app.ui.components.NothingWatchedVideoCard
+import com.nothingtube.app.ui.profile.ProfileScreen
+import com.nothingtube.app.ui.shorts.ShortsPlayerScreen
+import com.nothingtube.app.ui.components.nothingDotGrid
+import com.nothingtube.app.ui.channel.ChannelScreen
+import com.nothingtube.app.data.NotificationEntry
+import com.nothingtube.app.data.NotificationsApi
+import com.nothingtube.app.data.UserLibraryManager
+import com.nothingtube.app.ui.components.CustomMainNavBar
+import com.nothingtube.app.ui.components.GestureZoneSettingsDialog
+import com.nothingtube.app.ui.components.NothingImageLoader
+import com.nothingtube.app.data.NothingDpiProxy
+import com.nothingtube.app.ui.components.DpiBypassSettingsDialog
+import com.nothingtube.app.ui.components.SponsorBlockSettingsDialog
+import com.nothingtube.app.ui.components.SettingsCategoryBanner
+import com.nothingtube.app.ui.components.UiCustomizerDialog
+import com.nothingtube.app.ui.components.YouTubeSplashOverlay
+import com.nothingtube.app.ui.components.staggeredEntrance
+import com.nothingtube.app.ui.notifications.NotificationsScreen
+import com.nothingtube.app.ui.player.ActiveVideoWebHolder
+import com.nothingtube.app.ui.player.NothingPlayerScreen
+import com.nothingtube.app.ui.theme.NothingColors
+import com.nothingtube.app.ui.theme.NothingTubeTheme
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.schabi.newpipe.extractor.Page
+
+class MainActivity : ComponentActivity() {
+    private val requestNotifPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+
+    companion object {
+        @Volatile
+        var isVideoPlayingForPip: Boolean = false
+        val isInPipModeFlow = kotlinx.coroutines.flow.MutableStateFlow(false)
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
+            AppSettings.pipEnabled.value &&
+            isVideoPlayingForPip &&
+            !isInPictureInPictureMode
+        ) {
+            try {
+                val params = android.app.PictureInPictureParams.Builder()
+                    .setAspectRatio(android.util.Rational(16, 9))
+                    .build()
+                enterPictureInPictureMode(params)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: android.content.res.Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPipModeFlow.value = isInPictureInPictureMode
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        IncomingLinkHandler.handleIntent(intent)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                requestNotifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        AppSettings.init(applicationContext)
+        NothingDpiProxy.init(applicationContext)
+        NothingDpiProxy.setAutoVpn(AppSettings.dpiAutoVpn.value)
+        NothingDpiProxy.applyMode(AppSettings.dpiBypassMode.value)
+        NothingImageLoader.init(applicationContext)
+        WatchHistoryManager.init(applicationContext)
+        UserLibraryManager.init(applicationContext)
+        YouTubeAuthManager.init(applicationContext)
+        IncomingLinkHandler.handleIntent(intent)
+        VideoDownloadManager.refreshSavedFiles(applicationContext)
+        Coil.setImageLoader {
+            ImageLoader.Builder(applicationContext)
+                .okHttpClient(NetworkClient.okHttpClient)
+                .crossfade(true)
+                .build()
+        }
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+        )
+        setContent {
+            NothingTubeTheme {
+                NothingTubeApp()
+            }
+        }
+    }
+}
+
+@Composable
+private fun NothingTubeApp() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val appVersion = remember {
+        try {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.16"
+        } catch (_: Throwable) {
+            "1.16"
+        }
+    }
+    val autoSkipAds by AppSettings.autoSkipAds.collectAsState()
+    val subtitleSizeSp by AppSettings.subtitleSizeSp.collectAsState()
+    val subtitleAlign by AppSettings.subtitleAlign.collectAsState()
+    val themeMode by AppSettings.themeMode.collectAsState()
+    val miniPlayerEnabled by AppSettings.miniPlayerEnabled.collectAsState()
+    val pipEnabled by AppSettings.pipEnabled.collectAsState()
+    val swipeGesturesEnabled by AppSettings.swipeGesturesEnabled.collectAsState()
+    val brightnessOnLeft by AppSettings.brightnessOnLeft.collectAsState()
+    val brightnessZonePercent by AppSettings.brightnessZonePercent.collectAsState()
+    val volumeZonePercent by AppSettings.volumeZonePercent.collectAsState()
+    val gestureHudScale by AppSettings.gestureHudScale.collectAsState()
+    val aiEnhanceMode by AppSettings.aiEnhanceMode.collectAsState()
+    val wifiQualityHeight by AppSettings.wifiQualityHeight.collectAsState()
+    val mobileQualityHeight by AppSettings.mobileQualityHeight.collectAsState()
+    val sbEnabled by AppSettings.sbEnabled.collectAsState()
+    val sbCategories by AppSettings.sbCategories.collectAsState()
+    val showQuickNotifs by AppSettings.showQuickNotifs.collectAsState()
+    val showQuickQuality by AppSettings.showQuickQuality.collectAsState()
+    val showCategoriesRow by AppSettings.showCategoriesRow.collectAsState()
+    val categoriesAboveQuickBar by AppSettings.categoriesAboveQuickBar.collectAsState()
+    val navTabOrder by AppSettings.navTabOrder.collectAsState()
+    val hiddenNavTabs by AppSettings.hiddenNavTabs.collectAsState()
+    val navBarPosition by AppSettings.navBarPosition.collectAsState()
+    val navBarStyle by AppSettings.navBarStyle.collectAsState()
+    val miniPlayerCorner by AppSettings.miniPlayerCorner.collectAsState()
+    val dpiBypassMode by AppSettings.dpiBypassMode.collectAsState()
+    val dpiAutoVpn by AppSettings.dpiAutoVpn.collectAsState()
+    val vpnActive by NothingDpiProxy.isVpnActive.collectAsState()
+    val startupAnimationEnabled by AppSettings.startupAnimationEnabled.collectAsState()
+    val nightAudioEnabled by AppSettings.nightAudioEnabled.collectAsState()
+    var showLaunchSplash by remember { mutableStateOf(true) }
+    var showUiCustomizerDialog by remember { mutableStateOf(false) }
+    var showSponsorBlockDialog by remember { mutableStateOf(false) }
+    var showDpiDialog by remember { mutableStateOf(false) }
+    val miniPlayerAlignment = when (miniPlayerCorner) {
+        "bottom_start" -> Alignment.BottomStart
+        "top_end" -> Alignment.TopEnd
+        "top_start" -> Alignment.TopStart
+        else -> Alignment.BottomEnd
+    }
+    var showGestureZonesDialog by remember { mutableStateOf(false) }
+    var showNotificationsScreen by remember { mutableStateOf(false) }
+    var notificationsList by remember { mutableStateOf(emptyList<NotificationEntry>()) }
+    var notificationsLoading by remember { mutableStateOf(false) }
+    var notifRefreshNonce by remember { mutableStateOf(0) }
+    val unreadNotifCount = remember(notificationsList) { notificationsList.count { it.isUnread } }
+    val isInPipMode by MainActivity.isInPipModeFlow.collectAsState()
+    val watchHistory by WatchHistoryManager.history.collectAsState()
+    val subscriptions by WatchHistoryManager.subscriptions.collectAsState()
+    val progressMap = remember(watchHistory) { WatchHistoryManager.buildProgressMap(watchHistory) }
+    val videoReactions by WatchHistoryManager.videoReactions.collectAsState()
+    val likedVideosCount = remember(videoReactions) { videoReactions.values.count { it == 1 } }
+    val tabs = remember {
+        listOf(
+            NothingNavTab("feed", "ЛЕНТА", Icons.Rounded.Home),
+            NothingNavTab("shorts", "SHORTS", Icons.Rounded.PlayArrow),
+            NothingNavTab("downloads", "ФАЙЛЫ", Icons.Rounded.Download),
+            NothingNavTab("profile", "ПРОФИЛЬ", Icons.Rounded.Person),
+            NothingNavTab("system", "СИСТЕМА", Icons.Rounded.Tune)
+        )
+    }
+    val categories = remember { listOf("РЕКОМЕНДАЦИИ", "ТЕХНО", "МУЗЫКА", "ИГРЫ", "ДИЗАЙН") }
+
+    var selectedTab by remember { mutableStateOf("feed") }
+    var selectedCategory by remember { mutableStateOf("РЕКОМЕНДАЦИИ") }
+    var activeVideo by remember { mutableStateOf<VideoCardItem?>(null) }
+    var isPlayerMinimized by remember { mutableStateOf(false) }
+    LaunchedEffect(activeVideo?.url) {
+        if (activeVideo != null) {
+            isPlayerMinimized = false
+        } else {
+            ActiveVideoWebHolder.releaseAll()
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { ActiveVideoWebHolder.releaseAll() }
+    }
+    LaunchedEffect(selectedTab) {
+        if (selectedTab == "shorts" && isPlayerMinimized) {
+            activeVideo = null
+            isPlayerMinimized = false
+        }
+    }
+    var activeVideoStartSec by remember { mutableStateOf(0f) }
+    var videoBackStack by remember { mutableStateOf<List<Pair<VideoCardItem, Float>>>(emptyList()) }
+    var videoForwardStack by remember { mutableStateOf<List<Pair<VideoCardItem, Float>>>(emptyList()) }
+    val incomingYouTubeLink by IncomingLinkHandler.pendingLink.collectAsState()
+    var activeChannelUrl by remember { mutableStateOf<String?>(null) }
+    var activeChannelName by remember { mutableStateOf<String?>(null) }
+    var activeChannelAvatar by remember { mutableStateOf<String?>(null) }
+    var activeChannelSourceVideo by remember { mutableStateOf<String?>(null) }
+    var activeShortsItems by remember { mutableStateOf(emptyList<VideoCardItem>()) }
+    var activeShortsIndex by remember { mutableStateOf(0) }
+    var globalShortsItems by remember { mutableStateOf(emptyList<VideoCardItem>()) }
+    var globalShortsNextPage by remember { mutableStateOf<Page?>(null) }
+    var globalShortsQuery by remember { mutableStateOf("#shorts") }
+    var globalShortsLoading by remember { mutableStateOf(false) }
+    var globalShortsLoadingMore by remember { mutableStateOf(false) }
+    var globalShortsError by remember { mutableStateOf<String?>(null) }
+    var globalShortsSeed by remember { mutableStateOf(0) }
+    var globalShortsGoogleCont by remember { mutableStateOf<String?>(null) }
+    var activeShortsStep by remember { mutableStateOf(1) }
+    var activeShortsLoadingMore by remember { mutableStateOf(false) }
+    var extraFeedItems by remember { mutableStateOf(emptyList<VideoCardItem>()) }
+    var extraFeedLoading by remember { mutableStateOf(false) }
+    var extraFeedStep by remember { mutableStateOf(0) }
+    var extraFeedGoogleCont by remember { mutableStateOf<String?>(null) }
+    var isLoggedIn by remember { mutableStateOf(YouTubeAuthManager.isLoggedIn()) }
+    var showLoginScreen by remember { mutableStateOf(false) }
+
+    var isSearchOpen by remember { mutableStateOf(false) }
+    var searchInput by remember { mutableStateOf("") }
+    var activeSearchQuery by remember { mutableStateOf("") }
+    val savedSearchHistory by WatchHistoryManager.searchHistory.collectAsState()
+    var searchSuggestions by remember { mutableStateOf(emptyList<String>()) }
+    var showSearchSuggestions by remember { mutableStateOf(true) }
+    var searchItems by remember { mutableStateOf(emptyList<VideoCardItem>()) }
+    var searchNextPage by remember { mutableStateOf<Page?>(null) }
+    var searchLoading by remember { mutableStateOf(false) }
+    var searchLoadingMore by remember { mutableStateOf(false) }
+    var searchError by remember { mutableStateOf<String?>(null) }
+    val searchFocusRequester = remember { FocusRequester() }
+
+    var feedItems by remember { mutableStateOf<List<VideoCardItem>>(emptyList()) }
+    var feedNextPage by remember { mutableStateOf<Page?>(null) }
+    var feedContinuation by remember { mutableStateOf<String?>(null) }
+    var feedQuery by remember { mutableStateOf("") }
+    var feedLoading by remember { mutableStateOf(true) }
+    var feedLoadingMore by remember { mutableStateOf(false) }
+    var feedError by remember { mutableStateOf<String?>(null) }
+    var feedRefreshNonce by remember { mutableStateOf(0) }
+
+    val downloadTasks by VideoDownloadManager.tasks.collectAsState()
+    val savedFiles by VideoDownloadManager.savedFiles.collectAsState()
+    var galleryToast by remember { mutableStateOf<String?>(null) }
+    var diagResults by remember { mutableStateOf<List<String>>(emptyList()) }
+    var diagRunning by remember { mutableStateOf(false) }
+    var logLines by remember { mutableStateOf<List<String>>(emptyList()) }
+
+    val feedListState = rememberLazyListState()
+    val searchListState = rememberLazyListState()
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(isSearchOpen) {
+        if (isSearchOpen && activeSearchQuery.isBlank()) {
+            try { searchFocusRequester.requestFocus() } catch (_: Throwable) {}
+        }
+    }
+
+    LaunchedEffect(isSearchOpen, searchInput, showSearchSuggestions) {
+        if (!isSearchOpen || !showSearchSuggestions) {
+            searchSuggestions = emptyList()
+            return@LaunchedEffect
+        }
+        val q = searchInput.trim()
+        if (q.isEmpty()) {
+            searchSuggestions = emptyList()
+            return@LaunchedEffect
+        }
+        delay(200L)
+        searchSuggestions = SearchSuggestionsApi.fetchSuggestions(q)
+    }
+
+    BackHandler(enabled = isSearchOpen && activeVideo == null && activeChannelName == null && activeShortsItems.isEmpty() && !showLoginScreen) {
+        isSearchOpen = false
+        keyboardController?.hide()
+    }
+
+    BackHandler(enabled = !isSearchOpen && selectedTab != "feed" && activeVideo == null && activeChannelName == null && activeShortsItems.isEmpty() && !showLoginScreen) {
+        selectedTab = "feed"
+    }
+
+    LaunchedEffect(selectedCategory, feedRefreshNonce, isLoggedIn) {
+        feedLoading = true
+        feedError = null
+        feedNextPage = null
+        feedContinuation = null
+        try {
+            when {
+                selectedCategory == "РЕКОМЕНДАЦИИ" && isLoggedIn -> {
+                    val page = YouTubeAccountApi.fetchHomeFeed()
+                    feedItems = page.items
+                    feedContinuation = page.continuation
+                    if (page.items.isEmpty()) {
+                        feedError = "Не удалось получить личные рекомендации. Попробуйте обновить."
+                    }
+                }
+                selectedCategory == "ИСТОРИЯ" && isLoggedIn -> {
+                    val page = YouTubeAccountApi.fetchHistoryFeed()
+                    feedItems = page.items
+                    feedContinuation = page.continuation
+                    if (page.items.isEmpty()) {
+                        feedError = "История просмотров пуста или отключена в аккаунте Google."
+                    }
+                }
+                selectedCategory == "ИСТОРИЯ" && !isLoggedIn -> {
+                    feedItems = emptyList()
+                }
+                else -> {
+                    val query = YouTubeRepository.queryForCategory(selectedCategory)
+                    feedQuery = query
+                    val page = YouTubeRepository.loadFeed(query)
+                    feedItems = page.items
+                    feedNextPage = page.nextPage
+                    if (page.items.isEmpty()) {
+                        feedError = "YouTube вернул пустой список. Проверьте VPN."
+                    }
+                }
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            feedItems = emptyList()
+            feedError = "${t.javaClass.simpleName}: ${t.message ?: "Нет ответа от YouTube"}"
+        } finally {
+            feedLoading = false
+            logLines = NetworkClient.getLogs()
+        }
+    }
+
+    val shouldPrefetchFeed by remember {
+        derivedStateOf {
+            val lastVisible = feedListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            val total = feedListState.layoutInfo.totalItemsCount
+            total > 0 && lastVisible >= total - 5
+        }
+    }
+
+    LaunchedEffect(shouldPrefetchFeed, feedNextPage, feedContinuation, feedLoading, feedLoadingMore) {
+        if (!shouldPrefetchFeed || feedLoading || feedLoadingMore) return@LaunchedEffect
+        val cont = feedContinuation
+        val next = feedNextPage
+        if (!cont.isNullOrBlank() && isLoggedIn && (selectedCategory == "РЕКОМЕНДАЦИИ" || selectedCategory == "ИСТОРИЯ")) {
+            feedLoadingMore = true
+            try {
+                val more = if (selectedCategory == "ИСТОРИЯ") {
+                    YouTubeAccountApi.fetchHistoryFeed(cont)
+                } else {
+                    YouTubeAccountApi.fetchHomeFeed(cont)
+                }
+                val existing = feedItems.map { it.id }.toHashSet()
+                feedItems = feedItems + more.items.filter { existing.add(it.id) }
+                feedContinuation = more.continuation
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                feedContinuation = null
+            } finally {
+                feedLoadingMore = false
+                logLines = NetworkClient.getLogs()
+            }
+        } else if (next != null) {
+            feedLoadingMore = true
+            try {
+                val more = YouTubeRepository.loadMore(feedQuery, next)
+                val existing = feedItems.map { it.id }.toHashSet()
+                feedItems = feedItems + more.items.filter { existing.add(it.id) }
+                feedNextPage = more.nextPage
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                feedNextPage = null
+            } finally {
+                feedLoadingMore = false
+                logLines = NetworkClient.getLogs()
+            }
+        }
+    }
+
+    fun runSearch(q: String) {
+        val trimmed = q.trim()
+        if (trimmed.isEmpty()) return
+        keyboardController?.hide()
+        searchInput = trimmed
+        activeSearchQuery = trimmed
+        showSearchSuggestions = false
+        WatchHistoryManager.addSearchQuery(trimmed)
+        scope.launch {
+            searchLoading = true
+            searchError = null
+            searchNextPage = null
+            try {
+                val page = YouTubeRepository.loadFeed(trimmed)
+                if (page.items.isEmpty()) {
+                    searchItems = emptyList()
+                    searchError = "Ничего не найдено по запросу «$trimmed»"
+                } else {
+                    searchItems = page.items
+                    searchNextPage = page.nextPage
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                searchItems = emptyList()
+                searchError = "${t.javaClass.simpleName}: ${t.message ?: "Ошибка поиска"}"
+            } finally {
+                searchLoading = false
+                logLines = NetworkClient.getLogs()
+            }
+        }
+    }
+
+    val shouldPrefetchSearch by remember {
+        derivedStateOf {
+            val lastVisible = searchListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            val total = searchListState.layoutInfo.totalItemsCount
+            total > 0 && lastVisible >= total - 5
+        }
+    }
+
+    LaunchedEffect(shouldPrefetchSearch, searchNextPage, searchLoading, searchLoadingMore) {
+        val next = searchNextPage
+        if (shouldPrefetchSearch && next != null && !searchLoading && !searchLoadingMore && activeSearchQuery.isNotBlank()) {
+            searchLoadingMore = true
+            try {
+                val more = YouTubeRepository.loadMore(activeSearchQuery, next)
+                val existing = searchItems.map { it.id }.toHashSet()
+                searchItems = searchItems + more.items.filter { existing.add(it.id) }
+                searchNextPage = more.nextPage
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                searchNextPage = null
+            } finally {
+                searchLoadingMore = false
+                logLines = NetworkClient.getLogs()
+            }
+        }
+    }
+
+    LaunchedEffect(incomingYouTubeLink) {
+        val link = incomingYouTubeLink ?: return@LaunchedEffect
+        IncomingLinkHandler.consume()
+        activeChannelUrl = null
+        activeChannelName = null
+        activeChannelAvatar = null
+        activeChannelSourceVideo = null
+        isSearchOpen = false
+        if (link.isShort) {
+            activeVideo = null
+            activeShortsItems = listOf(link.video)
+            activeShortsIndex = 0
+        } else {
+            activeShortsItems = emptyList()
+            activeVideoStartSec = if (link.startSec > 0f) {
+                link.startSec
+            } else {
+                WatchHistoryManager.getSavedPositionSec(link.video.url)
+            }
+            videoBackStack = emptyList()
+            videoForwardStack = emptyList()
+            activeVideo = link.video
+        }
+    }
+
+    LaunchedEffect(isLoggedIn, subscriptions.size, notifRefreshNonce) {
+        notificationsLoading = true
+        try {
+            notificationsList = NotificationsApi.fetchNotifications(context, subscriptions)
+        } catch (_: Throwable) {
+        } finally {
+            notificationsLoading = false
+        }
+    }
+
+    LaunchedEffect(isLoggedIn) {
+        if (isLoggedIn) {
+            val googleSubs = GoogleSyncApi.fetchGoogleSubscriptions()
+            if (googleSubs.isNotEmpty()) {
+                WatchHistoryManager.mergeCloudSubscriptions(googleSubs)
+            }
+        }
+    }
+
+    LaunchedEffect(selectedCategory, feedRefreshNonce, isLoggedIn) {
+        extraFeedItems = emptyList()
+        extraFeedStep = 0
+        extraFeedGoogleCont = null
+        extraFeedLoading = false
+    }
+
+    LaunchedEffect(selectedTab, globalShortsSeed) {
+        if (selectedTab == "system") {
+            logLines = NetworkClient.getLogs()
+        } else if (selectedTab == "downloads") {
+            VideoDownloadManager.refreshSavedFiles(context)
+        } else if (selectedTab == "shorts" && globalShortsItems.isEmpty()) {
+            if (globalShortsLoading) return@LaunchedEffect
+            globalShortsLoading = true
+            globalShortsError = null
+            try {
+                val (items, nextCont) = GoogleSyncApi.fetchInfiniteShorts(
+                    seenKeys = emptySet(),
+                    step = globalShortsSeed,
+                    googleContinuation = null
+                )
+                if (items.isNotEmpty()) {
+                    globalShortsItems = items
+                    globalShortsGoogleCont = nextCont
+                    globalShortsNextPage = null
+                } else {
+                    val page = YouTubeRepository.loadShortsFeed(globalShortsSeed)
+                    globalShortsItems = page.items
+                    globalShortsNextPage = page.nextPage
+                    globalShortsQuery = page.query
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                globalShortsError = t.message ?: "Не удалось загрузить Shorts"
+            } finally {
+                globalShortsLoading = false
+            }
+        }
+    }
+
+    if (showLoginScreen) {
+        GoogleLoginScreen(
+            onClose = { showLoginScreen = false },
+            onSuccess = {
+                isLoggedIn = YouTubeAuthManager.isLoggedIn()
+                showLoginScreen = false
+                feedRefreshNonce++
+            }
+        )
+        return
+    }
+
+    val sharedPlayer = remember {
+        androidx.compose.runtime.movableContentOf<VideoCardItem> { currentVid ->
+            val fallbackPool = if (isSearchOpen && searchItems.isNotEmpty()) searchItems else feedItems
+            NothingPlayerScreen(
+                initialVideo = currentVid,
+                initialStartSec = activeVideoStartSec,
+                fallbackVideos = fallbackPool,
+                isLoggedIn = isLoggedIn,
+                isMinimized = isPlayerMinimized,
+                isInPipMode = isInPipMode,
+                onMinimize = { isPlayerMinimized = true },
+                onExpand = { isPlayerMinimized = false },
+                canGoPrevious = videoBackStack.isNotEmpty(),
+                hasForwardHistory = videoForwardStack.isNotEmpty(),
+                onPreviousVideo = { currentSec ->
+                    val prev = videoBackStack.lastOrNull()
+                    if (prev != null) {
+                        videoForwardStack = videoForwardStack + (currentVid to currentSec)
+                        videoBackStack = videoBackStack.dropLast(1)
+                        activeVideoStartSec = prev.second
+                        activeVideo = prev.first
+                    }
+                },
+                onNextVideo = { currentSec, nextCandidate ->
+                    val fwd = videoForwardStack.lastOrNull()
+                    if (fwd != null) {
+                        videoBackStack = (videoBackStack + (currentVid to currentSec)).takeLast(30)
+                        videoForwardStack = videoForwardStack.dropLast(1)
+                        activeVideoStartSec = fwd.second
+                        activeVideo = fwd.first
+                    } else if (nextCandidate != null) {
+                        videoBackStack = (videoBackStack + (currentVid to currentSec)).takeLast(30)
+                        activeVideoStartSec = WatchHistoryManager.getSavedPositionSec(nextCandidate.url)
+                        activeVideo = nextCandidate
+                    }
+                },
+                activeNavTab = selectedTab,
+                onSelectNavTab = { tab ->
+                    activeChannelUrl = null
+                    activeChannelName = null
+                    activeChannelAvatar = null
+                    activeChannelSourceVideo = null
+                    activeShortsItems = emptyList()
+                    selectedTab = tab
+                    if (miniPlayerEnabled && tab != "shorts" && !currentVid.url.startsWith("file://")) {
+                        isPlayerMinimized = true
+                    } else {
+                        activeVideo = null
+                        isPlayerMinimized = false
+                        activeVideoStartSec = 0f
+                        videoBackStack = emptyList()
+                        videoForwardStack = emptyList()
+                    }
+                },
+                onOpenLogin = { showLoginScreen = true },
+                onOpenChannel = { chUrl, chName, chAvatar, srcVideoUrl ->
+                    activeChannelUrl = chUrl
+                    activeChannelName = chName
+                    activeChannelAvatar = chAvatar
+                    activeChannelSourceVideo = srcVideoUrl
+                    if (miniPlayerEnabled) {
+                        isPlayerMinimized = true
+                    } else {
+                        activeVideo = null
+                    }
+                },
+                onClose = {
+                    activeVideo = null
+                    isPlayerMinimized = false
+                    activeVideoStartSec = 0f
+                    videoBackStack = emptyList()
+                    videoForwardStack = emptyList()
+                },
+                onSelectVideo = { nextItem, currentSec ->
+                    videoBackStack = (videoBackStack + (currentVid to currentSec)).takeLast(30)
+                    videoForwardStack = emptyList()
+                    activeVideoStartSec = WatchHistoryManager.getSavedPositionSec(nextItem.url)
+                    activeVideo = nextItem
+                    isPlayerMinimized = false
+                }
+            )
+        }
+    }
+
+    if (activeVideo != null && (!isPlayerMinimized || isInPipMode)) {
+        sharedPlayer(activeVideo!!)
+        return
+    }
+
+    if (activeShortsItems.isNotEmpty()) {
+        ShortsPlayerScreen(
+            items = activeShortsItems,
+            initialIndex = activeShortsIndex,
+            showBackButton = true,
+            hasBottomNavBar = false,
+            onBack = { activeShortsItems = emptyList() },
+            onNeedMore = {
+                if (!activeShortsLoadingMore) {
+                    scope.launch {
+                        activeShortsLoadingMore = true
+                        try {
+                            val seen = activeShortsItems.map { WatchHistoryManager.canonicalKey(it.url) }.toHashSet()
+                            val (more, _) = GoogleSyncApi.fetchInfiniteShorts(
+                                seenKeys = seen,
+                                step = activeShortsStep,
+                                googleContinuation = null
+                            )
+                            if (more.isNotEmpty()) {
+                                activeShortsItems = activeShortsItems + more
+                            }
+                            activeShortsStep++
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (_: Throwable) {
+                            activeShortsStep++
+                        } finally {
+                            activeShortsLoadingMore = false
+                        }
+                    }
+                }
+            },
+            onOpenChannel = { chUrl, chName, chAvatar, srcVideoUrl ->
+                activeShortsItems = emptyList()
+                activeChannelUrl = chUrl
+                activeChannelName = chName
+                activeChannelAvatar = chAvatar
+                activeChannelSourceVideo = srcVideoUrl
+            }
+        )
+        return
+    }
+
+    if (showNotificationsScreen) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            NotificationsScreen(
+                items = notificationsList,
+                isLoading = notificationsLoading,
+                isLoggedIn = isLoggedIn,
+                onBack = { showNotificationsScreen = false },
+                onSearch = {
+                    showNotificationsScreen = false
+                    isSearchOpen = true
+                    showSearchSuggestions = true
+                },
+                onRefresh = { notifRefreshNonce++ },
+                onOpenLogin = {
+                    showNotificationsScreen = false
+                    showLoginScreen = true
+                },
+                onClickItem = { entry ->
+                    NotificationsApi.markRead(context, entry.id)
+                    NotificationsApi.markRead(context, entry.videoId)
+                    notificationsList = notificationsList.map {
+                        if (it.id == entry.id || it.videoId == entry.videoId) it.copy(isUnread = false) else it
+                    }
+                    showNotificationsScreen = false
+                    val card = VideoCardItem(
+                        id = entry.videoUrl,
+                        url = entry.videoUrl,
+                        title = entry.title,
+                        channel = entry.channelName,
+                        avatarUrl = entry.avatarUrl,
+                        thumbnailUrl = entry.thumbnailUrl,
+                        durationText = "",
+                        metaText = entry.timeText,
+                        isLive = false,
+                        channelUrl = entry.channelUrl,
+                        isShort = entry.isShort
+                    )
+                    if (entry.isShort) {
+                        activeVideo = null
+                        isPlayerMinimized = false
+                        activeShortsItems = listOf(card)
+                        activeShortsIndex = 0
+                    } else {
+                        activeShortsItems = emptyList()
+                        activeVideoStartSec = WatchHistoryManager.getSavedPositionSec(card.url)
+                        videoBackStack = emptyList()
+                        videoForwardStack = emptyList()
+                        activeVideo = card
+                        isPlayerMinimized = false
+                    }
+                }
+            )
+            if (activeVideo != null && isPlayerMinimized && !isInPipMode) {
+                Box(modifier = Modifier.align(Alignment.BottomEnd).zIndex(50f)) {
+                    sharedPlayer(activeVideo!!)
+                }
+            }
+        }
+        return
+    }
+
+    if (activeChannelName != null) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            ChannelScreen(
+                channelUrl = activeChannelUrl,
+                channelName = activeChannelName!!,
+                initialAvatarUrl = activeChannelAvatar,
+                sourceVideoUrl = activeChannelSourceVideo,
+                onBack = {
+                    activeChannelUrl = null
+                    activeChannelName = null
+                    activeChannelAvatar = null
+                    activeChannelSourceVideo = null
+                },
+                onSelectVideo = { video ->
+                    activeVideoStartSec = WatchHistoryManager.getSavedPositionSec(video.url)
+                    videoBackStack = emptyList()
+                    videoForwardStack = emptyList()
+                    activeVideo = video
+                    isPlayerMinimized = false
+                },
+                onOpenShorts = { list, idx ->
+                    activeVideo = null
+                    isPlayerMinimized = false
+                    activeShortsItems = list
+                    activeShortsIndex = idx
+                }
+            )
+            if (activeVideo != null && isPlayerMinimized && !isInPipMode) {
+                Box(modifier = Modifier.align(Alignment.BottomEnd).zIndex(50f)) {
+                    sharedPlayer(activeVideo!!)
+                }
+            }
+        }
+        return
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(NothingColors.Black)
+            .nothingDotGrid(spacing = 24.dp, dotRadius = 0.8.dp)
+    ) {
+        if (activeVideo != null && isPlayerMinimized && !isInPipMode) {
+            Box(modifier = Modifier.align(miniPlayerAlignment).zIndex(50f)) {
+                sharedPlayer(activeVideo!!)
+            }
+        }
+        if (showGestureZonesDialog) {
+            GestureZoneSettingsDialog(onDismiss = { showGestureZonesDialog = false })
+        }
+        if (showSponsorBlockDialog) {
+            SponsorBlockSettingsDialog(onDismiss = { showSponsorBlockDialog = false })
+        }
+        if (showUiCustomizerDialog) {
+            UiCustomizerDialog(onDismiss = { showUiCustomizerDialog = false })
+        }
+        if (showDpiDialog) {
+            DpiBypassSettingsDialog(onDismiss = { showDpiDialog = false })
+        }
+        if (showLaunchSplash) {
+            YouTubeSplashOverlay(onFinished = { showLaunchSplash = false })
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (selectedTab == "shorts" && !isSearchOpen) Modifier else Modifier.statusBarsPadding())
+        ) {
+            if (isSearchOpen) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .staggeredEntrance(startupAnimationEnabled, 0, 20f, 340)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(NothingColors.SurfaceElevated)
+                            .border(1.dp, NothingColors.Border, CircleShape)
+                            .clickable {
+                                isSearchOpen = false
+                                keyboardController?.hide()
+                            }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ArrowBack,
+                            contentDescription = "Закрыть поиск",
+                            tint = NothingColors.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    OutlinedTextField(
+                        value = searchInput,
+                        onValueChange = {
+                            searchInput = it
+                            showSearchSuggestions = true
+                        },
+                        placeholder = {
+                            Text(
+                                text = "Поиск на YouTube...",
+                                fontSize = 14.sp,
+                                color = NothingColors.TextMuted
+                            )
+                        },
+                        singleLine = true,
+                        trailingIcon = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(end = 6.dp)
+                            ) {
+                                if (searchInput.isNotEmpty()) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Очистить",
+                                        tint = NothingColors.TextSecondary,
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .clickable {
+                                                searchInput = ""
+                                                activeSearchQuery = ""
+                                                searchItems = emptyList()
+                                                showSearchSuggestions = true
+                                            }
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                }
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(if (searchInput.isNotBlank()) NothingColors.Red else NothingColors.SurfaceElevated)
+                                        .clickable { runSearch(searchInput) }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Search,
+                                        contentDescription = "Найти",
+                                        tint = NothingColors.White,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                            }
+                        },
+                        shape = CircleShape,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = NothingColors.Surface,
+                            unfocusedContainerColor = NothingColors.Surface,
+                            focusedBorderColor = NothingColors.White,
+                            unfocusedBorderColor = NothingColors.Border,
+                            focusedTextColor = NothingColors.White,
+                            unfocusedTextColor = NothingColors.White,
+                            cursorColor = NothingColors.Red
+                        ),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { runSearch(searchInput) }),
+                        modifier = Modifier
+                            .weight(1f)
+                            .focusRequester(searchFocusRequester)
+                    )
+                }
+
+                val trimmedQuery = searchInput.trim()
+                val matchingHistory = remember(savedSearchHistory, trimmedQuery) {
+                    if (trimmedQuery.isEmpty()) savedSearchHistory.take(12)
+                    else savedSearchHistory.filter { it.contains(trimmedQuery, ignoreCase = true) }.take(5)
+                }
+                val historyLowerSet = remember(matchingHistory) {
+                    matchingHistory.map { it.lowercase() }.toHashSet()
+                }
+                val filteredSuggestions = remember(searchSuggestions, historyLowerSet) {
+                    searchSuggestions.filter { it.lowercase() !in historyLowerSet }
+                }
+
+                LazyColumn(
+                    state = searchListState,
+                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 32.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (showSearchSuggestions) 2.dp else 14.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    if (showSearchSuggestions) {
+                        if (matchingHistory.isNotEmpty() && trimmedQuery.isEmpty()) {
+                            item {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 4.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = "ИСТОРИЯ ПОИСКА",
+                                        color = NothingColors.TextMuted,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.sp,
+                                        letterSpacing = 1.4.sp
+                                    )
+                                    Text(
+                                        text = "ОЧИСТИТЬ",
+                                        color = NothingColors.Red,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.sp,
+                                        modifier = Modifier.clickable { WatchHistoryManager.clearSearchHistory() }
+                                    )
+                                }
+                            }
+                        }
+                        items(matchingHistory, key = { "sh_$it" }) { q ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { runSearch(q) }
+                                    .padding(horizontal = 8.dp, vertical = 11.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.History,
+                                    contentDescription = null,
+                                    tint = NothingColors.TextSecondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(14.dp))
+                                Text(
+                                    text = q,
+                                    color = NothingColors.White,
+                                    fontSize = 14.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Удалить",
+                                    tint = NothingColors.TextMuted,
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clickable { WatchHistoryManager.removeSearchQuery(q) }
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Icon(
+                                    imageVector = Icons.Rounded.NorthWest,
+                                    contentDescription = "Подставить",
+                                    tint = NothingColors.TextSecondary,
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clickable {
+                                            searchInput = "$q "
+                                            showSearchSuggestions = true
+                                        }
+                                )
+                            }
+                        }
+                        items(filteredSuggestions, key = { "sg_$it" }) { sug ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { runSearch(sug) }
+                                    .padding(horizontal = 8.dp, vertical = 11.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = NothingColors.TextSecondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(14.dp))
+                                Text(
+                                    text = sug,
+                                    color = NothingColors.White,
+                                    fontSize = 14.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.NorthWest,
+                                    contentDescription = "Подставить",
+                                    tint = NothingColors.TextSecondary,
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clickable {
+                                            searchInput = "$sug "
+                                            showSearchSuggestions = true
+                                        }
+                                )
+                            }
+                        }
+                    } else if (searchLoading) {
+                        items(4) { NothingSkeletonCard() }
+                    } else if (searchError != null && searchItems.isEmpty()) {
+                        item {
+                            ErrorCard(
+                                message = searchError ?: "Ошибка поиска",
+                                onRetry = { runSearch(activeSearchQuery) },
+                                onDiagnostics = {
+                                    isSearchOpen = false
+                                    selectedTab = "system"
+                                }
+                            )
+                        }
+                    } else if (searchItems.isNotEmpty()) {
+                        items(searchItems, key = { it.id }) { item ->
+                            val key = WatchHistoryManager.canonicalKey(item.url)
+                            NothingWatchedVideoCard(
+                                title = item.title,
+                                channel = item.channel,
+                                meta = item.metaText,
+                                duration = item.durationText,
+                                thumbnailUrl = item.thumbnailUrl,
+                                avatarUrl = item.avatarUrl,
+                                isLive = item.isLive,
+                                watchProgress = progressMap[key] ?: 0f,
+                                onClick = {
+                                    activeVideoStartSec = WatchHistoryManager.getSavedPositionSec(item.url)
+                                    videoBackStack = emptyList()
+                                    videoForwardStack = emptyList()
+                                    activeVideo = item
+                                }
+                            )
+                        }
+                        if (searchLoadingMore) {
+                            item { NothingSkeletonCard() }
+                        }
+                    }
+                }
+            } else {
+                if (selectedTab != "shorts") {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.staggeredEntrance(startupAnimationEnabled && !showLaunchSplash, 0, 28f, 560, if (showLaunchSplash) 0 else 1)
+                    ) {
+                        DotMatrixPlayEmblem(modifier = Modifier.size(28.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "NOTHING // TUBE",
+                            color = NothingColors.White,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            letterSpacing = 1.8.sp
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(NothingColors.SurfaceElevated)
+                                .border(1.dp, NothingColors.Border, CircleShape)
+                                .clickable {
+                                    isSearchOpen = true
+                                    showSearchSuggestions = true
+                                }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = "Поиск",
+                                tint = NothingColors.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        NothingPillTag(
+                            text = when {
+                                feedLoading -> "ЗАГРУЗКА"
+                                isLoggedIn -> "GOOGLE"
+                                else -> "ВОЙТИ"
+                            },
+                            accent = feedLoading || !isLoggedIn,
+                            onClick = {
+                                if (!isLoggedIn) showLoginScreen = true else selectedTab = "profile"
+                            }
+                        )
+                    }
+                }
+                if (navBarPosition == "top" && !isSearchOpen) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                    ) {
+                        CustomMainNavBar(
+                            activeTab = selectedTab,
+                            tabOrder = navTabOrder,
+                            hiddenTabs = hiddenNavTabs,
+                            style = navBarStyle,
+                            isTopBar = true,
+                            onSelectTab = { selectedTab = it }
+                        )
+                    }
+                }
+                }
+
+                LaunchedEffect(hiddenNavTabs) {
+                    if (selectedTab in hiddenNavTabs) selectedTab = "feed"
+                }
+
+                when (selectedTab) {
+                    "feed" -> {
+                        val renderFeedQuickBar: @Composable () -> Unit = {
+                            if (!isSearchOpen && (showQuickNotifs || showQuickQuality)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
+                                        .staggeredEntrance(startupAnimationEnabled && !showLaunchSplash, 1, 38f, 620, if (showLaunchSplash) 0 else 1)
+                                ) {
+                                    if (showQuickNotifs) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(NothingColors.Surface)
+                                                .border(1.dp, NothingColors.Border, CircleShape)
+                                                .clickable {
+                                                    showNotificationsScreen = true
+                                                    if (notificationsList.isEmpty()) notifRefreshNonce++
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.NotificationsNone,
+                                                contentDescription = "Уведомления",
+                                                tint = NothingColors.White,
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "Уведомления",
+                                                color = NothingColors.White,
+                                                fontWeight = FontWeight.Medium,
+                                                fontSize = 12.sp
+                                            )
+                                            if (unreadNotifCount > 0) {
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Box(
+                                                    contentAlignment = Alignment.Center,
+                                                    modifier = Modifier
+                                                        .clip(CircleShape)
+                                                        .background(NothingColors.Red)
+                                                        .padding(horizontal = 6.dp, vertical = 1.dp)
+                                                ) {
+                                                    Text(
+                                                        text = if (unreadNotifCount > 9) "9+" else unreadNotifCount.toString(),
+                                                        color = Color.White,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 10.sp
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        Spacer(modifier = Modifier.width(1.dp))
+                                    }
+                                    if (showQuickQuality) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(if (aiEnhanceMode != "off") NothingColors.Red else NothingColors.Surface)
+                                                .border(
+                                                    1.dp,
+                                                    if (aiEnhanceMode != "off") NothingColors.Red else NothingColors.Border,
+                                                    CircleShape
+                                                )
+                                                .clickable {
+                                                    val order = listOf("off", "auto", "sharp", "vivid")
+                                                    val next = order[(order.indexOf(aiEnhanceMode) + 1) % order.size]
+                                                    AppSettings.setAiEnhanceMode(next)
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.AutoAwesome,
+                                                contentDescription = "Качество",
+                                                tint = if (aiEnhanceMode != "off") Color.White else NothingColors.White,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Text(
+                                                text = if (aiEnhanceMode == "off") "Авто качество" else AppSettings.aiModeLabel(aiEnhanceMode),
+                                                color = if (aiEnhanceMode != "off") Color.White else NothingColors.White,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (!categoriesAboveQuickBar) {
+                            renderFeedQuickBar()
+                        }
+                        if (showCategoriesRow) {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .padding(bottom = 12.dp)
+                                    .staggeredEntrance(startupAnimationEnabled && !showLaunchSplash, 2, 44f, 660, if (showLaunchSplash) 0 else 1)
+                            ) {
+                                items(categories) { cat ->
+                                    NothingPillTag(
+                                        text = cat,
+                                        accent = cat == selectedCategory,
+                                        onClick = {
+                                            if (selectedCategory != cat) {
+                                                selectedCategory = cat
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        if (categoriesAboveQuickBar) {
+                            renderFeedQuickBar()
+                        }
+
+                        LazyColumn(
+                            state = feedListState,
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 104.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            if (selectedCategory == "ИСТОРИЯ" && watchHistory.isNotEmpty()) {
+                                item {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "НЕДАВНО ПРОСМОТРЕННЫЕ (${watchHistory.size})",
+                                            color = NothingColors.TextSecondary,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp,
+                                            letterSpacing = 1.4.sp
+                                        )
+                                        NothingPillTag(
+                                            text = "ОЧИСТИТЬ",
+                                            accent = false,
+                                            onClick = { WatchHistoryManager.clearHistory() }
+                                        )
+                                    }
+                                }
+                                items(watchHistory, key = { "hist_${it.video.id}" }) { entry ->
+                                    val resumePos = WatchHistoryManager.getSavedPositionSec(entry.video.url)
+                                    val resumeMeta = if (resumePos >= 3f) {
+                                        "ПРОДОЛЖИТЬ С ${YouTubeRepository.formatDuration(resumePos.toLong())} • ${entry.video.metaText}"
+                                    } else {
+                                        entry.video.metaText
+                                    }
+                                    NothingVideoCard(
+                                        title = entry.video.title,
+                                        channel = entry.video.channel,
+                                        meta = resumeMeta,
+                                        duration = entry.video.durationText,
+                                        thumbnailUrl = entry.video.thumbnailUrl,
+                                        avatarUrl = entry.video.avatarUrl,
+                                        isLive = entry.video.isLive,
+                                        onClick = {
+                                            activeVideoStartSec = resumePos
+                                            videoBackStack = emptyList()
+                                            videoForwardStack = emptyList()
+                                            activeVideo = entry.video
+                                        }
+                                    )
+                                }
+                            }
+
+                            if (!isLoggedIn && (selectedCategory == "РЕКОМЕНДАЦИИ" || (selectedCategory == "ИСТОРИЯ" && watchHistory.isEmpty()))) {
+                                item {
+                                    LoginPromptCard(
+                                        title = if (selectedCategory == "ИСТОРИЯ") "ИСТОРИЯ YOUTUBE" else "ЛИЧНЫЕ РЕКОМЕНДАЦИИ",
+                                        desc = "Войди в свой аккаунт Google, чтобы подтянуть рекомендации и историю просмотров.",
+                                        onLogin = { showLoginScreen = true }
+                                    )
+                                }
+                            }
+
+                            if (feedLoading) {
+                                items(4) { NothingSkeletonCard() }
+                            } else if (feedError != null && feedItems.isEmpty() && !(selectedCategory == "ИСТОРИЯ" && watchHistory.isNotEmpty())) {
+                                item {
+                                    ErrorCard(
+                                        message = feedError ?: "Ошибка сети",
+                                        onRetry = { feedRefreshNonce++ },
+                                        onDiagnostics = { selectedTab = "system" }
+                                    )
+                                }
+                            } else {
+                                val localHistoryKeys = if (selectedCategory == "ИСТОРИЯ") {
+                                    watchHistory.map { InnerTubeFallback.extractVideoId(it.video.url) ?: it.video.url }.toHashSet()
+                                } else emptySet()
+                                val displayFeed = if (localHistoryKeys.isEmpty()) {
+                                    feedItems
+                                } else {
+                                    feedItems.filter { (InnerTubeFallback.extractVideoId(it.url) ?: it.url) !in localHistoryKeys }
+                                }
+                                items(displayFeed, key = { it.id }) { item ->
+                                    val key = WatchHistoryManager.canonicalKey(item.url)
+                                    NothingWatchedVideoCard(
+                                        title = item.title,
+                                        channel = item.channel,
+                                        meta = item.metaText,
+                                        duration = item.durationText,
+                                        thumbnailUrl = item.thumbnailUrl,
+                                        avatarUrl = item.avatarUrl,
+                                        isLive = item.isLive,
+                                        watchProgress = progressMap[key] ?: 0f,
+                                        onClick = {
+                                            activeVideoStartSec = WatchHistoryManager.getSavedPositionSec(item.url)
+                                            videoBackStack = emptyList()
+                                            videoForwardStack = emptyList()
+                                            activeVideo = item
+                                        }
+                                    )
+                                }
+                                items(extraFeedItems, key = { "inf_${it.id}" }) { item ->
+                                    val key = WatchHistoryManager.canonicalKey(item.url)
+                                    NothingWatchedVideoCard(
+                                        title = item.title,
+                                        channel = item.channel,
+                                        meta = item.metaText,
+                                        duration = item.durationText,
+                                        thumbnailUrl = item.thumbnailUrl,
+                                        avatarUrl = item.avatarUrl,
+                                        isLive = item.isLive,
+                                        watchProgress = progressMap[key] ?: 0f,
+                                        onClick = {
+                                            activeVideoStartSec = WatchHistoryManager.getSavedPositionSec(item.url)
+                                            videoBackStack = emptyList()
+                                            videoForwardStack = emptyList()
+                                            activeVideo = item
+                                        }
+                                    )
+                                }
+                                if (feedLoadingMore || extraFeedLoading) {
+                                    item { NothingSkeletonCard() }
+                                }
+                                if (!feedLoading && (displayFeed.isNotEmpty() || extraFeedItems.isNotEmpty())) {
+                                    item(key = "inf_tail_${selectedCategory}_${displayFeed.size}_${extraFeedItems.size}_${extraFeedStep}") {
+                                        LaunchedEffect(selectedCategory, extraFeedStep, feedLoadingMore) {
+                                            if (feedLoadingMore || extraFeedLoading) return@LaunchedEffect
+                                            extraFeedLoading = true
+                                            try {
+                                                val seen = (displayFeed + extraFeedItems)
+                                                    .map { WatchHistoryManager.canonicalKey(it.url) }
+                                                    .toHashSet()
+                                                val (more, nextCont) = GoogleSyncApi.fetchInfiniteRecommendations(
+                                                    seenKeys = seen,
+                                                    step = extraFeedStep,
+                                                    category = selectedCategory,
+                                                    googleContinuation = extraFeedGoogleCont
+                                                )
+                                                if (more.isNotEmpty()) {
+                                                    val existingIds = (displayFeed + extraFeedItems).map { it.id }.toHashSet()
+                                                    extraFeedItems = extraFeedItems + more.filter { existingIds.add(it.id) }
+                                                }
+                                                extraFeedGoogleCont = nextCont
+                                                extraFeedStep++
+                                            } catch (ce: CancellationException) {
+                                                throw ce
+                                            } catch (_: Throwable) {
+                                                extraFeedStep++
+                                            } finally {
+                                                extraFeedLoading = false
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    "downloads" -> {
+                        LazyColumn(
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 104.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            if (galleryToast != null) {
+                                item {
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = NothingColors.SurfaceElevated,
+                                        border = BorderStroke(1.dp, NothingColors.Red),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = galleryToast ?: "",
+                                            color = NothingColors.White,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 11.sp,
+                                            modifier = Modifier.padding(14.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (downloadTasks.isNotEmpty()) {
+                                item {
+                                    Row(
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "АКТИВНЫЕ ЗАГРУЗКИ",
+                                            color = NothingColors.TextSecondary,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp,
+                                            letterSpacing = 1.5.sp
+                                        )
+                                        NothingPillTag(
+                                            text = "СКРЫТЬ ГОТОВЫЕ",
+                                            accent = false,
+                                            onClick = { VideoDownloadManager.clearFinishedTasks() }
+                                        )
+                                    }
+                                }
+                                items(downloadTasks, key = { it.id }) { task ->
+                                    Surface(
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = NothingColors.Surface,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (task.isError) NothingColors.Red else NothingColors.Border
+                                        ),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(modifier = Modifier.padding(14.dp)) {
+                                            Text(
+                                                text = "${task.title} [${task.quality}]",
+                                                color = NothingColors.White,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 13.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Text(
+                                                text = if (task.etaText.isNotBlank() && !task.isError && task.progress < 100) {
+                                                    "${task.status}  •  ${task.etaText}"
+                                                } else {
+                                                    task.status
+                                                },
+                                                color = if (task.isError) NothingColors.Red else NothingColors.TextSecondary,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 10.sp
+                                            )
+                                            if (!task.isError && task.progress < 100) {
+                                                Spacer(modifier = Modifier.height(8.dp))
+                                                LinearProgressIndicator(
+                                                    progress = { task.progress / 100f },
+                                                    color = NothingColors.Red,
+                                                    trackColor = NothingColors.SurfaceElevated,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(4.dp)
+                                                        .clip(CircleShape)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            item {
+                                Text(
+                                    text = "СОХРАНЁННЫЕ ВИДЕО (${savedFiles.size})",
+                                    color = NothingColors.TextSecondary,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    letterSpacing = 1.5.sp,
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
+                            }
+
+                            if (savedFiles.isEmpty()) {
+                                item {
+                                    ModulePlaceholder(
+                                        code = "ФАЙЛЫ",
+                                        title = "ПОКА ПУСТО",
+                                        desc = "Открой любое видео и нажми СКАЧАТЬ — ролик сохранится в MP4 (со склейкой звука для 1080p+) и появится здесь для просмотра офлайн."
+                                    )
+                                }
+                            } else {
+                                items(savedFiles, key = { it.path }) { file ->
+                                    Surface(
+                                        shape = RoundedCornerShape(20.dp),
+                                        color = NothingColors.Surface,
+                                        border = BorderStroke(1.dp, NothingColors.Border),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(modifier = Modifier.padding(14.dp)) {
+                                            Text(
+                                                text = file.name,
+                                                color = NothingColors.White,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 14.sp,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text(
+                                                text = "${file.sizeText}  •  ${file.dateText}",
+                                                color = NothingColors.TextSecondary,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 10.sp
+                                            )
+                                            Spacer(modifier = Modifier.height(10.dp))
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                NothingPillTag(
+                                                    text = "СМОТРЕТЬ",
+                                                    accent = true,
+                                                    onClick = {
+                                                        activeVideo = VideoCardItem(
+                                                            id = file.path,
+                                                            url = "file://${file.path}",
+                                                            title = file.name,
+                                                            channel = "ОФЛАЙН-ХРАНИЛИЩЕ",
+                                                            avatarUrl = null,
+                                                            thumbnailUrl = null,
+                                                            durationText = file.sizeText,
+                                                            metaText = file.dateText,
+                                                            isLive = false
+                                                        )
+                                                    }
+                                                )
+                                                NothingPillTag(
+                                                    text = "В ГАЛЕРЕЮ",
+                                                    accent = false,
+                                                    onClick = {
+                                                        scope.launch {
+                                                            galleryToast = VideoDownloadManager.exportToGallery(context, file.path)
+                                                        }
+                                                    }
+                                                )
+                                                Box(
+                                                    contentAlignment = Alignment.Center,
+                                                    modifier = Modifier
+                                                        .size(30.dp)
+                                                        .clip(CircleShape)
+                                                        .background(NothingColors.SurfaceElevated)
+                                                        .border(1.dp, NothingColors.Border, CircleShape)
+                                                        .clickable {
+                                                            VideoDownloadManager.deleteFile(context, file.path)
+                                                        }
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Delete,
+                                                        contentDescription = "Удалить",
+                                                        tint = NothingColors.Red,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    "shorts" -> {
+                        ShortsPlayerScreen(
+                            items = globalShortsItems,
+                            initialIndex = 0,
+                            isLoading = globalShortsLoading,
+                            errorText = globalShortsError,
+                            showBackButton = true,
+                            showRefreshButton = true,
+                            hasBottomNavBar = true,
+                            onBack = { selectedTab = "feed" },
+                            onRefresh = {
+                                globalShortsItems = emptyList()
+                                globalShortsGoogleCont = null
+                                globalShortsSeed++
+                            },
+                            onNeedMore = {
+                                if (!globalShortsLoadingMore) {
+                                    scope.launch {
+                                        globalShortsLoadingMore = true
+                                        try {
+                                            val seenKeys = globalShortsItems
+                                                .map { WatchHistoryManager.canonicalKey(it.url) }
+                                                .toHashSet()
+                                            val seenIds = globalShortsItems.map { it.id }.toHashSet()
+                                            val np = globalShortsNextPage
+                                            if (np != null) {
+                                                val more = YouTubeRepository.loadMoreShortsFeed(globalShortsQuery, np)
+                                                val fresh = more.items.filter {
+                                                    seenKeys.add(WatchHistoryManager.canonicalKey(it.url)) && seenIds.add(it.id)
+                                                }
+                                                globalShortsItems = globalShortsItems + fresh
+                                                globalShortsNextPage = more.nextPage
+                                            } else {
+                                                globalShortsSeed++
+                                                val (more, nextCont) = GoogleSyncApi.fetchInfiniteShorts(
+                                                    seenKeys = seenKeys,
+                                                    step = globalShortsSeed,
+                                                    googleContinuation = globalShortsGoogleCont
+                                                )
+                                                val fresh = more.filter { seenIds.add(it.id) }
+                                                if (fresh.isNotEmpty()) {
+                                                    globalShortsItems = globalShortsItems + fresh
+                                                }
+                                                globalShortsGoogleCont = nextCont
+                                            }
+                                        } catch (ce: CancellationException) {
+                                            throw ce
+                                        } catch (_: Throwable) {
+                                            globalShortsNextPage = null
+                                            globalShortsGoogleCont = null
+                                        } finally {
+                                            globalShortsLoadingMore = false
+                                        }
+                                    }
+                                }
+                            },
+                            onOpenChannel = { chUrl, chName, chAvatar, srcVideoUrl ->
+                                activeChannelUrl = chUrl
+                                activeChannelName = chName
+                                activeChannelAvatar = chAvatar
+                                activeChannelSourceVideo = srcVideoUrl
+                            }
+                        )
+                    }
+
+                    "profile" -> {
+                        ProfileScreen(
+                            isLoggedIn = isLoggedIn,
+                            watchHistory = watchHistory,
+                            subscriptions = subscriptions,
+                            progressMap = progressMap,
+                            likedCount = likedVideosCount,
+                            savedFilesCount = savedFiles.size,
+                            onOpenLogin = { showLoginScreen = true },
+                            onLogout = {
+                                YouTubeAuthManager.logout()
+                                isLoggedIn = false
+                                feedRefreshNonce++
+                                logLines = NetworkClient.getLogs()
+                            },
+                            onClearHistory = { WatchHistoryManager.clearHistory() },
+                            onOpenDownloads = { selectedTab = "downloads" },
+                            onOpenChannel = { chUrl, chName, chAvatar ->
+                                activeChannelUrl = chUrl
+                                activeChannelName = chName
+                                activeChannelAvatar = chAvatar
+                                activeChannelSourceVideo = null
+                            },
+                            onSelectVideo = { video, startSec ->
+                                if (video.isShort) {
+                                    activeShortsItems = listOf(video)
+                                    activeShortsIndex = 0
+                                } else {
+                                    activeVideoStartSec = startSec
+                                    videoBackStack = emptyList()
+                                    videoForwardStack = emptyList()
+                                    activeVideo = video
+                                }
+                            }
+                        )
+                    }
+
+                    else -> {
+                        LazyColumn(
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 104.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(22.dp),
+                                    color = NothingColors.Surface,
+                                    border = BorderStroke(1.dp, NothingColors.Border),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(18.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(8.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xFF30D158))
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = "SPONSORBLOCK // РЕКЛАМА",
+                                                color = NothingColors.TextSecondary,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 11.sp,
+                                                letterSpacing = 1.5.sp
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                                Text(
+                                                    text = "АВТОПРОПУСК РЕКЛАМЫ",
+                                                    color = NothingColors.White,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 14.sp,
+                                                    letterSpacing = 1.2.sp
+                                                )
+                                                Spacer(modifier = Modifier.height(4.dp))
+                                                Text(
+                                                    text = "Автоматически пропускает зелёные спонсорские блоки (SponsorBlock) и встроенную рекламу. При выключении метки останутся на шкале.",
+                                                    color = NothingColors.TextSecondary,
+                                                    fontSize = 12.sp,
+                                                    lineHeight = 17.sp
+                                                )
+                                            }
+                                            Switch(
+                                                checked = autoSkipAds,
+                                                onCheckedChange = {
+                                                    AppSettings.setAutoSkipAds(it)
+                                                    logLines = NetworkClient.getLogs()
+                                                },
+                                                colors = SwitchDefaults.colors(
+                                                    checkedThumbColor = NothingColors.White,
+                                                    checkedTrackColor = NothingColors.Red,
+                                                    uncheckedThumbColor = NothingColors.TextSecondary,
+                                                    uncheckedTrackColor = NothingColors.SurfaceElevated,
+                                                    uncheckedBorderColor = NothingColors.Border
+                                                )
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(14.dp))
+                                        Text(
+                                            text = "РАЗМЕР СУБТИТРОВ",
+                                            color = NothingColors.TextSecondary,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.sp,
+                                            letterSpacing = 1.4.sp
+                                        )
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            items(listOf(12, 16, 20, 24, 28)) { sz ->
+                                                NothingPillTag(
+                                                    text = "${sz}SP",
+                                                    accent = subtitleSizeSp == sz,
+                                                    onClick = { AppSettings.setSubtitleSizeSp(sz) }
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(12.dp))
+                                        Text(
+                                            text = "ПОЗИЦИЯ СУБТИТРОВ",
+                                            color = NothingColors.TextSecondary,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.sp,
+                                            letterSpacing = 1.4.sp
+                                        )
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            items(listOf("left" to "СЛЕВА", "center" to "ПО ЦЕНТРУ", "right" to "СПРАВА")) { (id, label) ->
+                                                NothingPillTag(
+                                                    text = label,
+                                                    accent = subtitleAlign == id,
+                                                    onClick = { AppSettings.setSubtitleAlign(id) }
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(12.dp))
+                                        Text(
+                                            text = "ТЕМА ОФОРМЛЕНИЯ",
+                                            color = NothingColors.TextSecondary,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.sp,
+                                            letterSpacing = 1.4.sp
+                                        )
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            items(listOf("system" to "СИСТЕМНАЯ", "dark" to "ТЁМНАЯ", "light" to "СВЕТЛАЯ")) { (id, label) ->
+                                                NothingPillTag(
+                                                    text = label,
+                                                    accent = themeMode == id,
+                                                    onClick = { AppSettings.setThemeMode(id) }
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(12.dp))
+                                        SettingsCategoryBanner(
+                                            title = "ВИДЕО И РАЗРЕШЕНИЕ",
+                                            subtitle = "Качество видеопотока для Wi-Fi и 4G/LTE"
+                                        )
+                                        Text(
+                                            text = "УЛУЧШЕНИЕ КАЧЕСТВА ВИДЕО",
+                                            color = NothingColors.TextSecondary,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.sp,
+                                            letterSpacing = 1.4.sp
+                                        )
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            items(listOf("off" to "СТАНДАРТ", "auto" to "МАКС. HD/4K", "sharp" to "МАКС. + ЗВУК", "vivid" to "МАКС. + HDR")) { (id, label) ->
+                                                NothingPillTag(
+                                                    text = label,
+                                                    accent = aiEnhanceMode == id,
+                                                    onClick = { AppSettings.setAiEnhanceMode(id) }
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(14.dp))
+                                        Text(
+                                            text = "КАЧЕСТВО ПО WI-FI",
+                                            color = NothingColors.TextSecondary,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.sp,
+                                            letterSpacing = 1.4.sp
+                                        )
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            items(listOf(0 to "АВТО", 2160 to "4K", 1440 to "2K", 1080 to "1080P", 720 to "720P", 480 to "480P")) { (h, lbl) ->
+                                                NothingPillTag(
+                                                    text = lbl,
+                                                    accent = wifiQualityHeight == h,
+                                                    onClick = { AppSettings.setWifiQualityHeight(h) }
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                        Text(
+                                            text = "КАЧЕСТВО ПО МОБИЛЬНОЙ СЕТИ (4G/LTE)",
+                                            color = NothingColors.TextSecondary,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.sp,
+                                            letterSpacing = 1.4.sp
+                                        )
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            items(listOf(0 to "АВТО", 1080 to "1080P", 720 to "720P", 480 to "480P", 360 to "360P", 240 to "240P")) { (h, lbl) ->
+                                                NothingPillTag(
+                                                    text = lbl,
+                                                    accent = mobileQualityHeight == h,
+                                                    onClick = { AppSettings.setMobileQualityHeight(h) }
+                                                )
+                                            }
+                                        }
+                                        SettingsCategoryBanner(
+                                            title = "РЕКЛАМА И SPONSORBLOCK",
+                                            subtitle = "Гибкий выбор категорий автопропуска",
+                                            accentColor = Color(0xFF00D400)
+                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(NothingColors.SurfaceElevated)
+                                                .border(1.dp, NothingColors.Border, RoundedCornerShape(14.dp))
+                                                .clickable { showSponsorBlockDialog = true }
+                                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                Text(
+                                                    text = "ГИБКИЙ SPONSORBLOCK",
+                                                    color = NothingColors.White,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 10.sp,
+                                                    letterSpacing = 0.9.sp
+                                                )
+                                                Text(
+                                                    text = if (sbEnabled) "Включено • категорий: ${sbCategories.size}" else "Отключено",
+                                                    color = NothingColors.TextSecondary,
+                                                    fontSize = 11.sp
+                                                )
+                                            }
+                                            NothingPillTag(
+                                                text = "НАСТРОИТЬ",
+                                                accent = sbEnabled,
+                                                onClick = { showSponsorBlockDialog = true }
+                                            )
+                                        }
+                                        SettingsCategoryBanner(
+                                            title = "СЕТЬ И ОБХОД DPI",
+                                            subtitle = if (dpiAutoVpn) {
+                                                if (vpnActive) "Авто-VPN: обнаружен VPN, DPI на паузе" else "Авто-VPN: без VPN, DPI активен"
+                                            } else {
+                                                "Ручной режим обхода без VPN"
+                                            },
+                                            accentColor = Color(0xFF30D158)
+                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(NothingColors.SurfaceElevated)
+                                                .border(1.dp, if (vpnActive || dpiBypassMode != "off") Color(0xFF30D158).copy(alpha = 0.6f) else NothingColors.Border, RoundedCornerShape(14.dp))
+                                                .clickable { showDpiDialog = true }
+                                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                Text(
+                                                    text = "ОБХОД DPI И АВТО-VPN",
+                                                    color = NothingColors.White,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 10.sp,
+                                                    letterSpacing = 0.9.sp
+                                                )
+                                                Text(
+                                                    text = NothingDpiProxy.statusSummary(dpiBypassMode),
+                                                    color = NothingColors.TextSecondary,
+                                                    fontSize = 11.sp
+                                                )
+                                            }
+                                            NothingPillTag(
+                                                text = if (dpiAutoVpn && vpnActive) "VPN" else AppSettings.dpiModeLabel(dpiBypassMode).uppercase(),
+                                                accent = vpnActive || dpiBypassMode != "off",
+                                                onClick = { showDpiDialog = true }
+                                            )
+                                        }
+                                        SettingsCategoryBanner(
+                                            title = "ДИСПЛЕЙ И ГРАФИКА",
+                                            subtitle = "Макет экрана, навигация и плавные анимации",
+                                            accentColor = Color(0xFF3EA6FF)
+                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(NothingColors.SurfaceElevated)
+                                                .border(1.dp, NothingColors.Red.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                                                .clickable { showUiCustomizerDialog = true }
+                                                .padding(horizontal = 12.dp, vertical = 11.dp)
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                Text(
+                                                    text = "КОНСТРУКТОР ИНТЕРФЕЙСА",
+                                                    color = NothingColors.White,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 10.sp,
+                                                    letterSpacing = 0.9.sp
+                                                )
+                                                Text(
+                                                    text = "Скрывать, переносить блоки и настраивать панели на живом макете",
+                                                    color = NothingColors.TextSecondary,
+                                                    fontSize = 11.sp
+                                                )
+                                            }
+                                            NothingPillTag(
+                                                text = "ОТКРЫТЬ",
+                                                accent = true,
+                                                onClick = { showUiCustomizerDialog = true }
+                                            )
+                                        }
+                                        SettingsCategoryBanner(
+                                            title = "ПЛЕЕР И УПРАВЛЕНИЕ",
+                                            subtitle = "Ночной звук, мини-окно, PiP и жесты яркости/звука"
+                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(bottom = 12.dp)
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                                Text(
+                                                    text = "НОЧНОЙ РЕЖИМ ЗВУКА",
+                                                    color = NothingColors.White,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 11.sp,
+                                                    letterSpacing = 1.sp
+                                                )
+                                                Text(
+                                                    text = "Усиливает тихую речь и сглаживает резкие крики и пики громкости",
+                                                    color = NothingColors.TextSecondary,
+                                                    fontSize = 11.sp
+                                                )
+                                            }
+                                            Switch(
+                                                checked = nightAudioEnabled,
+                                                onCheckedChange = { AppSettings.setNightAudioEnabled(it) },
+                                                colors = SwitchDefaults.colors(
+                                                    checkedThumbColor = Color.White,
+                                                    checkedTrackColor = NothingColors.Red,
+                                                    uncheckedThumbColor = NothingColors.TextSecondary,
+                                                    uncheckedTrackColor = NothingColors.SurfaceElevated,
+                                                    uncheckedBorderColor = NothingColors.Border
+                                                )
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(14.dp))
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                                Text(
+                                                    text = "МИНИ-ПЛЕЕР",
+                                                    color = NothingColors.White,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 11.sp,
+                                                    letterSpacing = 1.sp
+                                                )
+                                                Text(
+                                                    text = "Сворачивать видео в полоску снизу",
+                                                    color = NothingColors.TextSecondary,
+                                                    fontSize = 11.sp
+                                                )
+                                            }
+                                            Switch(
+                                                checked = miniPlayerEnabled,
+                                                onCheckedChange = {
+                                                    AppSettings.setMiniPlayerEnabled(it)
+                                                    if (!it && isPlayerMinimized) {
+                                                        activeVideo = null
+                                                        isPlayerMinimized = false
+                                                    }
+                                                },
+                                                colors = SwitchDefaults.colors(
+                                                    checkedThumbColor = Color.White,
+                                                    checkedTrackColor = NothingColors.Red,
+                                                    uncheckedThumbColor = NothingColors.TextSecondary,
+                                                    uncheckedTrackColor = NothingColors.SurfaceElevated,
+                                                    uncheckedBorderColor = NothingColors.Border
+                                                )
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                                Text(
+                                                    text = "КАРТИНКА В КАРТИНКЕ (PiP)",
+                                                    color = NothingColors.White,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 11.sp,
+                                                    letterSpacing = 1.sp
+                                                )
+                                                Text(
+                                                    text = "Плавающее окно при сворачивании приложения",
+                                                    color = NothingColors.TextSecondary,
+                                                    fontSize = 11.sp
+                                                )
+                                            }
+                                            Switch(
+                                                checked = pipEnabled,
+                                                onCheckedChange = { AppSettings.setPipEnabled(it) },
+                                                colors = SwitchDefaults.colors(
+                                                    checkedThumbColor = Color.White,
+                                                    checkedTrackColor = NothingColors.Red,
+                                                    uncheckedThumbColor = NothingColors.TextSecondary,
+                                                    uncheckedTrackColor = NothingColors.SurfaceElevated,
+                                                    uncheckedBorderColor = NothingColors.Border
+                                                )
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                                Text(
+                                                    text = "ЖЕСТЫ ЯРКОСТИ И ГРОМКОСТИ",
+                                                    color = NothingColors.White,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 11.sp,
+                                                    letterSpacing = 1.sp
+                                                )
+                                                Text(
+                                                    text = "Только в полном экране: яркость и звук",
+                                                    color = NothingColors.TextSecondary,
+                                                    fontSize = 11.sp
+                                                )
+                                            }
+                                            Switch(
+                                                checked = swipeGesturesEnabled,
+                                                onCheckedChange = { AppSettings.setSwipeGesturesEnabled(it) },
+                                                colors = SwitchDefaults.colors(
+                                                    checkedThumbColor = Color.White,
+                                                    checkedTrackColor = NothingColors.Red,
+                                                    uncheckedThumbColor = NothingColors.TextSecondary,
+                                                    uncheckedTrackColor = NothingColors.SurfaceElevated,
+                                                    uncheckedBorderColor = NothingColors.Border
+                                                )
+                                            )
+                                        }
+                                        if (swipeGesturesEnabled) {
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .background(NothingColors.SurfaceElevated)
+                                                    .border(1.dp, NothingColors.Border, RoundedCornerShape(14.dp))
+                                                    .clickable { showGestureZonesDialog = true }
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                    Text(
+                                                        text = "НАСТРОИТЬ ЗОНЫ И РАЗМЕР МЕНЮ",
+                                                        color = NothingColors.White,
+                                                        fontFamily = FontFamily.Monospace,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 10.sp,
+                                                        letterSpacing = 0.9.sp
+                                                    )
+                                                    val zoneDesc = if (brightnessOnLeft) {
+                                                        "Яркость слева $brightnessZonePercent% • Звук справа $volumeZonePercent% • Меню ${(gestureHudScale * 100).toInt()}%"
+                                                    } else {
+                                                        "Звук слева $volumeZonePercent% • Яркость справа $brightnessZonePercent% • Меню ${(gestureHudScale * 100).toInt()}%"
+                                                    }
+                                                    Text(
+                                                        text = zoneDesc,
+                                                        color = NothingColors.TextSecondary,
+                                                        fontSize = 11.sp
+                                                    )
+                                                }
+                                                NothingPillTag(
+                                                    text = "ИЗМЕНИТЬ",
+                                                    accent = true,
+                                                    onClick = { showGestureZonesDialog = true }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(22.dp),
+                                    color = NothingColors.Surface,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isLoggedIn) Color(0xFF30D158) else NothingColors.Border
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(18.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(8.dp)
+                                                    .clip(CircleShape)
+                                                    .background(if (isLoggedIn) Color(0xFF30D158) else NothingColors.Red)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = if (isLoggedIn) "АККАУНТ ПОДКЛЮЧЁН" else "АВТОРИЗАЦИЯ",
+                                                color = NothingColors.TextSecondary,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 11.sp,
+                                                letterSpacing = 1.5.sp
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Text(
+                                            text = "GOOGLE АККАУНТ",
+                                            color = NothingColors.White,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 16.sp,
+                                            letterSpacing = 1.5.sp
+                                        )
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Text(
+                                            text = if (isLoggedIn) {
+                                                "Активны личные рекомендации YouTube, история просмотров и авторизованное воспроизведение."
+                                            } else {
+                                                "Войди в Google, чтобы видеть свою ленту, историю и смотреть через резервный веб-плеер."
+                                            },
+                                            color = NothingColors.TextSecondary,
+                                            fontSize = 12.sp
+                                        )
+                                        Spacer(modifier = Modifier.height(12.dp))
+                                        if (isLoggedIn) {
+                                            NothingPillTag(
+                                                text = "ВЫЙТИ",
+                                                accent = false,
+                                                onClick = {
+                                                    YouTubeAuthManager.logout()
+                                                    isLoggedIn = false
+                                                    feedRefreshNonce++
+                                                    logLines = NetworkClient.getLogs()
+                                                }
+                                            )
+                                        } else {
+                                            NothingPillTag(
+                                                text = "ВОЙТИ В GOOGLE",
+                                                accent = true,
+                                                onClick = { showLoginScreen = true }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(22.dp),
+                                    color = NothingColors.Surface,
+                                    border = BorderStroke(1.dp, NothingColors.Border),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(18.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(8.dp)
+                                                    .clip(CircleShape)
+                                                    .background(NothingColors.Red)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = "СИСТЕМА // v$appVersion",
+                                                color = NothingColors.TextSecondary,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 11.sp,
+                                                letterSpacing = 1.5.sp
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                        Text(
+                                            text = "ДИАГНОСТИКА СЕТИ",
+                                            color = NothingColors.White,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 16.sp,
+                                            letterSpacing = 1.5.sp
+                                        )
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Text(
+                                            text = "SponsorBlock • Media3 • Invidious • MediaMuxer MP4",
+                                            color = NothingColors.TextSecondary,
+                                            fontSize = 12.sp
+                                        )
+                                        Spacer(modifier = Modifier.height(12.dp))
+                                        NothingPillTag(
+                                            text = if (diagRunning) "ПРОВЕРКА..." else "ПРОВЕРИТЬ СЕТЬ",
+                                            accent = true,
+                                            onClick = {
+                                                if (!diagRunning) {
+                                                    scope.launch {
+                                                        diagRunning = true
+                                                        diagResults = NetworkClient.runDiagnostics()
+                                                        logLines = NetworkClient.getLogs()
+                                                        diagRunning = false
+                                                    }
+                                                }
+                                            }
+                                        )
+                                        if (diagResults.isNotEmpty()) {
+                                            Spacer(modifier = Modifier.height(12.dp))
+                                            diagResults.forEach { line ->
+                                                Text(
+                                                    text = line,
+                                                    color = if (line.contains("ОШИБКА")) NothingColors.Red else NothingColors.White,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontSize = 11.sp,
+                                                    modifier = Modifier.padding(vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(22.dp),
+                                    color = NothingColors.Surface,
+                                    border = BorderStroke(1.dp, NothingColors.Border),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(18.dp)) {
+                                        Text(
+                                            text = "ЖУРНАЛ ЗАПРОСОВ",
+                                            color = NothingColors.TextSecondary,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp,
+                                            letterSpacing = 1.5.sp
+                                        )
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        if (logLines.isEmpty()) {
+                                            Text(
+                                                text = "Записей пока нет",
+                                                color = NothingColors.TextMuted,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 11.sp
+                                            )
+                                        } else {
+                                            logLines.forEach { line ->
+                                                Text(
+                                                    text = line,
+                                                    color = if (line.contains("ERR") || line.contains("ОШИБКА") || line.contains("сбой")) NothingColors.Red else NothingColors.TextSecondary,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontSize = 10.sp,
+                                                    modifier = Modifier.padding(vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!isSearchOpen && navBarPosition == "bottom") {
+            CustomMainNavBar(
+                activeTab = selectedTab,
+                tabOrder = navTabOrder,
+                hiddenTabs = hiddenNavTabs,
+                style = navBarStyle,
+                isTopBar = false,
+                onSelectTab = { selectedTab = it },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = if (navBarStyle == "dock") 0.dp else 14.dp)
+                    .staggeredEntrance(startupAnimationEnabled && !showLaunchSplash, 3, 60f, 720, if (showLaunchSplash) 0 else 1)
+            )
+        }
+    }
+}
+
+@Composable
+private fun LoginPromptCard(
+    title: String,
+    desc: String,
+    onLogin: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = NothingColors.Surface,
+        border = BorderStroke(1.dp, NothingColors.Border),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Text(
+                text = title,
+                color = NothingColors.White,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                letterSpacing = 1.5.sp
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = desc,
+                color = NothingColors.TextSecondary,
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            NothingPillTag(text = "ВОЙТИ В GOOGLE", accent = true, onClick = onLogin)
+        }
+    }
+}
+
+@Composable
+private fun ErrorCard(
+    message: String,
+    onRetry: () -> Unit,
+    onDiagnostics: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = NothingColors.Surface,
+        border = BorderStroke(1.dp, NothingColors.Red),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Text(
+                text = "ОШИБКА ЗАГРУЗКИ",
+                color = NothingColors.Red,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp,
+                letterSpacing = 1.5.sp
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = message,
+                color = NothingColors.TextSecondary,
+                fontSize = 12.sp
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NothingPillTag(text = "ПОВТОРИТЬ", accent = true, onClick = onRetry)
+                NothingPillTag(text = "ДИАГНОСТИКА", accent = false, onClick = onDiagnostics)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModulePlaceholder(code: String, title: String, desc: String) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = NothingColors.Surface,
+            border = BorderStroke(1.dp, NothingColors.Border),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(22.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(NothingColors.Red)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = code,
+                        color = NothingColors.TextSecondary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        letterSpacing = 1.5.sp
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = title,
+                    color = NothingColors.White,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                    letterSpacing = 2.sp
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = desc,
+                    color = NothingColors.TextSecondary,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp
+                )
+            }
+        }
+    }
+}

@@ -1,0 +1,519 @@
+package com.nothingtube.app.data
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.Build
+import androidx.webkit.ProxyConfig
+import androidx.webkit.ProxyController
+import androidx.webkit.WebViewFeature
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import okhttp3.Request
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.ProxySelector
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.SocketAddress
+import java.net.URI
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+
+object NothingDpiProxy {
+    @Volatile
+    private var appContext: Context? = null
+
+    @Volatile
+    private var configuredMode: String = "off"
+
+    @Volatile
+    private var autoVpnEnabled: Boolean = true
+
+    @Volatile
+    private var activeMode: String = "off"
+
+    @Volatile
+    private var serverSocket: ServerSocket? = null
+
+    @Volatile
+    var localPort: Int = 0
+        private set
+
+    @Volatile
+    private var callbackRegistered: Boolean = false
+
+    private val _isVpnActive = MutableStateFlow(false)
+    val isVpnActive: StateFlow<Boolean> = _isVpnActive.asStateFlow()
+
+    private val _effectiveMode = MutableStateFlow("off")
+    val effectiveMode: StateFlow<String> = _effectiveMode.asStateFlow()
+
+    private val dnsCache = ConcurrentHashMap<String, Pair<InetAddress, Long>>()
+    private const val DNS_TTL_MS = 300_000L
+
+    private val pool = Executors.newCachedThreadPool { r ->
+        Thread(r, "NothingDpiProxy").apply { isDaemon = true }
+    }
+
+    private val sniTargets = listOf(
+        "googlevideo.com",
+        "youtube.com",
+        "ytimg.com",
+        "ggpht.com",
+        "youtu.be",
+        "googleapis.com",
+        "google.com"
+    )
+
+    fun init(context: Context) {
+        val ctx = context.applicationContext
+        appContext = ctx
+        _isVpnActive.value = detectVpnActive(ctx)
+        registerNetworkWatcher(ctx)
+        recomputeEffectiveMode()
+    }
+
+    fun setAutoVpn(enabled: Boolean) {
+        autoVpnEnabled = enabled
+        refreshNetworkState()
+    }
+
+    fun applyMode(mode: String) {
+        configuredMode = mode
+        refreshNetworkState()
+    }
+
+    fun refreshNetworkState() {
+        val ctx = appContext
+        if (ctx != null) {
+            _isVpnActive.value = detectVpnActive(ctx)
+        }
+        recomputeEffectiveMode()
+    }
+
+    private fun recomputeEffectiveMode() {
+        val vpn = _isVpnActive.value
+        val target = when {
+            configuredMode == "off" -> "off"
+            autoVpnEnabled && vpn -> "off"
+            else -> configuredMode
+        }
+        val changed = target != activeMode
+        activeMode = target
+        _effectiveMode.value = target
+
+        if (target == "tls_split" || target == "tls_multi") {
+            ensureServerStarted()
+        } else {
+            stopServer()
+        }
+        if (changed) {
+            try {
+                NetworkClient.okHttpClient.connectionPool.evictAll()
+            } catch (_: Throwable) {
+            }
+            if (autoVpnEnabled && configuredMode != "off") {
+                NetworkClient.log(
+                    if (vpn) "VPN обнаружен -> DPI-обход на паузе"
+                    else "VPN выключен -> DPI-обход активирован (${AppSettings.dpiModeLabel(target)})"
+                )
+            }
+        }
+        applyWebViewProxy(target)
+    }
+
+    private fun registerNetworkWatcher(ctx: Context) {
+        if (callbackRegistered) return
+        try {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) = refreshNetworkState()
+                override fun onLost(network: Network) = refreshNetworkState()
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = refreshNetworkState()
+            }
+            val req = NetworkRequest.Builder()
+                .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                .build()
+            cm.registerNetworkCallback(req, cb)
+            callbackRegistered = true
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun detectVpnActive(ctx: Context): Boolean {
+        return try {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val active = cm.activeNetwork
+                if (active != null && cm.getNetworkCapabilities(active)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) {
+                    return true
+                }
+                @Suppress("DEPRECATION")
+                cm.allNetworks.any { net ->
+                    cm.getNetworkCapabilities(net)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+                }
+            } else {
+                false
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    val dynamicProxySelector: ProxySelector = object : ProxySelector() {
+        override fun select(uri: URI?): MutableList<Proxy> {
+            val host = uri?.host.orEmpty()
+            if (host == "127.0.0.1" || host == "localhost" || host == "::1") {
+                return mutableListOf(Proxy.NO_PROXY)
+            }
+            return when (activeMode) {
+                "tls_split", "tls_multi" -> {
+                    val port = ensureServerStarted()
+                    if (port > 0) {
+                        mutableListOf(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port)))
+                    } else {
+                        mutableListOf(Proxy.NO_PROXY)
+                    }
+                }
+                "external_byedpi" -> {
+                    mutableListOf(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", 1080)))
+                }
+                else -> mutableListOf(Proxy.NO_PROXY)
+            }
+        }
+
+        override fun connectFailed(uri: URI?, sa: SocketAddress?, ioe: IOException?) {
+        }
+    }
+
+    fun statusSummary(mode: String): String {
+        val vpn = _isVpnActive.value
+        if (mode == "off") {
+            return if (vpn) "VPN активен • DPI выключен" else "Выключен (обычная сеть)"
+        }
+        if (autoVpnEnabled && vpn) {
+            return "VPN активен • DPI автоматически на паузе"
+        }
+        return when (mode) {
+            "tls_split" -> if (localPort > 0) "Без VPN • TLS Split (127.0.0.1:$localPort)" else "Запускается TLS Split..."
+            "tls_multi" -> if (localPort > 0) "Без VPN • Multi-Record (127.0.0.1:$localPort)" else "Запускается Multi-Record..."
+            "external_byedpi" -> "Без VPN • Мост ByeDPI (:1080)"
+            else -> "Выключен"
+        }
+    }
+
+    private fun applyWebViewProxy(mode: String) {
+        try {
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) return
+            val controller = ProxyController.getInstance()
+            if (mode == "off") {
+                controller.clearProxyOverride({ it.run() }, {})
+                return
+            }
+            val rule = when (mode) {
+                "external_byedpi" -> "socks5://127.0.0.1:1080"
+                else -> {
+                    val p = ensureServerStarted()
+                    if (p <= 0) return
+                    "http://127.0.0.1:$p"
+                }
+            }
+            val cfg = ProxyConfig.Builder()
+                .addProxyRule(rule)
+                .addBypassRule("127.0.0.1")
+                .addBypassRule("localhost")
+                .addBypassRule("<local>")
+                .build()
+            controller.setProxyOverride(cfg, { it.run() }, {})
+        } catch (_: Throwable) {
+        }
+    }
+
+    @Synchronized
+    private fun ensureServerStarted(): Int {
+        val cur = serverSocket
+        if (cur != null && !cur.isClosed && localPort > 0) return localPort
+        return try {
+            val srv = ServerSocket(0, 128, InetAddress.getByName("127.0.0.1"))
+            serverSocket = srv
+            localPort = srv.localPort
+            pool.execute { acceptLoop(srv) }
+            NetworkClient.log("DPI-прокси запущен на 127.0.0.1:$localPort")
+            localPort
+        } catch (t: Throwable) {
+            NetworkClient.log("Ошибка старта DPI-прокси: ${t.message}")
+            0
+        }
+    }
+
+    @Synchronized
+    private fun stopServer() {
+        try {
+            serverSocket?.close()
+        } catch (_: Throwable) {
+        }
+        serverSocket = null
+        localPort = 0
+    }
+
+    private fun acceptLoop(srv: ServerSocket) {
+        while (!srv.isClosed) {
+            try {
+                val client = srv.accept()
+                pool.execute { handleClient(client) }
+            } catch (_: Throwable) {
+                break
+            }
+        }
+    }
+
+    private fun handleClient(client: Socket) {
+        try {
+            client.tcpNoDelay = true
+            client.receiveBufferSize = 262_144
+            client.sendBufferSize = 262_144
+            client.soTimeout = 45_000
+            val cIn = BufferedInputStream(client.getInputStream(), 32_768)
+            val cOut = client.getOutputStream()
+
+            val headerBytes = readHttpHeader(cIn) ?: return
+            val headerStr = String(headerBytes, Charsets.ISO_8859_1)
+            val firstLine = headerStr.lineSequence().firstOrNull()?.trim().orEmpty()
+            val parts = firstLine.split(" ")
+            if (parts.size < 2) return
+            val method = parts[0].uppercase()
+
+            if (method == "CONNECT") {
+                val target = parts[1]
+                val colon = target.lastIndexOf(':')
+                val host = if (colon > 0) target.substring(0, colon).trim('[', ']') else target
+                val port = if (colon > 0) target.substring(colon + 1).toIntOrNull() ?: 443 else 443
+                val upstream = connectUpstream(host, port) ?: run {
+                    cOut.write("HTTP/1.1 502 Bad Gateway\r\n\r\n".toByteArray())
+                    cOut.flush()
+                    return
+                }
+                upstream.use { remote ->
+                    remote.tcpNoDelay = true
+                    remote.receiveBufferSize = 262_144
+                    remote.sendBufferSize = 262_144
+                    remote.soTimeout = 45_000
+                    cOut.write("HTTP/1.1 200 Connection Established\r\n\r\n".toByteArray())
+                    cOut.flush()
+
+                    val rOut = remote.getOutputStream()
+                    val rIn = remote.getInputStream()
+                    val isMediaHost = host.contains("googlevideo.com", ignoreCase = true) || host.contains("ytimg.com", ignoreCase = true)
+                    forwardFirstTlsPacketWithSplit(cIn, rOut, activeMode == "tls_multi", isMediaHost)
+
+                    val tDown = pool.submit { pipeStreams(rIn, cOut) }
+                    pipeStreams(cIn, rOut)
+                    try { tDown.get() } catch (_: Throwable) {}
+                }
+            } else {
+                val uri = try { URI(parts[1]) } catch (_: Throwable) { null }
+                val host = uri?.host ?: extractHostHeader(headerStr) ?: return
+                val port = if (uri != null && uri.port > 0) uri.port else 80
+                val upstream = connectUpstream(host, port) ?: return
+                upstream.use { remote ->
+                    remote.tcpNoDelay = true
+                    remote.receiveBufferSize = 262_144
+                    remote.sendBufferSize = 262_144
+                    val rOut = remote.getOutputStream()
+                    val rIn = remote.getInputStream()
+                    val rewritten = if (uri != null && uri.rawPath != null) {
+                        val path = uri.rawPath.ifBlank { "/" } + (uri.rawQuery?.let { "?$it" } ?: "")
+                        headerStr.replaceFirst(parts[1], path).toByteArray(Charsets.ISO_8859_1)
+                    } else headerBytes
+                    rOut.write(rewritten)
+                    rOut.flush()
+                    val tDown = pool.submit { pipeStreams(rIn, cOut) }
+                    pipeStreams(cIn, rOut)
+                    try { tDown.get() } catch (_: Throwable) {}
+                }
+            }
+        } catch (_: Throwable) {
+        } finally {
+            try { client.close() } catch (_: Throwable) {}
+        }
+    }
+
+    private fun resolveHostFast(host: String): InetAddress? {
+        val now = System.currentTimeMillis()
+        val cached = dnsCache[host]
+        if (cached != null && now - cached.second < DNS_TTL_MS) {
+            return cached.first
+        }
+        return try {
+            val addrs = InetAddress.getAllByName(host)
+            val v4 = addrs.firstOrNull { it is Inet4Address } ?: addrs.firstOrNull() ?: return null
+            if (dnsCache.size > 200) dnsCache.clear()
+            dnsCache[host] = v4 to now
+            v4
+        } catch (_: Throwable) {
+            cached?.first
+        }
+    }
+
+    private fun connectUpstream(host: String, port: Int): Socket? {
+        return try {
+            val addr = resolveHostFast(host) ?: return null
+            Socket().apply {
+                tcpNoDelay = true
+                receiveBufferSize = 262_144
+                sendBufferSize = 262_144
+                connect(InetSocketAddress(addr, port), 6_000)
+            }
+        } catch (_: Throwable) {
+            dnsCache.remove(host)
+            null
+        }
+    }
+
+    private fun forwardFirstTlsPacketWithSplit(cIn: InputStream, rOut: OutputStream, multi: Boolean, isMediaHost: Boolean) {
+        val buf = ByteArray(20_480)
+        val firstRead = cIn.read(buf, 0, buf.size)
+        if (firstRead <= 0) return
+
+        if (firstRead >= 5 && buf[0].toInt() == 0x16 && buf[1].toInt() == 0x03) {
+            val verMajor = buf[1]
+            val verMinor = buf[2]
+            val recLen = ((buf[3].toInt() and 0xFF) shl 8) or (buf[4].toInt() and 0xFF)
+            if (recLen in 40..16_384) {
+                var total = firstRead
+                val need = 5 + recLen
+                while (total < need && total < buf.size) {
+                    val n = cIn.read(buf, total, minOf(need - total, buf.size - total))
+                    if (n <= 0) break
+                    total += n
+                }
+                if (total >= need) {
+                    val sniIdx = findSniOffset(buf, 5, recLen)
+                    val cutPoints = if (multi) {
+                        val p1 = 2
+                        val p2 = (sniIdx + 2).coerceIn(4, recLen - 4)
+                        val p3 = (sniIdx + 6).coerceIn(p2 + 2, recLen - 2)
+                        listOf(0, p1, p2, p3, recLen).distinct().sorted()
+                    } else {
+                        val p = (sniIdx + 3).coerceIn(2, recLen - 2)
+                        listOf(0, p, recLen)
+                    }
+                    for (i in 0 until cutPoints.size - 1) {
+                        val from = cutPoints[i]
+                        val to = cutPoints[i + 1]
+                        val chunkLen = to - from
+                        if (chunkLen <= 0) continue
+                        val hdr = byteArrayOf(
+                            0x16,
+                            verMajor,
+                            verMinor,
+                            ((chunkLen ushr 8) and 0xFF).toByte(),
+                            (chunkLen and 0xFF).toByte()
+                        )
+                        rOut.write(hdr)
+                        rOut.write(buf, 5 + from, chunkLen)
+                        rOut.flush()
+                        if (multi && !isMediaHost && i < cutPoints.size - 2) {
+                            try { Thread.sleep(1L) } catch (_: Throwable) {}
+                        }
+                    }
+                    if (total > need) {
+                        rOut.write(buf, need, total - need)
+                        rOut.flush()
+                    }
+                    return
+                }
+            }
+        }
+        rOut.write(buf, 0, firstRead)
+        rOut.flush()
+    }
+
+    private fun findSniOffset(buf: ByteArray, offset: Int, len: Int): Int {
+        val text = String(buf, offset, len, Charsets.ISO_8859_1)
+        for (domain in sniTargets) {
+            val idx = text.indexOf(domain, ignoreCase = true)
+            if (idx > 0) return idx
+        }
+        return (len / 3).coerceIn(10, (len - 10).coerceAtLeast(10))
+    }
+
+    private fun readHttpHeader(ins: InputStream): ByteArray? {
+        val out = ByteArrayOutputStream(512)
+        var state = 0
+        while (out.size() < 16_384) {
+            val b = ins.read()
+            if (b == -1) return null
+            out.write(b)
+            state = when {
+                state == 0 && b == '\r'.code -> 1
+                state == 1 && b == '\n'.code -> 2
+                state == 2 && b == '\r'.code -> 3
+                state == 3 && b == '\n'.code -> return out.toByteArray()
+                b == '\r'.code -> 1
+                else -> 0
+            }
+        }
+        return null
+    }
+
+    private fun extractHostHeader(headerStr: String): String? {
+        for (line in headerStr.lineSequence()) {
+            if (line.startsWith("Host:", ignoreCase = true)) {
+                return line.substringAfter(":").trim().substringBefore(":")
+            }
+        }
+        return null
+    }
+
+    private fun pipeStreams(ins: InputStream, outs: OutputStream) {
+        val buf = ByteArray(65_536)
+        try {
+            while (true) {
+                val n = ins.read(buf)
+                if (n <= 0) break
+                outs.write(buf, 0, n)
+                if (ins.available() == 0) {
+                    outs.flush()
+                }
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    suspend fun testYouTubeConnection(): String = withContext(Dispatchers.IO) {
+        refreshNetworkState()
+        val start = System.currentTimeMillis()
+        try {
+            val req = Request.Builder()
+                .url("https://www.youtube.com/generate_204")
+                .header("User-Agent", NetworkClient.USER_AGENT)
+                .get()
+                .build()
+            NetworkClient.okHttpClient.newCall(req).execute().use { resp ->
+                val ms = System.currentTimeMillis() - start
+                if (resp.code in 200..399) {
+                    val tag = if (_isVpnActive.value && autoVpnEnabled) "через VPN" else AppSettings.dpiModeLabel(activeMode)
+                    "YouTube доступен ($tag) • ${ms} мс"
+                } else {
+                    "Ответ HTTP ${resp.code} • ${ms} мс"
+                }
+            }
+        } catch (t: Throwable) {
+            "Нет связи: ${t.message?.take(60) ?: "таймаут"}"
+        }
+    }
+}

@@ -1,0 +1,814 @@
+package com.nothingtube.app.data
+
+import android.util.LruCache
+import androidx.media3.common.MimeTypes
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.schabi.newpipe.extractor.InfoItem
+import org.schabi.newpipe.extractor.NewPipe
+import org.schabi.newpipe.extractor.Page
+import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.channel.ChannelInfo
+import org.schabi.newpipe.extractor.channel.ChannelInfoItem
+import org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo
+import org.schabi.newpipe.extractor.linkhandler.ListLinkHandler
+import org.schabi.newpipe.extractor.localization.ContentCountry
+import org.schabi.newpipe.extractor.localization.Localization
+import org.schabi.newpipe.extractor.stream.StreamInfo
+import org.schabi.newpipe.extractor.stream.StreamInfoItem
+import org.schabi.newpipe.extractor.stream.StreamType
+import java.util.Collections
+import java.util.Locale
+
+data class VideoCardItem(
+    val id: String,
+    val url: String,
+    val title: String,
+    val channel: String,
+    val avatarUrl: String?,
+    val thumbnailUrl: String?,
+    val durationText: String,
+    val metaText: String,
+    val isLive: Boolean,
+    val channelUrl: String? = null,
+    val viewCount: Long = -1L,
+    val isShort: Boolean = false
+)
+
+data class FeedPageResult(
+    val items: List<VideoCardItem>,
+    val nextPage: Page?,
+    val query: String
+)
+
+data class VideoQualityOption(
+    val label: String,
+    val height: Int,
+    val videoUrl: String,
+    val audioUrl: String?,
+    val isVideoOnly: Boolean,
+    val isMp4: Boolean = true,
+    val isHls: Boolean = false,
+    val userAgent: String = NetworkClient.USER_AGENT
+)
+
+data class SubtitleOption(
+    val label: String,
+    val languageTag: String,
+    val url: String,
+    val mimeType: String,
+    val isAuto: Boolean
+)
+
+data class StreamDetails(
+    val url: String,
+    val title: String,
+    val channel: String,
+    val avatarUrl: String?,
+    val metaText: String,
+    val hlsUrl: String?,
+    val streamUserAgent: String = NetworkClient.USER_AGENT,
+    val qualities: List<VideoQualityOption>,
+    val subtitles: List<SubtitleOption>,
+    val related: List<VideoCardItem>,
+    val description: String = "",
+    val channelUrl: String? = null,
+    val likeCount: Long = -1L
+)
+
+data class ChannelTabOption(
+    val title: String,
+    val contentFilter: String,
+    val handler: ListLinkHandler
+)
+
+data class ChannelDetails(
+    val url: String,
+    val name: String,
+    val handle: String,
+    val avatarUrl: String?,
+    val bannerUrl: String?,
+    val subscribersText: String,
+    val subscribersShort: String,
+    val primaryLinkLabel: String?,
+    val primaryLinkUrl: String?,
+    val description: String,
+    val tabs: List<ChannelTabOption>,
+    val homeVideos: List<VideoCardItem>,
+    val homeShorts: List<VideoCardItem>,
+    val videosNextPage: Page?,
+    val shortsNextPage: Page?
+)
+
+data class ChannelTabPage(
+    val items: List<VideoCardItem>,
+    val nextPage: Page?
+)
+
+object YouTubeRepository {
+    @Volatile
+    private var initialized = false
+
+    @Volatile
+    private var lastDirectFailureAt: Long = 0L
+
+    private val streamCache = LruCache<String, Pair<Long, StreamDetails>>(24)
+    private val shortsQueries = listOf("#shorts", "#shorts приколы", "#shorts майнкрафт", "#shorts игры", "#shorts топ")
+
+    fun shouldStartWebImmediately(): Boolean {
+        val ts = lastDirectFailureAt
+        return ts > 0L && (System.currentTimeMillis() - ts) < 5 * 60_000L
+    }
+
+    fun resetDirectFailureHint() {
+        lastDirectFailureAt = 0L
+    }
+
+    fun ensureInitialized() {
+        if (!initialized) {
+            synchronized(this) {
+                if (!initialized) {
+                    NewPipe.init(
+                        OkHttpDownloader(),
+                        Localization("ru", "RU"),
+                        ContentCountry("RU")
+                    )
+                    initialized = true
+                    NetworkClient.log("NewPipeExtractor инициализирован")
+                }
+            }
+        }
+    }
+
+    fun queryForCategory(category: String): String = when (category) {
+        "ТЕХНО" -> "обзор смартфонов технологии"
+        "МУЗЫКА" -> "новая музыка клипы"
+        "ИГРЫ" -> "игры геймплей обзор"
+        "ДИЗАЙН" -> "nothing phone дизайн обзор"
+        else -> "интересные видео ютуб"
+    }
+
+    suspend fun loadFeed(query: String): FeedPageResult = withTimeout(22_000L) {
+        withContext(Dispatchers.IO) {
+            ensureInitialized()
+            // Если открыты РЕКОМЕНДАЦИИ без входа в Google — подмешиваем реальные рекомендации по истории просмотров
+            if (query == queryForCategory("РЕКОМЕНДАЦИИ")) {
+                val hist = WatchHistoryManager.history.value
+                if (hist.isNotEmpty()) {
+                    val personalized = ArrayList<VideoCardItem>()
+                    val seen = HashSet<String>()
+                    for (entry in hist.take(2)) {
+                        try {
+                            val rel = YouTubeAccountApi.fetchRelatedVideos(entry.video.url)
+                            for (it in rel.items) {
+                                if (!it.isShort && seen.add(WatchHistoryManager.canonicalKey(it.url))) {
+                                    personalized.add(it)
+                                }
+                            }
+                        } catch (_: Throwable) {
+                        }
+                    }
+                    if (personalized.size >= 6) {
+                        return@withContext FeedPageResult(
+                            items = personalized.shuffled().take(24),
+                            nextPage = null,
+                            query = query
+                        )
+                    }
+                }
+            }
+            val extractor = ServiceList.YouTube.getSearchExtractor(query)
+            extractor.fetchPage()
+            val page = extractor.initialPage
+            FeedPageResult(
+                items = mapItems(page.items),
+                nextPage = page.nextPage,
+                query = query
+            )
+        }
+    }
+
+    suspend fun loadMore(query: String, nextPage: Page): FeedPageResult = withTimeout(20_000L) {
+        withContext(Dispatchers.IO) {
+            ensureInitialized()
+            val extractor = ServiceList.YouTube.getSearchExtractor(query)
+            val page = extractor.getPage(nextPage)
+            FeedPageResult(
+                items = mapItems(page.items),
+                nextPage = page.nextPage,
+                query = query
+            )
+        }
+    }
+
+    suspend fun loadShortsFeed(seedIndex: Int = 0): FeedPageResult = withTimeout(20_000L) {
+        withContext(Dispatchers.IO) {
+            ensureInitialized()
+            val q = shortsQueries[seedIndex.coerceAtLeast(0) % shortsQueries.size]
+            val extractor = ServiceList.YouTube.getSearchExtractor(q)
+            extractor.fetchPage()
+            val page = extractor.initialPage
+            val mapped = mapItems(page.items)
+            val onlyShorts = mapped.filter { it.isShort }.ifEmpty { mapped }
+            FeedPageResult(
+                items = onlyShorts.map { it.copy(isShort = true) },
+                nextPage = page.nextPage,
+                query = q
+            )
+        }
+    }
+
+    suspend fun loadMoreShortsFeed(query: String, nextPage: Page): FeedPageResult = withTimeout(20_000L) {
+        withContext(Dispatchers.IO) {
+            ensureInitialized()
+            val extractor = ServiceList.YouTube.getSearchExtractor(query)
+            val page = extractor.getPage(nextPage)
+            val mapped = mapItems(page.items)
+            val onlyShorts = mapped.filter { it.isShort }.ifEmpty { mapped }
+            FeedPageResult(
+                items = onlyShorts.map { it.copy(isShort = true) },
+                nextPage = page.nextPage,
+                query = query
+            )
+        }
+    }
+
+    suspend fun loadChannel(
+        channelUrl: String?,
+        channelName: String,
+        sourceVideoUrl: String? = null
+    ): ChannelDetails = withTimeout(26_000L) {
+        withContext(Dispatchers.IO) {
+            ensureInitialized()
+            val resolvedUrl = resolveChannelUrl(channelUrl, channelName, sourceVideoUrl)
+                ?: throw IllegalStateException("Не удалось найти канал «$channelName»")
+
+            val info = ChannelInfo.getInfo(ServiceList.YouTube, resolvedUrl)
+            val avatar = info.avatars.maxByOrNull { it.width }?.url ?: info.avatars.lastOrNull()?.url
+            val banner = info.banners.maxByOrNull { it.width }?.url ?: info.banners.lastOrNull()?.url
+            val cleanDesc = cleanHtmlDescription(info.description)
+
+            val supportedOrder = listOf(
+                "videos" to "Видео",
+                "shorts" to "Shorts",
+                "livestreams" to "Эфиры"
+            )
+            val tabOptions = ArrayList<ChannelTabOption>()
+            for ((filterKey, label) in supportedOrder) {
+                val matched = info.tabs.firstOrNull { tab ->
+                    tab.contentFilters.any { it.equals(filterKey, ignoreCase = true) }
+                }
+                if (matched != null) {
+                    tabOptions.add(ChannelTabOption(label, filterKey, matched))
+                }
+            }
+            if (tabOptions.isEmpty() && info.tabs.isNotEmpty()) {
+                val first = info.tabs.first()
+                tabOptions.add(ChannelTabOption("Видео", first.contentFilters.firstOrNull() ?: "videos", first))
+            }
+
+            val videosTab = tabOptions.firstOrNull { it.contentFilter == "videos" }
+            val shortsTab = tabOptions.firstOrNull { it.contentFilter == "shorts" }
+
+            var homeVideos: List<VideoCardItem> = emptyList()
+            var videosNext: Page? = null
+            var homeShorts: List<VideoCardItem> = emptyList()
+            var shortsNext: Page? = null
+
+            coroutineScope {
+                val vDef = async {
+                    if (videosTab != null) {
+                        try {
+                            val ti = ChannelTabInfo.getInfo(ServiceList.YouTube, videosTab.handler)
+                            Pair(
+                                mapItems(ti.relatedItems, info.name, avatar, info.url, forceShort = false),
+                                ti.nextPage
+                            )
+                        } catch (_: Throwable) {
+                            Pair(emptyList<VideoCardItem>(), null)
+                        }
+                    } else Pair(emptyList<VideoCardItem>(), null)
+                }
+                val sDef = async {
+                    if (shortsTab != null) {
+                        try {
+                            val ti = ChannelTabInfo.getInfo(ServiceList.YouTube, shortsTab.handler)
+                            Pair(
+                                mapItems(ti.relatedItems, info.name, avatar, info.url, forceShort = true),
+                                ti.nextPage
+                            )
+                        } catch (_: Throwable) {
+                            Pair(emptyList<VideoCardItem>(), null)
+                        }
+                    } else Pair(emptyList<VideoCardItem>(), null)
+                }
+                val vr = vDef.await()
+                val sr = sDef.await()
+                homeVideos = vr.first
+                videosNext = vr.second
+                homeShorts = sr.first
+                shortsNext = sr.second
+            }
+
+            val handleFromUrl = Regex("/(@[^/?]+)").find(info.url)?.groupValues?.get(1)
+            val handle = handleFromUrl ?: ("@" + info.name.ifBlank { channelName }.replace(Regex("\\s+"), "").take(22))
+
+            val linkMatch = Regex("(https?://[^\\s<>()]+|www\\.[^\\s<>()]+)").find(cleanDesc)?.value
+            val cleanLinkUrl = linkMatch?.trimEnd('.', ',', ')', ']', '!', '?', ';')?.let {
+                if (it.startsWith("www.", ignoreCase = true)) "https://$it" else it
+            }
+            val cleanLinkLabel = cleanLinkUrl
+                ?.removePrefix("https://")
+                ?.removePrefix("http://")
+                ?.removePrefix("www.")
+                ?.trimEnd('/')
+                ?.take(34)
+
+            ChannelDetails(
+                url = info.url.ifBlank { resolvedUrl },
+                name = info.name.ifBlank { channelName },
+                handle = handle,
+                avatarUrl = avatar,
+                bannerUrl = banner,
+                subscribersText = formatSubscribers(info.subscriberCount),
+                subscribersShort = formatSubscribersShort(info.subscriberCount),
+                primaryLinkLabel = cleanLinkLabel,
+                primaryLinkUrl = cleanLinkUrl,
+                description = cleanDesc,
+                tabs = tabOptions,
+                homeVideos = homeVideos,
+                homeShorts = homeShorts,
+                videosNextPage = videosNext,
+                shortsNextPage = shortsNext
+            )
+        }
+    }
+
+    suspend fun loadChannelTab(
+        tab: ChannelTabOption,
+        fallbackChannel: String? = null,
+        fallbackAvatar: String? = null,
+        fallbackChannelUrl: String? = null
+    ): ChannelTabPage = withTimeout(20_000L) {
+        withContext(Dispatchers.IO) {
+            ensureInitialized()
+            val tabInfo = ChannelTabInfo.getInfo(ServiceList.YouTube, tab.handler)
+            val forceShort = tab.contentFilter.equals("shorts", ignoreCase = true)
+            ChannelTabPage(
+                items = mapItems(tabInfo.relatedItems, fallbackChannel, fallbackAvatar, fallbackChannelUrl, forceShort),
+                nextPage = tabInfo.nextPage
+            )
+        }
+    }
+
+    suspend fun loadMoreChannelTab(
+        tab: ChannelTabOption,
+        nextPage: Page,
+        fallbackChannel: String? = null,
+        fallbackAvatar: String? = null,
+        fallbackChannelUrl: String? = null
+    ): ChannelTabPage = withTimeout(20_000L) {
+        withContext(Dispatchers.IO) {
+            ensureInitialized()
+            val more = ChannelTabInfo.getMoreItems(ServiceList.YouTube, tab.handler, nextPage)
+            val forceShort = tab.contentFilter.equals("shorts", ignoreCase = true)
+            ChannelTabPage(
+                items = mapItems(more.items, fallbackChannel, fallbackAvatar, fallbackChannelUrl, forceShort),
+                nextPage = more.nextPage
+            )
+        }
+    }
+
+    private fun resolveChannelUrl(channelUrl: String?, channelName: String, sourceVideoUrl: String?): String? {
+        if (!channelUrl.isNullOrBlank()) return channelUrl.trim()
+        if (!sourceVideoUrl.isNullOrBlank() && !sourceVideoUrl.startsWith("file://")) {
+            try {
+                val info = StreamInfo.getInfo(ServiceList.YouTube, sourceVideoUrl)
+                if (!info.uploaderUrl.isNullOrBlank()) return info.uploaderUrl
+            } catch (_: Throwable) {
+            }
+        }
+        if (channelName.isNotBlank()) {
+            try {
+                val search = ServiceList.YouTube.getSearchExtractor(channelName)
+                search.fetchPage()
+                val items = search.initialPage.items
+                val exact = items.filterIsInstance<ChannelInfoItem>().firstOrNull { !it.url.isNullOrBlank() }
+                if (exact != null) return exact.url
+                val fromVideo = items.filterIsInstance<StreamInfoItem>().firstOrNull {
+                    !it.uploaderUrl.isNullOrBlank() && it.uploaderName.equals(channelName, ignoreCase = true)
+                } ?: items.filterIsInstance<StreamInfoItem>().firstOrNull { !it.uploaderUrl.isNullOrBlank() }
+                if (fromVideo != null) return fromVideo.uploaderUrl
+            } catch (_: Throwable) {
+            }
+        }
+        return null
+    }
+
+    fun getCachedStream(videoUrl: String): StreamDetails? {
+        val entry = synchronized(streamCache) { streamCache.get(videoUrl) } ?: return null
+        return if (System.currentTimeMillis() - entry.first < 20 * 60_000L) entry.second else null
+    }
+
+    suspend fun loadStreamDetails(videoUrl: String, forceRefresh: Boolean = false): StreamDetails {
+        if (forceRefresh) {
+            resetDirectFailureHint()
+        } else {
+            getCachedStream(videoUrl)?.let { return it }
+        }
+        ensureInitialized()
+        var stage1Err: String? = null
+        var stage1Result: StreamDetails? = null
+
+        try {
+            val fast = withTimeout(3_800L) {
+                InnerTubeFallback.fetchStreamDetailsFast(videoUrl)
+            }
+            stage1Result = fast
+            if (fast.qualities.any { it.height >= 720 }) {
+                lastDirectFailureAt = 0L
+                synchronized(streamCache) { streamCache.put(videoUrl, Pair(System.currentTimeMillis(), fast)) }
+                return fast
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            stage1Err = t.message
+            NetworkClient.log("Этап 1 (прямой): ${t.message ?: t.javaClass.simpleName}")
+        }
+
+        val stage2 = try {
+            withTimeout(8_000L) {
+                raceBackupProviders(videoUrl)
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            null
+        }
+        val merged = mergeDetails(stage2, stage1Result)
+        if (merged != null && (merged.qualities.isNotEmpty() || !merged.hlsUrl.isNullOrBlank())) {
+            lastDirectFailureAt = 0L
+            synchronized(streamCache) { streamCache.put(videoUrl, Pair(System.currentTimeMillis(), merged)) }
+            return merged
+        }
+
+        lastDirectFailureAt = System.currentTimeMillis()
+        val msg = stage1Err ?: "Потоки заблокированы на текущем VPN-сервере"
+        throw IllegalStateException("$msg (попробуй сменить сервер VPN или нажми Повторить)")
+    }
+
+    private fun mergeDetails(primary: StreamDetails?, secondary: StreamDetails?): StreamDetails? {
+        if (primary == null) return secondary
+        if (secondary == null) return primary
+        val map = LinkedHashMap<Int, VideoQualityOption>()
+        for (q in primary.qualities) { map[q.height] = q }
+        for (q in secondary.qualities) {
+            if (!map.containsKey(q.height)) map[q.height] = q
+        }
+        return primary.copy(
+            title = primary.title.ifBlank { secondary.title },
+            channel = primary.channel.ifBlank { secondary.channel },
+            metaText = primary.metaText.ifBlank { secondary.metaText },
+            hlsUrl = primary.hlsUrl ?: secondary.hlsUrl,
+            qualities = map.values.sortedByDescending { it.height },
+            subtitles = if (primary.subtitles.isNotEmpty()) primary.subtitles else secondary.subtitles,
+            related = if (primary.related.isNotEmpty()) primary.related else secondary.related,
+            description = primary.description.ifBlank { secondary.description },
+            channelUrl = primary.channelUrl ?: secondary.channelUrl,
+            likeCount = if (primary.likeCount >= 0L) primary.likeCount else secondary.likeCount
+        )
+    }
+
+    private suspend fun raceBackupProviders(videoUrl: String): StreamDetails? = coroutineScope {
+        val ch = Channel<StreamDetails?>(2)
+        val errors = Collections.synchronizedList(ArrayList<String>())
+
+        val invJob = launch(Dispatchers.IO) {
+            try {
+                ch.trySend(InvidiousFallback.fetchStreamDetailsFast(videoUrl))
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                errors.add("Invidious: ${t.message ?: t.javaClass.simpleName}")
+                ch.trySend(null)
+            }
+        }
+
+        val npJob = launch(Dispatchers.IO) {
+            try {
+                val np = tryNewPipeFast(videoUrl)
+                ch.trySend(np)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                errors.add("NewPipe: ${t.message ?: t.javaClass.simpleName}")
+                ch.trySend(null)
+            }
+        }
+
+        try {
+            for (i in 0 until 2) {
+                val res = ch.receive()
+                if (res != null && (res.qualities.isNotEmpty() || !res.hlsUrl.isNullOrBlank())) {
+                    invJob.cancel()
+                    npJob.cancel()
+                    return@coroutineScope res
+                }
+            }
+        } finally {
+            invJob.cancel()
+            npJob.cancel()
+            ch.close()
+        }
+        null
+    }
+
+    private fun tryNewPipeFast(videoUrl: String): StreamDetails? {
+        val useAuth = YouTubeAuthManager.isLoggedIn()
+        return try {
+            OkHttpDownloader.allowAuthInjection.set(useAuth)
+            val rawNp = loadViaNewPipe(videoUrl)
+            val sample = rawNp.qualities.firstOrNull { it.height in 360..1080 } ?: rawNp.qualities.firstOrNull()
+            if (sample != null) {
+                val ok = InnerTubeFallback.isStreamReachable(sample.videoUrl, sample.userAgent, sample.isHls) &&
+                    (sample.audioUrl.isNullOrBlank() || InnerTubeFallback.isStreamReachable(sample.audioUrl, sample.userAgent, sample.isHls))
+                if (ok) {
+                    NetworkClient.log("NewPipe: OK (${rawNp.qualities.size} кач.)")
+                    return rawNp
+                }
+            }
+            null
+        } finally {
+            OkHttpDownloader.allowAuthInjection.set(false)
+        }
+    }
+
+    private fun loadViaNewPipe(videoUrl: String): StreamDetails {
+        val info = StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
+        val ua = NetworkClient.USER_AGENT
+
+        val bestAudio = info.audioStreams
+            .filter { it.isUrl && !it.content.isNullOrBlank() }
+            .sortedWith(
+                compareByDescending<org.schabi.newpipe.extractor.stream.AudioStream> {
+                    val lang = it.audioLocale?.language.orEmpty()
+                    val name = it.audioTrackName.orEmpty().lowercase(Locale.US)
+                    val tid = it.audioTrackId.orEmpty().lowercase(Locale.US)
+                    lang.equals("ru", ignoreCase = true) || tid.startsWith("ru") || name.contains("рус") || name.contains("russian")
+                }.thenByDescending {
+                    it.audioTrackType?.name?.equals("ORIGINAL", ignoreCase = true) == true
+                }.thenByDescending {
+                    it.format?.suffix.equals("m4a", ignoreCase = true)
+                }.thenByDescending { it.averageBitrate }
+            )
+            .firstOrNull()
+            ?.content
+
+        val qualityMap = LinkedHashMap<Int, VideoQualityOption>()
+
+        val progressive = info.videoStreams
+            .filter { it.isUrl && !it.content.isNullOrBlank() }
+            .sortedByDescending { it.height }
+
+        val adaptive = info.videoOnlyStreams
+            .filter { it.isUrl && !it.content.isNullOrBlank() }
+            .sortedWith(
+                compareByDescending<org.schabi.newpipe.extractor.stream.VideoStream> { it.height }
+                    .thenByDescending { it.format?.suffix.equals("mp4", ignoreCase = true) }
+                    .thenByDescending { it.fps }
+            )
+
+        if (!bestAudio.isNullOrBlank()) {
+            for (vs in adaptive) {
+                val h = parseHeight(vs.height, vs.resolution)
+                if (h > 0 && !qualityMap.containsKey(h)) {
+                    qualityMap[h] = VideoQualityOption(
+                        label = when { h >= 2160 -> "4K"; h >= 1440 -> "2K"; else -> "${h}P" },
+                        height = h,
+                        videoUrl = vs.content,
+                        audioUrl = bestAudio,
+                        isVideoOnly = true,
+                        isMp4 = vs.format?.suffix.equals("mp4", ignoreCase = true),
+                        isHls = false,
+                        userAgent = ua
+                    )
+                }
+            }
+        }
+
+        for (vs in progressive) {
+            val h = parseHeight(vs.height, vs.resolution)
+            if (h > 0 && !qualityMap.containsKey(h)) {
+                qualityMap[h] = VideoQualityOption(
+                    label = "${h}P",
+                    height = h,
+                    videoUrl = vs.content,
+                    audioUrl = null,
+                    isVideoOnly = false,
+                    isMp4 = true,
+                    isHls = false,
+                    userAgent = ua
+                )
+            }
+        }
+
+        if (!bestAudio.isNullOrBlank()) {
+            qualityMap[1] = VideoQualityOption(
+                label = "АУДИО",
+                height = 1,
+                videoUrl = bestAudio,
+                audioUrl = null,
+                isVideoOnly = false,
+                isMp4 = false,
+                isHls = false,
+                userAgent = ua
+            )
+        }
+
+        val sortedQualities = qualityMap.values.sortedByDescending { it.height }
+
+        val subMap = LinkedHashMap<String, SubtitleOption>()
+        val rawSubs = info.subtitles
+            .filter { it.isUrl && !it.content.isNullOrBlank() }
+            .sortedWith(
+                compareBy<org.schabi.newpipe.extractor.stream.SubtitlesStream> { it.isAutoGenerated }
+                    .thenByDescending { it.format?.suffix.equals("vtt", ignoreCase = true) }
+                    .thenByDescending { it.languageTag.startsWith("ru", ignoreCase = true) }
+                    .thenByDescending { it.languageTag.startsWith("en", ignoreCase = true) }
+            )
+
+        for (sub in rawSubs) {
+            val key = "${sub.languageTag}_${sub.isAutoGenerated}"
+            if (!subMap.containsKey(key)) {
+                val suffix = sub.format?.suffix?.lowercase(Locale.US) ?: ""
+                val mime = when (suffix) {
+                    "vtt" -> MimeTypes.TEXT_VTT
+                    "ttml" -> MimeTypes.APPLICATION_TTML
+                    "srt" -> MimeTypes.APPLICATION_SUBRIP
+                    else -> sub.format?.mimeType ?: MimeTypes.TEXT_VTT
+                }
+                val baseName = sub.displayLanguageName.ifBlank { sub.languageTag.uppercase(Locale.US) }
+                val label = if (sub.isAutoGenerated) "$baseName (АВТО)" else baseName
+                subMap[key] = SubtitleOption(
+                    label = label,
+                    languageTag = sub.languageTag,
+                    url = sub.content,
+                    mimeType = mime,
+                    isAuto = sub.isAutoGenerated
+                )
+            }
+        }
+
+        val views = formatViews(info.viewCount)
+        val date = info.textualUploadDate ?: ""
+        val meta = listOf(views, date).filter { it.isNotBlank() }.joinToString("  •  ")
+
+        return StreamDetails(
+            url = videoUrl,
+            title = info.name.orEmpty(),
+            channel = info.uploaderName.orEmpty(),
+            avatarUrl = info.uploaderAvatars.maxByOrNull { it.width }?.url ?: info.uploaderAvatars.lastOrNull()?.url,
+            metaText = meta,
+            hlsUrl = info.hlsUrl?.takeIf { it.isNotBlank() },
+            streamUserAgent = ua,
+            qualities = sortedQualities,
+            subtitles = subMap.values.toList(),
+            related = mapItems(info.relatedItems),
+            description = cleanHtmlDescription(info.description?.content),
+            channelUrl = info.uploaderUrl?.takeIf { it.isNotBlank() },
+            likeCount = info.likeCount
+        )
+    }
+
+    private fun cleanHtmlDescription(raw: String?): String {
+        if (raw.isNullOrBlank()) return ""
+        return raw
+            .replace(Regex("(?i)<br\\s*/?>"), "\n")
+            .replace(Regex("(?i)</p>"), "\n")
+            .replace(Regex("<[^>]+>"), "")
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&nbsp;", " ")
+            .replace(Regex("\n{3,}"), "\n\n")
+            .trim()
+    }
+
+    private fun mapItems(
+        items: List<InfoItem>?,
+        fallbackChannel: String? = null,
+        fallbackAvatar: String? = null,
+        fallbackChannelUrl: String? = null,
+        forceShort: Boolean = false
+    ): List<VideoCardItem> {
+        if (items == null) return emptyList()
+        val result = ArrayList<VideoCardItem>()
+        for (item in items) {
+            if (item is StreamInfoItem && !item.url.isNullOrBlank()) {
+                val isLive = item.streamType == StreamType.LIVE_STREAM
+                val isShortItem = forceShort ||
+                    item.url.contains("/shorts/", ignoreCase = true) ||
+                    (!isLive && item.duration in 1L..62L)
+                val durationTxt = when {
+                    isLive -> "ЭФИР"
+                    item.duration > 0L -> formatDuration(item.duration)
+                    else -> ""
+                }
+                val thumb = item.thumbnails.maxByOrNull { it.width }?.url ?: item.thumbnails.lastOrNull()?.url
+                val avatar = item.uploaderAvatars.maxByOrNull { it.width }?.url
+                    ?: item.uploaderAvatars.lastOrNull()?.url
+                    ?: fallbackAvatar
+                val views = formatViews(item.viewCount)
+                val date = item.textualUploadDate ?: ""
+                val meta = listOf(views, date).filter { it.isNotBlank() }.joinToString(" • ")
+                result.add(
+                    VideoCardItem(
+                        id = item.url,
+                        url = item.url,
+                        title = item.name ?: "Без названия",
+                        channel = item.uploaderName?.takeIf { it.isNotBlank() } ?: fallbackChannel ?: "YouTube",
+                        avatarUrl = avatar,
+                        thumbnailUrl = thumb,
+                        durationText = durationTxt,
+                        metaText = meta.ifBlank { "YOUTUBE" },
+                        isLive = isLive,
+                        channelUrl = item.uploaderUrl?.takeIf { it.isNotBlank() } ?: fallbackChannelUrl,
+                        viewCount = item.viewCount,
+                        isShort = isShortItem
+                    )
+                )
+            }
+        }
+        return result
+    }
+
+    private fun parseHeight(height: Int, resolution: String?): Int {
+        if (height > 0) return height
+        val digits = resolution?.takeWhile { it.isDigit() }?.toIntOrNull()
+        return digits ?: 0
+    }
+
+    internal fun formatDuration(seconds: Long): String {
+        val h = seconds / 3600
+        val m = (seconds % 3600) / 60
+        val s = seconds % 60
+        return if (h > 0) {
+            String.format(Locale.US, "%d:%02d:%02d", h, m, s)
+        } else {
+            String.format(Locale.US, "%02d:%02d", m, s)
+        }
+    }
+
+    internal fun formatViews(count: Long): String {
+        if (count < 0) return ""
+        return when {
+            count >= 1_000_000_000L -> String.format(Locale.US, "%.1f МЛРД", count / 1_000_000_000.0)
+            count >= 1_000_000L -> String.format(Locale.US, "%.1f МЛН", count / 1_000_000.0)
+            count >= 1_000L -> String.format(Locale.US, "%.0f ТЫС.", count / 1_000.0)
+            else -> "$count ПРОСМ."
+        }
+    }
+
+    internal fun formatShortGridViews(count: Long, fallbackMeta: String): String {
+        if (count < 0) {
+            val candidate = fallbackMeta.substringBefore(" • ").trim()
+            return if (candidate.equals("YOUTUBE", ignoreCase = true) || candidate.equals("SHORTS", ignoreCase = true)) "" else candidate
+        }
+        return when {
+            count >= 1_000_000_000L -> String.format(Locale.US, "%.1f млрд просм.", count / 1_000_000_000.0)
+            count >= 1_000_000L -> String.format(Locale.US, "%.1f млн просм.", count / 1_000_000.0)
+            count >= 10_000L -> String.format(Locale.US, "%.0f тыс. просм.", count / 1_000.0)
+            count >= 1_000L -> String.format(Locale.US, "%.1f тыс. просм.", count / 1_000.0)
+            else -> "$count просм."
+        }
+    }
+
+    internal fun formatSubscribers(count: Long): String {
+        if (count < 0) return ""
+        return when {
+            count >= 1_000_000_000L -> String.format(Locale.US, "%.1f МЛРД ПОДП.", count / 1_000_000_000.0)
+            count >= 1_000_000L -> String.format(Locale.US, "%.2f МЛН ПОДП.", count / 1_000_000.0)
+            count >= 1_000L -> String.format(Locale.US, "%.0f ТЫС. ПОДП.", count / 1_000.0)
+            else -> "$count ПОДП."
+        }
+    }
+
+    internal fun formatSubscribersShort(count: Long): String {
+        if (count < 0) return ""
+        return when {
+            count >= 1_000_000_000L -> String.format(Locale.US, "%.1f млрд", count / 1_000_000_000.0)
+            count >= 1_000_000L -> String.format(Locale.US, "%.1f млн", count / 1_000_000.0)
+            count >= 1_000L -> String.format(Locale.US, "%.0f тыс.", count / 1_000.0)
+            else -> count.toString()
+        }
+    }
+}
