@@ -205,7 +205,6 @@ fun GoogleLoginScreen(
                         settings.domStorageEnabled = true
                         settings.databaseEnabled = true
                         settings.cacheMode = WebSettings.LOAD_DEFAULT
-                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBLE
                         CookieManager.getInstance().setAcceptCookie(true)
                         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
 
