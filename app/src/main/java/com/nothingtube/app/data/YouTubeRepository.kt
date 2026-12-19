@@ -581,8 +581,10 @@ object YouTubeRepository {
             .filter { it.isUrl && !it.content.isNullOrBlank() }
             .sortedWith(
                 compareByDescending<org.schabi.newpipe.extractor.stream.VideoStream> { it.height }
-                    .thenByDescending { it.format?.suffix.equals("mp4", ignoreCase = true) }
+                    .thenByDescending { it.fps >= 50 }
                     .thenByDescending { it.fps }
+                    .thenByDescending { it.format?.suffix.equals("mp4", ignoreCase = true) }
+                    .thenByDescending { it.bitrate }
             )
 
         if (!bestAudio.isNullOrBlank()) {

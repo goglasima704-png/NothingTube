@@ -61,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nothingtube.app.data.AppSettings
+import com.nothingtube.app.data.DisplayRefreshManager
 import com.nothingtube.app.data.NetworkClient
 import com.nothingtube.app.data.NothingDpiProxy
 import com.nothingtube.app.data.NothingHaptics
@@ -87,6 +88,9 @@ fun SettingsScreen(
     var section by remember { mutableStateOf("home") }
 
     val themeMode by AppSettings.themeMode.collectAsState()
+    val targetFps by AppSettings.targetFps.collectAsState()
+    val maxSupportedHz by DisplayRefreshManager.maxSupportedHz.collectAsState()
+    val availableFpsTargets by DisplayRefreshManager.availableTargets.collectAsState()
     val hapticProfile by AppSettings.hapticProfile.collectAsState()
     val startupAnim by AppSettings.startupAnimationEnabled.collectAsState()
     val tabAnim by AppSettings.tabTransitionsEnabled.collectAsState()
@@ -160,12 +164,8 @@ fun SettingsScreen(
                         icon = Icons.Rounded.Palette,
                         accent = Color(0xFF3EA6FF),
                         title = "Внешний вид и интерфейс",
-                        subtitle = "Тема, конструктор экрана, анимации и виброотклик",
-                        badge = when (themeMode) {
-                            "dark" -> "Тёмная"
-                            "light" -> "Светлая"
-                            else -> "Авто"
-                        },
+                        subtitle = "Частота кадров (${AppSettings.fpsLabel(DisplayRefreshManager.effectiveTarget(targetFps))}), тема, конструктор и анимации",
+                        badge = if (targetFps <= 0) "АВТО" else "${DisplayRefreshManager.effectiveTarget(targetFps)} ГЦ",
                         orderIndex = 0,
                         animEnabled = startupAnim,
                         onClick = {
@@ -318,6 +318,28 @@ fun SettingsScreen(
                             }
                             item {
                                 SettingsCardBox {
+                                    SettingsSectionLabel("ЦЕЛЕВАЯ ЧАСТОТА КАДРОВ (МАКС. ЭКРАНА: ${maxSupportedHz} ГЦ)")
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = "Удерживает плавность интерфейса и видеоплеера без сброса до 60 Гц",
+                                        color = NothingColors.TextSecondary,
+                                        fontSize = 11.sp
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    val activeFps = DisplayRefreshManager.effectiveTarget(targetFps)
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        items(availableFpsTargets) { hz ->
+                                            NothingPillTag(
+                                                text = if (hz == 0) "АВТО" else "${hz} FPS",
+                                                accent = activeFps == hz,
+                                                onClick = {
+                                                    NothingHaptics.tick()
+                                                    AppSettings.setTargetFps(hz)
+                                                }
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(16.dp))
                                     SettingsSectionLabel("ТЕМА ОФОРМЛЕНИЯ")
                                     Spacer(modifier = Modifier.height(8.dp))
                                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

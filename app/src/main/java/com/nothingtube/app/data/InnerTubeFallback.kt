@@ -313,12 +313,14 @@ object InnerTubeFallback {
                 } else if (mime.startsWith("video/")) {
                     val height = item.optInt("height", 0)
                     if (height > 0) {
+                        val fps = item.optInt("fps", 30)
+                        val fpsBonus = if (fps >= 50) 10 else 0
                         val codecScore = when {
                             mime.contains("mp4") && mime.contains("avc1") -> 3
                             mime.contains("mp4") -> 2
                             else -> 1
                         }
-                        videoOnlyCandidates.add(Triple(height, codecScore, url))
+                        videoOnlyCandidates.add(Triple(height, fpsBonus + codecScore, url))
                     }
                 }
             }
@@ -337,7 +339,7 @@ object InnerTubeFallback {
                                 videoUrl = url,
                                 audioUrl = bestAudioUrl,
                                 isVideoOnly = true,
-                                isMp4 = codecScore >= 2,
+                                isMp4 = (codecScore % 10) >= 2,
                                 isHls = false,
                                 userAgent = ua
                             )

@@ -90,6 +90,7 @@ fun PlayerOverlayCustomizerDialog(
     val actionsAlign by AppSettings.hudActionsAlign.collectAsState()
     val dtapEnabled by AppSettings.doubleTapSeekEnabled.collectAsState()
     val dtapSec by AppSettings.doubleTapSeekSec.collectAsState()
+    val safeDtapZone by AppSettings.safeDoubleTapZone.collectAsState()
     val holdEnabled by AppSettings.holdSpeedEnabled.collectAsState()
     val holdRate by AppSettings.holdSpeedRate.collectAsState()
     val pinchZoom by AppSettings.pinchZoomEnabled.collectAsState()
@@ -484,6 +485,9 @@ fun PlayerOverlayCustomizerDialog(
                                             }
                                         )
                                     }
+                                }
+                                OverlayToggleRow("Защита от случайной перемотки (только края)", safeDtapZone) {
+                                    AppSettings.setSafeDoubleTapZone(it)
                                 }
                             }
                             OverlayToggleRow("Удержание экрана — ускорение", holdEnabled) { AppSettings.setHoldSpeedEnabled(it) }

@@ -73,6 +73,8 @@ object AppSettings {
     private const val KEY_HOLD_SPEED_RATE = "gest_hold_speed_rate"
     private const val KEY_PINCH_ZOOM_ENABLED = "gest_pinch_zoom_enabled"
     private const val KEY_DEFAULT_ZOOM_FILL = "player_default_zoom_fill"
+    private const val KEY_TARGET_FPS = "display_target_fps"
+    private const val KEY_SAFE_DTAP_ZONE = "gest_safe_dtap_zone"
 
     val defaultNavTabOrder = listOf("feed", "shorts", "downloads", "profile", "system")
     val defaultSbCategories = setOf("sponsor", "selfpromo")
@@ -273,6 +275,12 @@ object AppSettings {
     private val _defaultZoomFill = MutableStateFlow(false)
     val defaultZoomFill: StateFlow<Boolean> = _defaultZoomFill.asStateFlow()
 
+    private val _targetFps = MutableStateFlow(120)
+    val targetFps: StateFlow<Int> = _targetFps.asStateFlow()
+
+    private val _safeDoubleTapZone = MutableStateFlow(true)
+    val safeDoubleTapZone: StateFlow<Boolean> = _safeDoubleTapZone.asStateFlow()
+
     fun init(context: Context) {
         if (prefs == null) {
             val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -356,6 +364,9 @@ object AppSettings {
             _holdSpeedRate.value = sp.getFloat(KEY_HOLD_SPEED_RATE, 2.0f).coerceIn(1.25f, 3.0f)
             _pinchZoomEnabled.value = sp.getBoolean(KEY_PINCH_ZOOM_ENABLED, true)
             _defaultZoomFill.value = sp.getBoolean(KEY_DEFAULT_ZOOM_FILL, false)
+            val savedFps = sp.getInt(KEY_TARGET_FPS, 120)
+            _targetFps.value = if (savedFps == 0 || savedFps in 30..144) savedFps else 120
+            _safeDoubleTapZone.value = sp.getBoolean(KEY_SAFE_DTAP_ZONE, true)
         }
     }
 
@@ -811,6 +822,8 @@ object AppSettings {
             put(KEY_HOLD_SPEED_RATE, _holdSpeedRate.value.toDouble())
             put(KEY_PINCH_ZOOM_ENABLED, _pinchZoomEnabled.value)
             put(KEY_DEFAULT_ZOOM_FILL, _defaultZoomFill.value)
+            put(KEY_TARGET_FPS, _targetFps.value)
+            put(KEY_SAFE_DTAP_ZONE, _safeDoubleTapZone.value)
         }
         val root = JSONObject().apply {
             put("app", "NothingTube")
@@ -907,6 +920,8 @@ object AppSettings {
             if (s.has(KEY_HOLD_SPEED_RATE)) { setHoldSpeedRate(s.optDouble(KEY_HOLD_SPEED_RATE, 2.0).toFloat()); count++ }
             if (s.has(KEY_PINCH_ZOOM_ENABLED)) { setPinchZoomEnabled(s.optBoolean(KEY_PINCH_ZOOM_ENABLED, true)); count++ }
             if (s.has(KEY_DEFAULT_ZOOM_FILL)) { setDefaultZoomFill(s.optBoolean(KEY_DEFAULT_ZOOM_FILL, false)); count++ }
+            if (s.has(KEY_TARGET_FPS)) { setTargetFps(s.optInt(KEY_TARGET_FPS, 120)); count++ }
+            if (s.has(KEY_SAFE_DTAP_ZONE)) { setSafeDoubleTapZone(s.optBoolean(KEY_SAFE_DTAP_ZONE, true)); count++ }
 
             if (count == 0) {
                 Result.failure(IllegalArgumentException("В JSON не найдено параметров NothingTube"))
@@ -993,7 +1008,22 @@ object AppSettings {
         prefs?.edit()?.putBoolean(KEY_DEFAULT_ZOOM_FILL, enabled)?.apply()
     }
 
+    fun setTargetFps(fps: Int) {
+        val safe = if (fps <= 0) 0 else fps.coerceIn(30, 144)
+        _targetFps.value = safe
+        prefs?.edit()?.putInt(KEY_TARGET_FPS, safe)?.apply()
+        NetworkClient.log("Целевая частота кадров: ${fpsLabel(safe)}")
+    }
+
+    fun fpsLabel(fps: Int): String = if (fps <= 0) "АВТО" else "${fps} FPS"
+
+    fun setSafeDoubleTapZone(enabled: Boolean) {
+        _safeDoubleTapZone.value = enabled
+        prefs?.edit()?.putBoolean(KEY_SAFE_DTAP_ZONE, enabled)?.apply()
+    }
+
     fun resetPlayerOverlaySettings() {
+        setSafeDoubleTapZone(true)
         setHudButtonScale(1.0f)
         setHudShowCaptions(true)
         setHudShowPrevNext(true)

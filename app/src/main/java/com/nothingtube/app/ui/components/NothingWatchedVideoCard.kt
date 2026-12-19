@@ -1,15 +1,9 @@
 package com.nothingtube.app.ui.components
 
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -35,7 +29,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -67,91 +60,63 @@ fun NothingWatchedVideoCard(
     val context = LocalContext.current
     val compactCards by AppSettings.compactFeedCards.collectAsState()
     val antiClickbaitEnabled by AppSettings.antiClickbaitEnabled.collectAsState()
-    val antiClickbaitTitles by AppSettings.antiClickbaitTitles.collectAsState()
-    val antiClickbaitThumbs by AppSettings.antiClickbaitThumbs.collectAsState()
-    val antiClickbaitApi by AppSettings.antiClickbaitDeArrowApi.collectAsState()
 
-    val resolvedVideoId = remember(videoUrl, thumbnailUrl) {
-        DeArrowManager.extractVideoId(videoUrl, thumbnailUrl)
-    }
-    var deArrow by remember(resolvedVideoId, antiClickbaitEnabled, antiClickbaitApi) {
-        mutableStateOf(
-            if (antiClickbaitEnabled && antiClickbaitApi && resolvedVideoId != null) {
-                DeArrowManager.getCached(resolvedVideoId)
-            } else {
-                null
+    var displayTitle = title
+    var effectiveThumbUrl = thumbnailUrl
+    var thumbFallback by remember(thumbnailUrl, antiClickbaitEnabled) { mutableStateOf(false) }
+
+    if (antiClickbaitEnabled) {
+        val antiClickbaitTitles by AppSettings.antiClickbaitTitles.collectAsState()
+        val antiClickbaitThumbs by AppSettings.antiClickbaitThumbs.collectAsState()
+        val antiClickbaitApi by AppSettings.antiClickbaitDeArrowApi.collectAsState()
+        val resolvedVideoId = remember(videoUrl, thumbnailUrl) {
+            DeArrowManager.extractVideoId(videoUrl, thumbnailUrl)
+        }
+        var deArrow by remember(resolvedVideoId, antiClickbaitApi) {
+            mutableStateOf(
+                if (antiClickbaitApi && resolvedVideoId != null) DeArrowManager.getCached(resolvedVideoId) else null
+            )
+        }
+        LaunchedEffect(resolvedVideoId, antiClickbaitApi) {
+            if (antiClickbaitApi && resolvedVideoId != null && deArrow == null) {
+                deArrow = DeArrowManager.fetchBranding(resolvedVideoId)
             }
-        )
-    }
-    LaunchedEffect(resolvedVideoId, antiClickbaitEnabled, antiClickbaitApi) {
-        if (antiClickbaitEnabled && antiClickbaitApi && resolvedVideoId != null && deArrow == null) {
-            deArrow = DeArrowManager.fetchBranding(resolvedVideoId)
         }
+        displayTitle = remember(title, antiClickbaitTitles, deArrow) {
+            if (!antiClickbaitTitles) title
+            else deArrow?.title?.takeIf { it.isNotBlank() } ?: DeArrowManager.cleanTitleLocal(title)
+        }
+        val targetThumb = remember(thumbnailUrl, isLive, resolvedVideoId, antiClickbaitThumbs, deArrow) {
+            if (!antiClickbaitThumbs || isLive || resolvedVideoId == null) thumbnailUrl
+            else deArrow?.thumbnailUrl?.takeIf { it.isNotBlank() } ?: DeArrowManager.neutralFrameThumbnail(resolvedVideoId)
+        }
+        effectiveThumbUrl = if (thumbFallback) thumbnailUrl else targetThumb
     }
 
-    val displayTitle = remember(title, antiClickbaitEnabled, antiClickbaitTitles, deArrow) {
-        if (!antiClickbaitEnabled || !antiClickbaitTitles) {
-            title
-        } else {
-            deArrow?.title?.takeIf { it.isNotBlank() } ?: DeArrowManager.cleanTitleLocal(title)
-        }
-    }
-    val targetThumbUrl = remember(thumbnailUrl, isLive, resolvedVideoId, antiClickbaitEnabled, antiClickbaitThumbs, deArrow) {
-        if (!antiClickbaitEnabled || !antiClickbaitThumbs || isLive || resolvedVideoId == null) {
-            thumbnailUrl
-        } else {
-            deArrow?.thumbnailUrl?.takeIf { it.isNotBlank() }
-                ?: DeArrowManager.neutralFrameThumbnail(resolvedVideoId)
-        }
-    }
-    var thumbFallback by remember(targetThumbUrl) { mutableStateOf(false) }
-    val effectiveThumbUrl = if (thumbFallback) thumbnailUrl else targetThumbUrl
-
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val cardScale by animateFloatAsState(
-        targetValue = if (isPressed) 0.98f else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
-        label = "cardScale"
-    )
     val hasProgress = watchProgress > 0.005f
-    val animatedProgress by animateFloatAsState(
-        targetValue = if (hasProgress) watchProgress.coerceIn(0.03f, 1f) else 0f,
-        animationSpec = tween(durationMillis = 220),
-        label = "watchProgress"
-    )
+    val clampedProgress = if (hasProgress) watchProgress.coerceIn(0.03f, 1f) else 0f
     val thumbRequest = remember(effectiveThumbUrl) {
         if (effectiveThumbUrl.isNullOrBlank()) null
         else ImageRequest.Builder(context)
             .data(effectiveThumbUrl)
-            .crossfade(120)
+            .crossfade(100)
             .allowHardware(true)
             .build()
     }
     val cornerRadius = if (compactCards) 16.dp else 22.dp
+    val cardShape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
 
     Surface(
-        shape = RoundedCornerShape(cornerRadius),
+        shape = cardShape,
         color = NothingColors.Surface,
-        border = BorderStroke(1.dp, if (isPressed) NothingColors.Red.copy(alpha = 0.55f) else NothingColors.Border),
+        border = BorderStroke(1.dp, NothingColors.Border),
         modifier = modifier
             .fillMaxWidth()
-            .graphicsLayer {
-                scaleX = cardScale
-                scaleY = cardScale
+            .clip(cardShape)
+            .clickable {
+                NothingHaptics.tap()
+                onClick()
             }
-            .clip(RoundedCornerShape(cornerRadius))
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = {
-                    NothingHaptics.tap()
-                    onClick()
-                }
-            )
     ) {
         if (compactCards) {
             Row(
@@ -207,7 +172,7 @@ fun NothingWatchedVideoCard(
                             Box(
                                 modifier = Modifier
                                     .fillMaxHeight()
-                                    .fillMaxWidth(animatedProgress)
+                                    .fillMaxWidth(clampedProgress)
                                     .background(NothingColors.Red)
                             )
                         }
@@ -310,7 +275,7 @@ fun NothingWatchedVideoCard(
                             Box(
                                 modifier = Modifier
                                     .fillMaxHeight()
-                                    .fillMaxWidth(animatedProgress)
+                                    .fillMaxWidth(clampedProgress)
                                     .background(NothingColors.Red)
                             )
                         }

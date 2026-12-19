@@ -99,6 +99,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import com.nothingtube.app.data.AppSessionCache
 import com.nothingtube.app.data.AppSettings
+import com.nothingtube.app.data.DisplayRefreshManager
 import com.nothingtube.app.data.NothingHaptics
 import com.nothingtube.app.data.GoogleSyncApi
 import com.nothingtube.app.data.IncomingLinkHandler
@@ -179,6 +180,7 @@ class MainActivity : ComponentActivity() {
         @Volatile
         var onPipSeekByCallback: ((Float) -> Unit)? = null
         val isInPipModeFlow = kotlinx.coroutines.flow.MutableStateFlow(false)
+        val isEnteringPipFlow = kotlinx.coroutines.flow.MutableStateFlow(false)
     }
 
     @androidx.annotation.RequiresApi(Build.VERSION_CODES.O)
@@ -241,16 +243,49 @@ class MainActivity : ComponentActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
             AppSettings.pipEnabled.value &&
             isVideoPlayingForPip &&
             !isInPictureInPictureMode
         ) {
-            try {
-                enterPictureInPictureMode(buildPipParams(isPipPlayingNow || isVideoPlayingForPip, true))
-            } catch (_: Throwable) {
+            isEnteringPipFlow.value = true
+            window?.decorView?.postDelayed({
+                if (!isInPictureInPictureMode) {
+                    isEnteringPipFlow.value = false
+                }
+            }, 900L)
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                try {
+                    enterPictureInPictureMode(buildPipParams(isPipPlayingNow || isVideoPlayingForPip, true))
+                } catch (_: Throwable) {
+                    isEnteringPipFlow.value = false
+                }
             }
         }
+    }
+
+    override fun onPictureInPictureRequested(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            AppSettings.pipEnabled.value &&
+            isVideoPlayingForPip &&
+            !isInPictureInPictureMode
+        ) {
+            isEnteringPipFlow.value = true
+            try {
+                enterPictureInPictureMode(buildPipParams(isPipPlayingNow || isVideoPlayingForPip, true))
+                return true
+            } catch (_: Throwable) {
+                isEnteringPipFlow.value = false
+            }
+        }
+        return super.onPictureInPictureRequested()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!isInPictureInPictureMode) {
+            isEnteringPipFlow.value = false
+        }
+        DisplayRefreshManager.applyToActivity(this, AppSettings.targetFps.value)
     }
 
     override fun onPictureInPictureModeChanged(
@@ -259,6 +294,10 @@ class MainActivity : ComponentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         isInPipModeFlow.value = isInPictureInPictureMode
+        isEnteringPipFlow.value = false
+        if (!isInPictureInPictureMode) {
+            DisplayRefreshManager.applyToActivity(this, AppSettings.targetFps.value)
+        }
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
@@ -291,6 +330,7 @@ class MainActivity : ComponentActivity() {
         AppSettings.init(applicationContext)
         AppSessionCache.init(applicationContext)
         NothingHaptics.init(applicationContext)
+        DisplayRefreshManager.applyToActivity(this, AppSettings.targetFps.value)
         NothingDpiProxy.init(applicationContext)
         NothingDpiProxy.setAutoVpn(AppSettings.dpiAutoVpn.value)
         NothingDpiProxy.applyMode(AppSettings.dpiBypassMode.value)
@@ -386,7 +426,15 @@ private fun NothingTubeApp() {
     var notificationsLoading by remember { mutableStateOf(false) }
     var notifRefreshNonce by remember { mutableStateOf(0) }
     val unreadNotifCount = remember(notificationsList) { notificationsList.count { it.isUnread } }
-    val isInPipMode by MainActivity.isInPipModeFlow.collectAsState()
+    val targetFps by AppSettings.targetFps.collectAsState()
+    LaunchedEffect(targetFps) {
+        (context as? android.app.Activity)?.let {
+            DisplayRefreshManager.applyToActivity(it, targetFps)
+        }
+    }
+    val isInPipModeRaw by MainActivity.isInPipModeFlow.collectAsState()
+    val isEnteringPip by MainActivity.isEnteringPipFlow.collectAsState()
+    val isInPipMode = isInPipModeRaw || isEnteringPip
     val watchHistory by WatchHistoryManager.history.collectAsState()
     val subscriptions by WatchHistoryManager.subscriptions.collectAsState()
     val progressMap = remember(watchHistory) { WatchHistoryManager.buildProgressMap(watchHistory) }
@@ -1376,11 +1424,7 @@ private fun NothingTubeApp() {
                     }
                 }
             } else {
-                AnimatedVisibility(
-                    visible = selectedTab != "shorts",
-                    enter = fadeIn(tween(200)) + expandVertically(tween(220)),
-                    exit = fadeOut(tween(150)) + shrinkVertically(tween(180))
-                ) {
+                if (selectedTab != "shorts") {
                 Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1474,12 +1518,9 @@ private fun NothingTubeApp() {
                             val toIdx = navTabOrder.indexOf(targetState).takeIf { it >= 0 } ?: 0
                             val dir = if (toIdx >= fromIdx) 1 else -1
                             val glide = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
-                            (slideInHorizontally(tween(300, easing = glide)) { w -> dir * (w / 5) } +
-                                fadeIn(tween(240, easing = glide)))
-                                .togetherWith(
-                                    slideOutHorizontally(tween(200, easing = glide)) { w -> -dir * (w / 7) } +
-                                        fadeOut(tween(170))
-                                )
+                            (slideInHorizontally(tween(190, easing = glide)) { w -> dir * (w / 12) } +
+                                fadeIn(tween(160, easing = glide)))
+                                .togetherWith(fadeOut(tween(110)))
                         }
                     },
                     label = "mainTabTransition",
@@ -1614,9 +1655,7 @@ private fun NothingTubeApp() {
                             state = feedListState,
                             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 104.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .staggeredEntrance(startupAnimationEnabled, 2, 38f, 540, selectedCategory.hashCode(), startWhen = splashContentRevealed)
+                            modifier = Modifier.fillMaxSize()
                         ) {
                             if (selectedCategory == "ИСТОРИЯ" && watchHistory.isNotEmpty()) {
                                 item {

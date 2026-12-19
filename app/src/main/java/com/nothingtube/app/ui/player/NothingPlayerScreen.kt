@@ -187,6 +187,7 @@ import coil.compose.AsyncImage
 import com.nothingtube.app.MainActivity
 import com.nothingtube.app.R
 import com.nothingtube.app.data.AppSettings
+import com.nothingtube.app.data.DisplayRefreshManager
 import com.nothingtube.app.data.BackgroundAudioService
 import com.nothingtube.app.data.CommentItem
 import com.nothingtube.app.data.InnerTubeFallback
@@ -289,6 +290,8 @@ fun NothingPlayerScreen(
     val hudActionsAlign by AppSettings.hudActionsAlign.collectAsState()
     val doubleTapSeekEnabled by AppSettings.doubleTapSeekEnabled.collectAsState()
     val doubleTapSeekSec by AppSettings.doubleTapSeekSec.collectAsState()
+    val safeDoubleTapZone by AppSettings.safeDoubleTapZone.collectAsState()
+    val targetFps by AppSettings.targetFps.collectAsState()
     val holdSpeedEnabled by AppSettings.holdSpeedEnabled.collectAsState()
     val holdSpeedRate by AppSettings.holdSpeedRate.collectAsState()
     val pinchZoomEnabled by AppSettings.pinchZoomEnabled.collectAsState()
@@ -428,7 +431,10 @@ fun NothingPlayerScreen(
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
-            .apply { playWhenReady = true }
+            .apply {
+                videoChangeFrameRateStrategy = C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
+                playWhenReady = true
+            }
     }
 
     val nativeVideoQualities = remember(directDetails) {
@@ -452,6 +458,10 @@ fun NothingPlayerScreen(
             WindowCompat.getInsetsController(win, win.decorView)
                 .show(WindowInsetsCompat.Type.systemBars())
         }
+    }
+
+    LaunchedEffect(targetFps, isFullscreen, exoFirstFrame, webHadReady) {
+        activity?.let { DisplayRefreshManager.applyToActivity(it, targetFps) }
     }
 
     LaunchedEffect(isFullscreen) {
@@ -1593,6 +1603,7 @@ fun NothingPlayerScreen(
                     hudActionsAlign = hudActionsAlign,
                     doubleTapSeekEnabled = doubleTapSeekEnabled,
                     doubleTapSeekSec = doubleTapSeekSec,
+                    safeDoubleTapZone = safeDoubleTapZone,
                     holdSpeedEnabled = holdSpeedEnabled,
                     pinchZoomEnabled = pinchZoomEnabled,
                     onSetZoomFill = { fill ->
@@ -3506,6 +3517,7 @@ private fun NothingPlayerHud(
     hudActionsAlign: String = "start",
     doubleTapSeekEnabled: Boolean = true,
     doubleTapSeekSec: Int = 10,
+    safeDoubleTapZone: Boolean = true,
     holdSpeedEnabled: Boolean = true,
     pinchZoomEnabled: Boolean = true,
     onSetZoomFill: (Boolean) -> Unit = {},
@@ -3578,6 +3590,7 @@ private fun NothingPlayerHud(
     val currentFullscreen by rememberUpdatedState(isFullscreen)
     val currentDtapEnabled by rememberUpdatedState(doubleTapSeekEnabled)
     val currentDtapSec by rememberUpdatedState(doubleTapSeekSec)
+    val currentSafeDtap by rememberUpdatedState(safeDoubleTapZone)
     val currentHoldEnabled by rememberUpdatedState(holdSpeedEnabled)
     val currentPinchZoom by rememberUpdatedState(pinchZoomEnabled)
     val currentOnSetZoomFill by rememberUpdatedState(onSetZoomFill)
@@ -3620,44 +3633,130 @@ private fun NothingPlayerHud(
                 boxWidth = it.width
                 if (it.height > 0) boxHeight = it.height
             }
-            .pointerInput(isScreenLocked) {
-                var totalDown = 0f
-                var dragMode = 0
-                var curLevel = 0.5f
-                detectVerticalDragGestures(
-                    onDragStart = { offset ->
-                        totalDown = 0f
-                        // Нижняя полоса (ползунок перемотки) всегда защищена от вертикальных свайпов
-                        if (boxHeight > 0 && offset.y > boxHeight * 0.72f) {
-                            dragMode = -1
-                        } else if (!currentLocked && currentFullscreen && currentSwipeGestures && boxWidth > 0) {
-                            val leftIsBr = currentBrightnessOnLeft
-                            val leftFrac = (if (leftIsBr) currentBrightnessZonePct else currentVolumeZonePct).coerceIn(15, 50) / 100f
-                            val rightFrac = (if (leftIsBr) currentVolumeZonePct else currentBrightnessZonePct).coerceIn(15, 50) / 100f
-                            val chosenMode = when {
-                                offset.x < boxWidth * leftFrac -> if (leftIsBr) 1 else 2
-                                offset.x > boxWidth * (1f - rightFrac) -> if (leftIsBr) 2 else 1
-                                else -> 0
+            .pointerInput(Unit) {
+                val touchSlop = viewConfiguration.touchSlop
+                val dragSlop = touchSlop * 1.45f
+                val doubleTapWindowMs = 250L
+                val doubleTapSlopPx = touchSlop * 4.2f
+                var lastTapTimeMs = 0L
+                var lastTapPos = Offset.Zero
+                var pendingSingleTapJob: kotlinx.coroutines.Job? = null
+
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (down.isConsumed) return@awaitEachGesture
+                    val startPos = down.position
+                    var mode = 0
+                    var curLevel = 0.5f
+                    var totalDown = 0f
+                    var zoomAccum = 1f
+                    var zoomTriggered = false
+                    var consumedByChild = false
+
+                    val canStartHold = !currentLocked && currentHoldEnabled && !(boxHeight > 0 && startPos.y > boxHeight * 0.78f)
+                    val holdJob = if (canStartHold) {
+                        hudScope.launch {
+                            delay(340L)
+                            if (mode == 0 && !consumedByChild) {
+                                mode = 4
+                                pendingSingleTapJob?.cancel()
+                                pendingSingleTapJob = null
+                                NothingHaptics.tick()
+                                currentOnSpeedBoost(true)
                             }
-                            dragMode = chosenMode
-                            if (chosenMode == 1) {
-                                val attr = hudActivity?.window?.attributes?.screenBrightness ?: -1f
-                                curLevel = if (attr in 0f..1f) attr else 0.5f
-                            } else if (chosenMode == 2) {
-                                val maxV = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                                val curV = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                                curLevel = curV.toFloat() / maxV.toFloat()
-                            }
-                        } else {
-                            dragMode = 0
                         }
-                    },
-                    onVerticalDrag = { change, dragAmount ->
-                        if (!currentLocked && dragMode >= 0) {
-                            when (dragMode) {
+                    } else null
+
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val active = event.changes.filter { it.pressed }
+                            if (active.isEmpty()) {
+                                if (event.changes.any { it.isConsumed }) consumedByChild = true
+                                break
+                            }
+
+                            if (active.size >= 2) {
+                                holdJob?.cancel()
+                                if (mode == 4) currentOnSpeedBoost(false)
+                                if (mode == 1 || mode == 2) currentOnGestureOverlay(null, 0f, true)
+                                if (mode == 3) currentOnSwipeProgress(0f)
+                                mode = 5
+                                if (!currentLocked && currentFullscreen && currentPinchZoom) {
+                                    val z = event.calculateZoom()
+                                    if (z != 1f) {
+                                        zoomAccum *= z
+                                        event.changes.forEach { it.consume() }
+                                        if (!zoomTriggered && zoomAccum > 1.15f) {
+                                            zoomTriggered = true
+                                            currentOnSetZoomFill(true)
+                                            zoomBadge = "РАСТЯНУТО НА ВЕСЬ ЭКРАН"
+                                            NothingHaptics.tick()
+                                        } else if (!zoomTriggered && zoomAccum < 0.86f) {
+                                            zoomTriggered = true
+                                            currentOnSetZoomFill(false)
+                                            zoomBadge = "ИСХОДНЫЙ РАЗМЕР"
+                                            NothingHaptics.tick()
+                                        }
+                                    }
+                                }
+                                continue
+                            }
+
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: continue
+
+                            if (mode == 4) {
+                                change.consume()
+                                continue
+                            }
+                            if (mode == 5) continue
+
+                            if (change.isConsumed && mode == 0) {
+                                consumedByChild = true
+                                holdJob?.cancel()
+                                continue
+                            }
+
+                            val dx = change.position.x - startPos.x
+                            val dy = change.position.y - startPos.y
+                            if (mode == 0) {
+                                val dist = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
+                                if (dist > dragSlop) {
+                                    holdJob?.cancel()
+                                    if (currentLocked || (boxHeight > 0 && startPos.y > boxHeight * 0.72f)) {
+                                        mode = 6
+                                    } else if (kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.15f) {
+                                        if (currentFullscreen && currentSwipeGestures && boxWidth > 0) {
+                                            val leftIsBr = currentBrightnessOnLeft
+                                            val leftFrac = (if (leftIsBr) currentBrightnessZonePct else currentVolumeZonePct).coerceIn(15, 50) / 100f
+                                            val rightFrac = (if (leftIsBr) currentVolumeZonePct else currentBrightnessZonePct).coerceIn(15, 50) / 100f
+                                            mode = when {
+                                                startPos.x < boxWidth * leftFrac -> if (leftIsBr) 1 else 2
+                                                startPos.x > boxWidth * (1f - rightFrac) -> if (leftIsBr) 2 else 1
+                                                else -> 3
+                                            }
+                                            if (mode == 1) {
+                                                val attr = hudActivity?.window?.attributes?.screenBrightness ?: -1f
+                                                curLevel = if (attr in 0f..1f) attr else 0.5f
+                                            } else if (mode == 2) {
+                                                val maxV = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                                val curV = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                                curLevel = curV.toFloat() / maxV.toFloat()
+                                            }
+                                        } else {
+                                            mode = 3
+                                        }
+                                    } else {
+                                        mode = 6
+                                    }
+                                }
+                            }
+
+                            val deltaY = change.position.y - change.previousPosition.y
+                            when (mode) {
                                 1 -> {
                                     change.consume()
-                                    val delta = -dragAmount / (boxHeight.coerceAtLeast(220) * 0.85f)
+                                    val delta = -deltaY / (boxHeight.coerceAtLeast(220) * 0.85f)
                                     curLevel = (curLevel + delta).coerceIn(0.04f, 1f)
                                     hudActivity?.window?.let { win ->
                                         win.attributes = win.attributes.apply { screenBrightness = curLevel }
@@ -3666,118 +3765,85 @@ private fun NothingPlayerHud(
                                 }
                                 2 -> {
                                     change.consume()
-                                    val delta = -dragAmount / (boxHeight.coerceAtLeast(220) * 0.85f)
+                                    val delta = -deltaY / (boxHeight.coerceAtLeast(220) * 0.85f)
                                     curLevel = (curLevel + delta).coerceIn(0f, 1f)
                                     val maxV = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
                                     val targetV = kotlin.math.round(curLevel * maxV).toInt().coerceIn(0, maxV)
                                     audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetV, 0)
                                     currentOnGestureOverlay("ГРОМКОСТЬ ${(curLevel * 100).toInt()}%", curLevel, false)
                                 }
-                                else -> {
-                                    totalDown = (totalDown + dragAmount).coerceAtLeast(0f)
+                                3 -> {
+                                    totalDown = (totalDown + deltaY).coerceAtLeast(0f)
                                     currentOnSwipeProgress(totalDown)
                                 }
                             }
                         }
-                    },
-                    onDragEnd = {
-                        if (dragMode == 0) {
+                    } finally {
+                        holdJob?.cancel()
+                    }
+
+                    when (mode) {
+                        4 -> {
+                            lastBoostEndMs = System.currentTimeMillis()
+                            currentOnSpeedBoost(false)
+                        }
+                        1, 2 -> {
+                            currentOnGestureOverlay(null, 0f, true)
+                        }
+                        3 -> {
                             if (!currentLocked && totalDown > 115f) {
                                 currentOnSwipeDismiss()
                             } else {
                                 currentOnSwipeProgress(0f)
                             }
-                        } else {
-                            currentOnGestureOverlay(null, 0f, true)
                         }
-                        totalDown = 0f
-                        dragMode = 0
-                    },
-                    onDragCancel = {
-                        currentOnSwipeProgress(0f)
-                        currentOnGestureOverlay(null, 0f, true)
-                        totalDown = 0f
-                        dragMode = 0
-                    }
-                )
-            }
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
-                    var zoomAccum = 1f
-                    var triggered = false
-                    do {
-                        val event = awaitPointerEvent()
-                        val pressedCount = event.changes.count { it.pressed }
-                        if (pressedCount >= 2 && !currentLocked && currentFullscreen && currentPinchZoom) {
-                            val z = event.calculateZoom()
-                            if (z != 1f) {
-                                zoomAccum *= z
-                                event.changes.forEach { it.consume() }
-                                if (!triggered && zoomAccum > 1.15f) {
-                                    triggered = true
-                                    currentOnSetZoomFill(true)
-                                    zoomBadge = "РАСТЯНУТО НА ВЕСЬ ЭКРАН"
-                                    NothingHaptics.tick()
-                                } else if (!triggered && zoomAccum < 0.86f) {
-                                    triggered = true
-                                    currentOnSetZoomFill(false)
-                                    zoomBadge = "ИСХОДНЫЙ РАЗМЕР"
-                                    NothingHaptics.tick()
+                        0 -> {
+                            if (!consumedByChild) {
+                                if (currentLocked) {
+                                    showUnlockHint = true
+                                } else {
+                                    val now = System.currentTimeMillis()
+                                    val tapDist = kotlin.math.hypot(
+                                        (startPos.x - lastTapPos.x).toDouble(),
+                                        (startPos.y - lastTapPos.y).toDouble()
+                                    ).toFloat()
+                                    val inVertZone = boxHeight <= 0 || (startPos.y > boxHeight * 0.17f && startPos.y < boxHeight * 0.76f)
+                                    val edgeFrac = if (currentSafeDtap) 0.33f else 0.48f
+                                    val isLeftZone = boxWidth > 0 && startPos.x < boxWidth * edgeFrac
+                                    val isRightZone = boxWidth > 0 && startPos.x > boxWidth * (1f - edgeFrac)
+                                    val canSeek = currentDtapEnabled && inVertZone && (isLeftZone || isRightZone)
+
+                                    if (canSeek && (now - lastTapTimeMs) <= doubleTapWindowMs && tapDist <= doubleTapSlopPx) {
+                                        pendingSingleTapJob?.cancel()
+                                        pendingSingleTapJob = null
+                                        lastTapTimeMs = 0L
+                                        val sec = currentDtapSec.coerceIn(5, 30)
+                                        NothingHaptics.tick()
+                                        if (isLeftZone) {
+                                            currentOnSeekBy(-sec.toFloat())
+                                            seekBadge = "-$sec СЕК"
+                                        } else {
+                                            currentOnSeekBy(sec.toFloat())
+                                            seekBadge = "+$sec СЕК"
+                                        }
+                                    } else {
+                                        lastTapTimeMs = now
+                                        lastTapPos = startPos
+                                        pendingSingleTapJob?.cancel()
+                                        if (canSeek) {
+                                            pendingSingleTapJob = hudScope.launch {
+                                                delay(doubleTapWindowMs)
+                                                currentOnToggleHud()
+                                            }
+                                        } else {
+                                            currentOnToggleHud()
+                                        }
+                                    }
                                 }
                             }
                         }
-                    } while (event.changes.any { it.pressed })
-                }
-            }
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onPress = {
-                        if (!currentLocked && currentHoldEnabled) {
-                            suppressNextTap = false
-                            var boosted = false
-                            val boostJob = hudScope.launch {
-                                delay(320L)
-                                boosted = true
-                                suppressNextTap = true
-                                NothingHaptics.tick()
-                                currentOnSpeedBoost(true)
-                            }
-                            tryAwaitRelease()
-                            boostJob.cancel()
-                            if (boosted) {
-                                lastBoostEndMs = System.currentTimeMillis()
-                                currentOnSpeedBoost(false)
-                            }
-                        }
-                    },
-                    onTap = {
-                        if (suppressNextTap || (System.currentTimeMillis() - lastBoostEndMs) < 250L) {
-                            suppressNextTap = false
-                            return@detectTapGestures
-                        }
-                        if (currentLocked) {
-                            showUnlockHint = true
-                        } else {
-                            currentOnToggleHud()
-                        }
-                    },
-                    onDoubleTap = { offset ->
-                        if (currentLocked) {
-                            showUnlockHint = true
-                        } else if (currentDtapEnabled && boxWidth > 0) {
-                            val sec = currentDtapSec.coerceIn(5, 30)
-                            NothingHaptics.tick()
-                            if (offset.x < boxWidth / 2f) {
-                                currentOnSeekBy(-sec.toFloat())
-                                seekBadge = "-$sec СЕК"
-                            } else {
-                                currentOnSeekBy(sec.toFloat())
-                                seekBadge = "+$sec СЕК"
-                            }
-                        }
                     }
-                )
+                }
             }
     ) {
         if (isBuffering && !visible && !isScreenLocked) {
