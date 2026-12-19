@@ -59,6 +59,7 @@ jobs:
           NOTHINGTUBE_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           NOTHINGTUBE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          if [ -f gradle.properties ]; then sed -i '/android\.aapt2FromMavenOverride/d' gradle.properties; fi
           chmod +x gradlew
           if [ "${{ steps.sign.outputs.signed }}" = "true" ]; then
             ./gradlew assembleRelease --no-daemon
