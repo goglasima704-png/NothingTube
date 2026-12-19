@@ -6,6 +6,7 @@ import coil.ImageLoader
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.nothingtube.app.data.NetworkClient
+import okhttp3.Dispatcher
 import java.io.File
 
 object NothingImageLoader {
@@ -18,11 +19,18 @@ object NothingImageLoader {
             if (initialized) return
             try {
                 val appCtx = context.applicationContext
+                val imgDispatcher = Dispatcher().apply {
+                    maxRequests = 48
+                    maxRequestsPerHost = 12
+                }
+                val imgClient = NetworkClient.okHttpClient.newBuilder()
+                    .dispatcher(imgDispatcher)
+                    .build()
                 val loader = ImageLoader.Builder(appCtx)
-                    .okHttpClient(NetworkClient.probeHttpClient.newBuilder().dispatcher(okhttp3.Dispatcher()).build())
+                    .okHttpClient(imgClient)
                     .memoryCache {
                         MemoryCache.Builder(appCtx)
-                            .maxSizePercent(0.30)
+                            .maxSizePercent(0.28)
                             .build()
                     }
                     .diskCache {

@@ -25,9 +25,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,6 +46,8 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.nothingtube.app.data.AppSettings
+import com.nothingtube.app.data.DeArrowManager
+import com.nothingtube.app.data.NothingHaptics
 import com.nothingtube.app.ui.theme.NothingColors
 
 @Composable
@@ -56,10 +61,52 @@ fun NothingWatchedVideoCard(
     isLive: Boolean,
     watchProgress: Float,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    videoUrl: String? = null
 ) {
     val context = LocalContext.current
     val compactCards by AppSettings.compactFeedCards.collectAsState()
+    val antiClickbaitEnabled by AppSettings.antiClickbaitEnabled.collectAsState()
+    val antiClickbaitTitles by AppSettings.antiClickbaitTitles.collectAsState()
+    val antiClickbaitThumbs by AppSettings.antiClickbaitThumbs.collectAsState()
+    val antiClickbaitApi by AppSettings.antiClickbaitDeArrowApi.collectAsState()
+
+    val resolvedVideoId = remember(videoUrl, thumbnailUrl) {
+        DeArrowManager.extractVideoId(videoUrl, thumbnailUrl)
+    }
+    var deArrow by remember(resolvedVideoId, antiClickbaitEnabled, antiClickbaitApi) {
+        mutableStateOf(
+            if (antiClickbaitEnabled && antiClickbaitApi && resolvedVideoId != null) {
+                DeArrowManager.getCached(resolvedVideoId)
+            } else {
+                null
+            }
+        )
+    }
+    LaunchedEffect(resolvedVideoId, antiClickbaitEnabled, antiClickbaitApi) {
+        if (antiClickbaitEnabled && antiClickbaitApi && resolvedVideoId != null && deArrow == null) {
+            deArrow = DeArrowManager.fetchBranding(resolvedVideoId)
+        }
+    }
+
+    val displayTitle = remember(title, antiClickbaitEnabled, antiClickbaitTitles, deArrow) {
+        if (!antiClickbaitEnabled || !antiClickbaitTitles) {
+            title
+        } else {
+            deArrow?.title?.takeIf { it.isNotBlank() } ?: DeArrowManager.cleanTitleLocal(title)
+        }
+    }
+    val targetThumbUrl = remember(thumbnailUrl, isLive, resolvedVideoId, antiClickbaitEnabled, antiClickbaitThumbs, deArrow) {
+        if (!antiClickbaitEnabled || !antiClickbaitThumbs || isLive || resolvedVideoId == null) {
+            thumbnailUrl
+        } else {
+            deArrow?.thumbnailUrl?.takeIf { it.isNotBlank() }
+                ?: DeArrowManager.neutralFrameThumbnail(resolvedVideoId)
+        }
+    }
+    var thumbFallback by remember(targetThumbUrl) { mutableStateOf(false) }
+    val effectiveThumbUrl = if (thumbFallback) thumbnailUrl else targetThumbUrl
+
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val cardScale by animateFloatAsState(
@@ -76,10 +123,10 @@ fun NothingWatchedVideoCard(
         animationSpec = tween(durationMillis = 220),
         label = "watchProgress"
     )
-    val thumbRequest = remember(thumbnailUrl) {
-        if (thumbnailUrl.isNullOrBlank()) null
+    val thumbRequest = remember(effectiveThumbUrl) {
+        if (effectiveThumbUrl.isNullOrBlank()) null
         else ImageRequest.Builder(context)
-            .data(thumbnailUrl)
+            .data(effectiveThumbUrl)
             .crossfade(120)
             .allowHardware(true)
             .build()
@@ -100,7 +147,10 @@ fun NothingWatchedVideoCard(
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
-                onClick = onClick
+                onClick = {
+                    NothingHaptics.tap()
+                    onClick()
+                }
             )
     ) {
         if (compactCards) {
@@ -118,8 +168,13 @@ fun NothingWatchedVideoCard(
                     if (thumbRequest != null) {
                         AsyncImage(
                             model = thumbRequest,
-                            contentDescription = title,
+                            contentDescription = displayTitle,
                             contentScale = ContentScale.Crop,
+                            onError = {
+                                if (!thumbFallback && effectiveThumbUrl != thumbnailUrl) {
+                                    thumbFallback = true
+                                }
+                            },
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -161,7 +216,7 @@ fun NothingWatchedVideoCard(
                 Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = title,
+                        text = displayTitle,
                         color = NothingColors.White,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 13.sp,
@@ -210,8 +265,13 @@ fun NothingWatchedVideoCard(
                     if (thumbRequest != null) {
                         AsyncImage(
                             model = thumbRequest,
-                            contentDescription = title,
+                            contentDescription = displayTitle,
                             contentScale = ContentScale.Crop,
+                            onError = {
+                                if (!thumbFallback && effectiveThumbUrl != thumbnailUrl) {
+                                    thumbFallback = true
+                                }
+                            },
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -272,7 +332,7 @@ fun NothingWatchedVideoCard(
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = title,
+                            text = displayTitle,
                             color = NothingColors.White,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 14.sp,

@@ -84,9 +84,21 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.sp
-import coil.Coil
-import coil.ImageLoader
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import com.nothingtube.app.data.AppSettings
+import com.nothingtube.app.data.NothingHaptics
 import com.nothingtube.app.data.GoogleSyncApi
 import com.nothingtube.app.data.IncomingLinkHandler
 import com.nothingtube.app.data.InnerTubeFallback
@@ -119,6 +131,7 @@ import com.nothingtube.app.ui.components.NothingImageLoader
 import com.nothingtube.app.data.NothingDpiProxy
 import com.nothingtube.app.ui.components.DpiBypassSettingsDialog
 import com.nothingtube.app.ui.components.SponsorBlockSettingsDialog
+import com.nothingtube.app.ui.components.SettingsBackupDialog
 import com.nothingtube.app.ui.components.SettingsCategoryBanner
 import com.nothingtube.app.ui.components.UiCustomizerDialog
 import com.nothingtube.app.ui.components.YouTubeSplashOverlay
@@ -187,6 +200,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         AppSettings.init(applicationContext)
+        NothingHaptics.init(applicationContext)
         NothingDpiProxy.init(applicationContext)
         NothingDpiProxy.setAutoVpn(AppSettings.dpiAutoVpn.value)
         NothingDpiProxy.applyMode(AppSettings.dpiBypassMode.value)
@@ -196,12 +210,6 @@ class MainActivity : ComponentActivity() {
         YouTubeAuthManager.init(applicationContext)
         IncomingLinkHandler.handleIntent(intent)
         VideoDownloadManager.refreshSavedFiles(applicationContext)
-        Coil.setImageLoader {
-            ImageLoader.Builder(applicationContext)
-                .okHttpClient(NetworkClient.okHttpClient)
-                .crossfade(true)
-                .build()
-        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
@@ -254,11 +262,18 @@ private fun NothingTubeApp() {
     val dpiAutoVpn by AppSettings.dpiAutoVpn.collectAsState()
     val vpnActive by NothingDpiProxy.isVpnActive.collectAsState()
     val startupAnimationEnabled by AppSettings.startupAnimationEnabled.collectAsState()
+    val tabTransitionsEnabled by AppSettings.tabTransitionsEnabled.collectAsState()
+    val hapticProfile by AppSettings.hapticProfile.collectAsState()
+    val antiClickbaitEnabled by AppSettings.antiClickbaitEnabled.collectAsState()
+    val antiClickbaitTitles by AppSettings.antiClickbaitTitles.collectAsState()
+    val antiClickbaitThumbs by AppSettings.antiClickbaitThumbs.collectAsState()
+    val antiClickbaitApi by AppSettings.antiClickbaitDeArrowApi.collectAsState()
     val nightAudioEnabled by AppSettings.nightAudioEnabled.collectAsState()
     var showLaunchSplash by remember { mutableStateOf(true) }
     var showUiCustomizerDialog by remember { mutableStateOf(false) }
     var showSponsorBlockDialog by remember { mutableStateOf(false) }
     var showDpiDialog by remember { mutableStateOf(false) }
+    var showBackupDialog by remember { mutableStateOf(false) }
     val miniPlayerAlignment = when (miniPlayerCorner) {
         "bottom_start" -> Alignment.BottomStart
         "top_end" -> Alignment.TopEnd
@@ -905,6 +920,9 @@ private fun NothingTubeApp() {
         if (showDpiDialog) {
             DpiBypassSettingsDialog(onDismiss = { showDpiDialog = false })
         }
+        if (showBackupDialog) {
+            SettingsBackupDialog(onDismiss = { showBackupDialog = false })
+        }
         if (showLaunchSplash) {
             YouTubeSplashOverlay(onFinished = { showLaunchSplash = false })
         }
@@ -1180,7 +1198,12 @@ private fun NothingTubeApp() {
                     }
                 }
             } else {
-                if (selectedTab != "shorts") {
+                AnimatedVisibility(
+                    visible = selectedTab != "shorts",
+                    enter = fadeIn(tween(200)) + expandVertically(tween(220)),
+                    exit = fadeOut(tween(150)) + shrinkVertically(tween(180))
+                ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1258,12 +1281,37 @@ private fun NothingTubeApp() {
                 }
                 }
 
+                }
+                }
+
                 LaunchedEffect(hiddenNavTabs) {
                     if (selectedTab in hiddenNavTabs) selectedTab = "feed"
                 }
 
-                when (selectedTab) {
+                AnimatedContent(
+                    targetState = selectedTab,
+                    transitionSpec = {
+                        if (!tabTransitionsEnabled) {
+                            EnterTransition.None togetherWith ExitTransition.None
+                        } else {
+                            val fromIdx = navTabOrder.indexOf(initialState).takeIf { it >= 0 } ?: 0
+                            val toIdx = navTabOrder.indexOf(targetState).takeIf { it >= 0 } ?: 0
+                            val dir = if (toIdx >= fromIdx) 1 else -1
+                            val glide = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+                            (slideInHorizontally(tween(300, easing = glide)) { w -> dir * (w / 5) } +
+                                fadeIn(tween(240, easing = glide)))
+                                .togetherWith(
+                                    slideOutHorizontally(tween(200, easing = glide)) { w -> -dir * (w / 7) } +
+                                        fadeOut(tween(170))
+                                )
+                        }
+                    },
+                    label = "mainTabTransition",
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                ) { currentTab ->
+                when (currentTab) {
                     "feed" -> {
+                        Column(modifier = Modifier.fillMaxSize()) {
                         val renderFeedQuickBar: @Composable () -> Unit = {
                             if (!isSearchOpen && (showQuickNotifs || showQuickQuality)) {
                                 Row(
@@ -1374,6 +1422,7 @@ private fun NothingTubeApp() {
                                         accent = cat == selectedCategory,
                                         onClick = {
                                             if (selectedCategory != cat) {
+                                                NothingHaptics.tick()
                                                 selectedCategory = cat
                                             }
                                         }
@@ -1541,6 +1590,7 @@ private fun NothingTubeApp() {
                                     }
                                 }
                             }
+                        }
                         }
                     }
 
@@ -2140,6 +2190,140 @@ private fun NothingTubeApp() {
                                             )
                                         }
                                         SettingsCategoryBanner(
+                                            title = "АНТИ-КЛИКБЕЙТ (DEARROW)",
+                                            subtitle = "Очистка CAPS LOCK, эмодзи и подмена кликбейтных обложек",
+                                            accentColor = Color(0xFFFFB300)
+                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                                Text(
+                                                    text = "ВКЛЮЧИТЬ АНТИ-КЛИКБЕЙТ",
+                                                    color = NothingColors.White,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 11.sp,
+                                                    letterSpacing = 1.sp
+                                                )
+                                                Text(
+                                                    text = "Спокойные заголовки и реальные кадры из видео в ленте",
+                                                    color = NothingColors.TextSecondary,
+                                                    fontSize = 11.sp
+                                                )
+                                            }
+                                            Switch(
+                                                checked = antiClickbaitEnabled,
+                                                onCheckedChange = {
+                                                    NothingHaptics.tap()
+                                                    AppSettings.setAntiClickbaitEnabled(it)
+                                                },
+                                                colors = SwitchDefaults.colors(
+                                                    checkedThumbColor = Color.White,
+                                                    checkedTrackColor = NothingColors.Red,
+                                                    uncheckedThumbColor = NothingColors.TextSecondary,
+                                                    uncheckedTrackColor = NothingColors.SurfaceElevated,
+                                                    uncheckedBorderColor = NothingColors.Border
+                                                )
+                                            )
+                                        }
+                                        if (antiClickbaitEnabled) {
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                item {
+                                                    NothingPillTag(
+                                                        text = "ЗАГОЛОВКИ",
+                                                        accent = antiClickbaitTitles,
+                                                        onClick = {
+                                                            NothingHaptics.tick()
+                                                            AppSettings.setAntiClickbaitTitles(!antiClickbaitTitles)
+                                                        }
+                                                    )
+                                                }
+                                                item {
+                                                    NothingPillTag(
+                                                        text = "КАДР ВМЕСТО ОБЛОЖКИ",
+                                                        accent = antiClickbaitThumbs,
+                                                        onClick = {
+                                                            NothingHaptics.tick()
+                                                            AppSettings.setAntiClickbaitThumbs(!antiClickbaitThumbs)
+                                                        }
+                                                    )
+                                                }
+                                                item {
+                                                    NothingPillTag(
+                                                        text = "DEARROW API",
+                                                        accent = antiClickbaitApi,
+                                                        onClick = {
+                                                            NothingHaptics.tick()
+                                                            AppSettings.setAntiClickbaitDeArrowApi(!antiClickbaitApi)
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        SettingsCategoryBanner(
+                                            title = "ТАКТИЛЬНАЯ СХЕМА (HAPTICS)",
+                                            subtitle = "Виброотклик при переключении вкладок, чипов и карточек"
+                                        )
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            items(listOf("off" to "ВЫКЛ", "soft" to "МЯГКАЯ", "standard" to "СТАНДАРТ", "crisp" to "NOTHING")) { (id, label) ->
+                                                NothingPillTag(
+                                                    text = label,
+                                                    accent = hapticProfile == id,
+                                                    onClick = {
+                                                        AppSettings.setHapticProfile(id)
+                                                        NothingHaptics.preview(id)
+                                                    }
+                                                )
+                                            }
+                                        }
+                                        SettingsCategoryBanner(
+                                            title = "БЭКАП И ПЕРЕНОС НАСТРОЕК",
+                                            subtitle = "Экспорт и импорт полного конфига в JSON",
+                                            accentColor = Color(0xFF3EA6FF)
+                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(NothingColors.SurfaceElevated)
+                                                .border(1.dp, NothingColors.Border, RoundedCornerShape(14.dp))
+                                                .clickable {
+                                                    NothingHaptics.tap()
+                                                    showBackupDialog = true
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                Text(
+                                                    text = "ЭКСПОРТ / ИМПОРТ JSON",
+                                                    color = NothingColors.White,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 10.sp,
+                                                    letterSpacing = 0.9.sp
+                                                )
+                                                Text(
+                                                    text = "Сохранить настройки в файл или восстановить из бэкапа",
+                                                    color = NothingColors.TextSecondary,
+                                                    fontSize = 11.sp
+                                                )
+                                            }
+                                            NothingPillTag(
+                                                text = "ОТКРЫТЬ",
+                                                accent = true,
+                                                onClick = {
+                                                    NothingHaptics.tap()
+                                                    showBackupDialog = true
+                                                }
+                                            )
+                                        }
+                                        SettingsCategoryBanner(
                                             title = "ПЛЕЕР И УПРАВЛЕНИЕ",
                                             subtitle = "Ночной звук, мини-окно, PiP и жесты яркости/звука"
                                         )
@@ -2505,6 +2689,7 @@ private fun NothingTubeApp() {
                             }
                         }
                     }
+                }
                 }
             }
         }

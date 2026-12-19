@@ -75,6 +75,7 @@ fun UiCustomizerDialog(
     val miniPlayerCorner by AppSettings.miniPlayerCorner.collectAsState()
     val compactFeedCards by AppSettings.compactFeedCards.collectAsState()
     val startupAnim by AppSettings.startupAnimationEnabled.collectAsState()
+    val tabTransitions by AppSettings.tabTransitionsEnabled.collectAsState()
     val plShowQuality by AppSettings.playerShowQuality.collectAsState()
     val plShowAi by AppSettings.playerShowAi.collectAsState()
     val plShowNightAudio by AppSettings.playerShowNightAudio.collectAsState()
@@ -689,6 +690,11 @@ fun UiCustomizerDialog(
                                     title = "Плавное выдвижение элементов при входе",
                                     checked = startupAnim,
                                     onToggle = { AppSettings.setStartupAnimationEnabled(it) }
+                                )
+                                CustomizerToggleRow(
+                                    title = "Плавные переходы между вкладками",
+                                    checked = tabTransitions,
+                                    onToggle = { AppSettings.setTabTransitionsEnabled(it) }
                                 )
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,

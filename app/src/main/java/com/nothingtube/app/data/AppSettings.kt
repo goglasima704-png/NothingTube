@@ -8,6 +8,7 @@ import android.os.Build
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONObject
 
 object AppSettings {
     private const val PREFS_NAME = "nothingtube_settings"
@@ -52,6 +53,12 @@ object AppSettings {
     private const val KEY_PL_SHOW_SUBS = "pl_show_subs"
     private const val KEY_PL_SHOW_NIGHT_AUDIO = "pl_show_night_audio"
     private const val KEY_NIGHT_AUDIO = "player_night_audio"
+    private const val KEY_TAB_TRANSITIONS = "ui_tab_transitions"
+    private const val KEY_HAPTIC_PROFILE = "sys_haptic_profile"
+    private const val KEY_ANTI_CLICKBAIT = "feed_anti_clickbait"
+    private const val KEY_ANTI_CLICKBAIT_TITLES = "feed_anti_clickbait_titles"
+    private const val KEY_ANTI_CLICKBAIT_THUMBS = "feed_anti_clickbait_thumbs"
+    private const val KEY_ANTI_CLICKBAIT_API = "feed_anti_clickbait_api"
 
     val defaultNavTabOrder = listOf("feed", "shorts", "downloads", "profile", "system")
     val defaultSbCategories = setOf("sponsor", "selfpromo")
@@ -192,6 +199,24 @@ object AppSettings {
     private val _nightAudioEnabled = MutableStateFlow(false)
     val nightAudioEnabled: StateFlow<Boolean> = _nightAudioEnabled.asStateFlow()
 
+    private val _tabTransitionsEnabled = MutableStateFlow(true)
+    val tabTransitionsEnabled: StateFlow<Boolean> = _tabTransitionsEnabled.asStateFlow()
+
+    private val _hapticProfile = MutableStateFlow("standard")
+    val hapticProfile: StateFlow<String> = _hapticProfile.asStateFlow()
+
+    private val _antiClickbaitEnabled = MutableStateFlow(false)
+    val antiClickbaitEnabled: StateFlow<Boolean> = _antiClickbaitEnabled.asStateFlow()
+
+    private val _antiClickbaitTitles = MutableStateFlow(true)
+    val antiClickbaitTitles: StateFlow<Boolean> = _antiClickbaitTitles.asStateFlow()
+
+    private val _antiClickbaitThumbs = MutableStateFlow(true)
+    val antiClickbaitThumbs: StateFlow<Boolean> = _antiClickbaitThumbs.asStateFlow()
+
+    private val _antiClickbaitDeArrowApi = MutableStateFlow(true)
+    val antiClickbaitDeArrowApi: StateFlow<Boolean> = _antiClickbaitDeArrowApi.asStateFlow()
+
     fun init(context: Context) {
         if (prefs == null) {
             val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -253,6 +278,13 @@ object AppSettings {
             _playerShowSubtitles.value = sp.getBoolean(KEY_PL_SHOW_SUBS, true)
             _playerShowNightAudio.value = sp.getBoolean(KEY_PL_SHOW_NIGHT_AUDIO, true)
             _nightAudioEnabled.value = sp.getBoolean(KEY_NIGHT_AUDIO, false)
+            _tabTransitionsEnabled.value = sp.getBoolean(KEY_TAB_TRANSITIONS, true)
+            val savedHaptic = sp.getString(KEY_HAPTIC_PROFILE, "standard") ?: "standard"
+            _hapticProfile.value = if (savedHaptic in listOf("off", "soft", "standard", "crisp")) savedHaptic else "standard"
+            _antiClickbaitEnabled.value = sp.getBoolean(KEY_ANTI_CLICKBAIT, false)
+            _antiClickbaitTitles.value = sp.getBoolean(KEY_ANTI_CLICKBAIT_TITLES, true)
+            _antiClickbaitThumbs.value = sp.getBoolean(KEY_ANTI_CLICKBAIT_THUMBS, true)
+            _antiClickbaitDeArrowApi.value = sp.getBoolean(KEY_ANTI_CLICKBAIT_API, true)
         }
     }
 
@@ -586,6 +618,7 @@ object AppSettings {
         setMiniPlayerCorner("bottom_end")
         setCompactFeedCards(false)
         setStartupAnimationEnabled(true)
+        setTabTransitionsEnabled(true)
         setPlayerShowAi(true)
         setPlayerShowNetQuality(true)
         setPlayerShowSponsorBlock(true)
@@ -596,6 +629,189 @@ object AppSettings {
         setPlayerShowSpeed(true)
         setPlayerShowSubtitles(true)
         setPlayerShowNightAudio(true)
+    }
+
+    fun hapticProfileLabel(profile: String): String = when (profile) {
+        "off" -> "Выкл"
+        "soft" -> "Мягкая"
+        "crisp" -> "Nothing"
+        else -> "Стандарт"
+    }
+
+    fun setTabTransitionsEnabled(enabled: Boolean) {
+        _tabTransitionsEnabled.value = enabled
+        prefs?.edit()?.putBoolean(KEY_TAB_TRANSITIONS, enabled)?.apply()
+    }
+
+    fun setHapticProfile(profile: String) {
+        val safe = if (profile in listOf("off", "soft", "standard", "crisp")) profile else "standard"
+        _hapticProfile.value = safe
+        prefs?.edit()?.putString(KEY_HAPTIC_PROFILE, safe)?.apply()
+        NetworkClient.log("Тактильная схема: ${hapticProfileLabel(safe)}")
+    }
+
+    fun setAntiClickbaitEnabled(enabled: Boolean) {
+        _antiClickbaitEnabled.value = enabled
+        prefs?.edit()?.putBoolean(KEY_ANTI_CLICKBAIT, enabled)?.apply()
+        NetworkClient.log("Анти-кликбейт: ${if (enabled) "ВКЛ" else "ВЫКЛ"}")
+    }
+
+    fun setAntiClickbaitTitles(enabled: Boolean) {
+        _antiClickbaitTitles.value = enabled
+        prefs?.edit()?.putBoolean(KEY_ANTI_CLICKBAIT_TITLES, enabled)?.apply()
+    }
+
+    fun setAntiClickbaitThumbs(enabled: Boolean) {
+        _antiClickbaitThumbs.value = enabled
+        prefs?.edit()?.putBoolean(KEY_ANTI_CLICKBAIT_THUMBS, enabled)?.apply()
+    }
+
+    fun setAntiClickbaitDeArrowApi(enabled: Boolean) {
+        _antiClickbaitDeArrowApi.value = enabled
+        prefs?.edit()?.putBoolean(KEY_ANTI_CLICKBAIT_API, enabled)?.apply()
+    }
+
+    fun exportToJson(): String {
+        val s = JSONObject().apply {
+            put(KEY_AUTO_SKIP_ADS, _autoSkipAds.value)
+            put(KEY_SUBTITLE_SIZE, _subtitleSizeSp.value)
+            put(KEY_SUBTITLE_ALIGN, _subtitleAlign.value)
+            put(KEY_THEME_MODE, _themeMode.value)
+            put(KEY_MINI_PLAYER, _miniPlayerEnabled.value)
+            put(KEY_PIP_ENABLED, _pipEnabled.value)
+            put(KEY_SWIPE_GESTURES, _swipeGesturesEnabled.value)
+            put(KEY_BRIGHTNESS_ON_LEFT, _brightnessOnLeft.value)
+            put(KEY_BRIGHTNESS_ZONE_PCT, _brightnessZonePercent.value)
+            put(KEY_VOLUME_ZONE_PCT, _volumeZonePercent.value)
+            put(KEY_GESTURE_HUD_SCALE, _gestureHudScale.value.toDouble())
+            put(KEY_AI_ENHANCE_MODE, _aiEnhanceMode.value)
+            put(KEY_AI_ENHANCE_STRENGTH, _aiEnhanceStrength.value.toDouble())
+            put(KEY_WIFI_QUALITY, _wifiQualityHeight.value)
+            put(KEY_MOBILE_QUALITY, _mobileQualityHeight.value)
+            put(KEY_SB_ENABLED, _sbEnabled.value)
+            put(KEY_SB_CATEGORIES, _sbCategories.value.joinToString(","))
+            put(KEY_SHOW_QUICK_NOTIFS, _showQuickNotifs.value)
+            put(KEY_SHOW_QUICK_QUALITY, _showQuickQuality.value)
+            put(KEY_SHOW_CATEGORIES_ROW, _showCategoriesRow.value)
+            put(KEY_CATEGORIES_ABOVE_QUICK, _categoriesAboveQuickBar.value)
+            put(KEY_NAV_TAB_ORDER, _navTabOrder.value.joinToString(","))
+            put(KEY_HIDDEN_NAV_TABS, _hiddenNavTabs.value.joinToString(","))
+            put(KEY_NAV_BAR_POSITION, _navBarPosition.value)
+            put(KEY_NAV_BAR_STYLE, _navBarStyle.value)
+            put(KEY_MINI_PLAYER_CORNER, _miniPlayerCorner.value)
+            put(KEY_COMPACT_FEED_CARDS, _compactFeedCards.value)
+            put(KEY_STARTUP_ANIM, _startupAnimationEnabled.value)
+            put(KEY_TAB_TRANSITIONS, _tabTransitionsEnabled.value)
+            put(KEY_DPI_MODE, _dpiBypassMode.value)
+            put(KEY_DPI_AUTO_VPN, _dpiAutoVpn.value)
+            put(KEY_PL_SHOW_AI, _playerShowAi.value)
+            put(KEY_PL_SHOW_NET_Q, _playerShowNetQuality.value)
+            put(KEY_PL_SHOW_SB, _playerShowSponsorBlock.value)
+            put(KEY_PL_SHOW_GESTURES, _playerShowGestures.value)
+            put(KEY_PL_SHOW_DPI, _playerShowDpi.value)
+            put(KEY_PL_SHOW_LOCK, _playerShowLock.value)
+            put(KEY_PL_SHOW_QUALITY, _playerShowQuality.value)
+            put(KEY_PL_SHOW_SPEED, _playerShowSpeed.value)
+            put(KEY_PL_SHOW_SUBS, _playerShowSubtitles.value)
+            put(KEY_PL_SHOW_NIGHT_AUDIO, _playerShowNightAudio.value)
+            put(KEY_NIGHT_AUDIO, _nightAudioEnabled.value)
+            put(KEY_HAPTIC_PROFILE, _hapticProfile.value)
+            put(KEY_ANTI_CLICKBAIT, _antiClickbaitEnabled.value)
+            put(KEY_ANTI_CLICKBAIT_TITLES, _antiClickbaitTitles.value)
+            put(KEY_ANTI_CLICKBAIT_THUMBS, _antiClickbaitThumbs.value)
+            put(KEY_ANTI_CLICKBAIT_API, _antiClickbaitDeArrowApi.value)
+        }
+        val root = JSONObject().apply {
+            put("app", "NothingTube")
+            put("schemaVersion", 1)
+            put("exportedAt", System.currentTimeMillis())
+            put("settings", s)
+        }
+        return root.toString(2)
+    }
+
+    fun importFromJson(rawJson: String): Result<Int> {
+        return try {
+            val trimmed = rawJson.trim()
+            if (!trimmed.startsWith("{")) {
+                return Result.failure(IllegalArgumentException("Некорректный формат JSON"))
+            }
+            val root = JSONObject(trimmed)
+            val s = root.optJSONObject("settings") ?: root
+            var count = 0
+
+            if (s.has(KEY_AUTO_SKIP_ADS)) { setAutoSkipAds(s.optBoolean(KEY_AUTO_SKIP_ADS, true)); count++ }
+            if (s.has(KEY_SUBTITLE_SIZE)) { setSubtitleSizeSp(s.optInt(KEY_SUBTITLE_SIZE, 16)); count++ }
+            if (s.has(KEY_SUBTITLE_ALIGN)) { setSubtitleAlign(s.optString(KEY_SUBTITLE_ALIGN, "center")); count++ }
+            if (s.has(KEY_THEME_MODE)) { setThemeMode(s.optString(KEY_THEME_MODE, "system")); count++ }
+            if (s.has(KEY_MINI_PLAYER)) { setMiniPlayerEnabled(s.optBoolean(KEY_MINI_PLAYER, true)); count++ }
+            if (s.has(KEY_PIP_ENABLED)) { setPipEnabled(s.optBoolean(KEY_PIP_ENABLED, true)); count++ }
+            if (s.has(KEY_SWIPE_GESTURES)) { setSwipeGesturesEnabled(s.optBoolean(KEY_SWIPE_GESTURES, true)); count++ }
+            if (s.has(KEY_BRIGHTNESS_ON_LEFT)) { setBrightnessOnLeft(s.optBoolean(KEY_BRIGHTNESS_ON_LEFT, true)); count++ }
+            if (s.has(KEY_BRIGHTNESS_ZONE_PCT)) { setBrightnessZonePercent(s.optInt(KEY_BRIGHTNESS_ZONE_PCT, 35)); count++ }
+            if (s.has(KEY_VOLUME_ZONE_PCT)) { setVolumeZonePercent(s.optInt(KEY_VOLUME_ZONE_PCT, 35)); count++ }
+            if (s.has(KEY_GESTURE_HUD_SCALE)) { setGestureHudScale(s.optDouble(KEY_GESTURE_HUD_SCALE, 1.0).toFloat()); count++ }
+            if (s.has(KEY_AI_ENHANCE_MODE)) { setAiEnhanceMode(s.optString(KEY_AI_ENHANCE_MODE, "off")); count++ }
+            if (s.has(KEY_AI_ENHANCE_STRENGTH)) { setAiEnhanceStrength(s.optDouble(KEY_AI_ENHANCE_STRENGTH, 0.75).toFloat()); count++ }
+            if (s.has(KEY_WIFI_QUALITY)) { setWifiQualityHeight(s.optInt(KEY_WIFI_QUALITY, 0)); count++ }
+            if (s.has(KEY_MOBILE_QUALITY)) { setMobileQualityHeight(s.optInt(KEY_MOBILE_QUALITY, 0)); count++ }
+            if (s.has(KEY_SB_ENABLED)) { setSbEnabled(s.optBoolean(KEY_SB_ENABLED, true)); count++ }
+            if (s.has(KEY_SB_CATEGORIES)) {
+                val cats = s.optString(KEY_SB_CATEGORIES, "").split(",").map { it.trim() }.filter { it in allSbCategories }.toSet()
+                _sbCategories.value = cats
+                prefs?.edit()?.putString(KEY_SB_CATEGORIES, cats.joinToString(","))?.apply()
+                count++
+            }
+            if (s.has(KEY_SHOW_QUICK_NOTIFS)) { setShowQuickNotifs(s.optBoolean(KEY_SHOW_QUICK_NOTIFS, true)); count++ }
+            if (s.has(KEY_SHOW_QUICK_QUALITY)) { setShowQuickQuality(s.optBoolean(KEY_SHOW_QUICK_QUALITY, true)); count++ }
+            if (s.has(KEY_SHOW_CATEGORIES_ROW)) { setShowCategoriesRow(s.optBoolean(KEY_SHOW_CATEGORIES_ROW, true)); count++ }
+            if (s.has(KEY_CATEGORIES_ABOVE_QUICK)) { setCategoriesAboveQuickBar(s.optBoolean(KEY_CATEGORIES_ABOVE_QUICK, false)); count++ }
+            if (s.has(KEY_NAV_TAB_ORDER)) {
+                val order = parseNavOrder(s.optString(KEY_NAV_TAB_ORDER, null))
+                _navTabOrder.value = order
+                prefs?.edit()?.putString(KEY_NAV_TAB_ORDER, order.joinToString(","))?.apply()
+                count++
+            }
+            if (s.has(KEY_HIDDEN_NAV_TABS)) {
+                val hidden = s.optString(KEY_HIDDEN_NAV_TABS, "").split(",").map { it.trim() }.filter { it in listOf("shorts", "downloads", "profile") }.toSet()
+                _hiddenNavTabs.value = hidden
+                prefs?.edit()?.putString(KEY_HIDDEN_NAV_TABS, hidden.joinToString(","))?.apply()
+                count++
+            }
+            if (s.has(KEY_NAV_BAR_POSITION)) { setNavBarPosition(s.optString(KEY_NAV_BAR_POSITION, "bottom")); count++ }
+            if (s.has(KEY_NAV_BAR_STYLE)) { setNavBarStyle(s.optString(KEY_NAV_BAR_STYLE, "liquid")); count++ }
+            if (s.has(KEY_MINI_PLAYER_CORNER)) { setMiniPlayerCorner(s.optString(KEY_MINI_PLAYER_CORNER, "bottom_end")); count++ }
+            if (s.has(KEY_COMPACT_FEED_CARDS)) { setCompactFeedCards(s.optBoolean(KEY_COMPACT_FEED_CARDS, false)); count++ }
+            if (s.has(KEY_STARTUP_ANIM)) { setStartupAnimationEnabled(s.optBoolean(KEY_STARTUP_ANIM, true)); count++ }
+            if (s.has(KEY_TAB_TRANSITIONS)) { setTabTransitionsEnabled(s.optBoolean(KEY_TAB_TRANSITIONS, true)); count++ }
+            if (s.has(KEY_DPI_AUTO_VPN)) { setDpiAutoVpn(s.optBoolean(KEY_DPI_AUTO_VPN, true)); count++ }
+            if (s.has(KEY_DPI_MODE)) { setDpiBypassMode(s.optString(KEY_DPI_MODE, "tls_split")); count++ }
+            if (s.has(KEY_PL_SHOW_AI)) { setPlayerShowAi(s.optBoolean(KEY_PL_SHOW_AI, true)); count++ }
+            if (s.has(KEY_PL_SHOW_NET_Q)) { setPlayerShowNetQuality(s.optBoolean(KEY_PL_SHOW_NET_Q, true)); count++ }
+            if (s.has(KEY_PL_SHOW_SB)) { setPlayerShowSponsorBlock(s.optBoolean(KEY_PL_SHOW_SB, true)); count++ }
+            if (s.has(KEY_PL_SHOW_GESTURES)) { setPlayerShowGestures(s.optBoolean(KEY_PL_SHOW_GESTURES, true)); count++ }
+            if (s.has(KEY_PL_SHOW_DPI)) { setPlayerShowDpi(s.optBoolean(KEY_PL_SHOW_DPI, true)); count++ }
+            if (s.has(KEY_PL_SHOW_LOCK)) { setPlayerShowLock(s.optBoolean(KEY_PL_SHOW_LOCK, true)); count++ }
+            if (s.has(KEY_PL_SHOW_QUALITY)) { setPlayerShowQuality(s.optBoolean(KEY_PL_SHOW_QUALITY, true)); count++ }
+            if (s.has(KEY_PL_SHOW_SPEED)) { setPlayerShowSpeed(s.optBoolean(KEY_PL_SHOW_SPEED, true)); count++ }
+            if (s.has(KEY_PL_SHOW_SUBS)) { setPlayerShowSubtitles(s.optBoolean(KEY_PL_SHOW_SUBS, true)); count++ }
+            if (s.has(KEY_PL_SHOW_NIGHT_AUDIO)) { setPlayerShowNightAudio(s.optBoolean(KEY_PL_SHOW_NIGHT_AUDIO, true)); count++ }
+            if (s.has(KEY_NIGHT_AUDIO)) { setNightAudioEnabled(s.optBoolean(KEY_NIGHT_AUDIO, false)); count++ }
+            if (s.has(KEY_HAPTIC_PROFILE)) { setHapticProfile(s.optString(KEY_HAPTIC_PROFILE, "standard")); count++ }
+            if (s.has(KEY_ANTI_CLICKBAIT)) { setAntiClickbaitEnabled(s.optBoolean(KEY_ANTI_CLICKBAIT, false)); count++ }
+            if (s.has(KEY_ANTI_CLICKBAIT_TITLES)) { setAntiClickbaitTitles(s.optBoolean(KEY_ANTI_CLICKBAIT_TITLES, true)); count++ }
+            if (s.has(KEY_ANTI_CLICKBAIT_THUMBS)) { setAntiClickbaitThumbs(s.optBoolean(KEY_ANTI_CLICKBAIT_THUMBS, true)); count++ }
+            if (s.has(KEY_ANTI_CLICKBAIT_API)) { setAntiClickbaitDeArrowApi(s.optBoolean(KEY_ANTI_CLICKBAIT_API, true)); count++ }
+
+            if (count == 0) {
+                Result.failure(IllegalArgumentException("В JSON не найдено параметров NothingTube"))
+            } else {
+                NetworkClient.log("Импорт настроек: восстановлено $count параметров")
+                Result.success(count)
+            }
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
     }
 
     fun resetGestureSettings() {

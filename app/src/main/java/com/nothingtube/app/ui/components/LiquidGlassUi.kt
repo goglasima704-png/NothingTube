@@ -58,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.nothingtube.app.data.NothingHaptics
 import com.nothingtube.app.ui.theme.NothingColors
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -129,7 +130,10 @@ fun CustomMainNavBar(
                                 .animateContentSize(spring(dampingRatio = 0.85f, stiffness = 320f))
                                 .clip(CircleShape)
                                 .background(pillBg)
-                                .clickable { onSelectTab(id) }
+                                .clickable {
+                                    if (id != activeTab) NothingHaptics.tick()
+                                    onSelectTab(id)
+                                }
                                 .padding(vertical = 8.dp, horizontal = 4.dp)
                         ) {
                             Icon(
@@ -183,7 +187,10 @@ fun CustomMainNavBar(
                                 .clip(CircleShape)
                                 .background(compBg)
                                 .border(1.dp, if (selected) NothingColors.Border else Color.Transparent, CircleShape)
-                                .clickable { onSelectTab(id) }
+                                .clickable {
+                                    if (id != activeTab) NothingHaptics.tick()
+                                    onSelectTab(id)
+                                }
                                 .padding(horizontal = if (selected) 11.dp else 9.dp, vertical = 7.dp)
                         ) {
                             Icon(
@@ -233,10 +240,10 @@ fun LiquidGlassFloatingNavBar(
     onSelectTab: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     val currentOnSelect by rememberUpdatedState(onSelectTab)
     val currentItems by rememberUpdatedState(items)
+    val currentActiveTab by rememberUpdatedState(activeTab)
     val isLight = NothingColors.isLightTheme
     val count = items.size.coerceAtLeast(1)
     val selectedIdx = items.indexOfFirst { it.first == activeTab }.coerceAtLeast(0)
@@ -323,7 +330,10 @@ fun LiquidGlassFloatingNavBar(
 
                         if (released) {
                             val tappedIdx = ((lastX / w) * count).toInt().coerceIn(0, count - 1)
-                            currentItems.getOrNull(tappedIdx)?.let { currentOnSelect(it.first) }
+                            currentItems.getOrNull(tappedIdx)?.let {
+                                if (it.first != currentActiveTab) NothingHaptics.tick()
+                                currentOnSelect(it.first)
+                            }
                             return@awaitEachGesture
                         }
 
@@ -336,7 +346,7 @@ fun LiquidGlassFloatingNavBar(
                             dragX = lastX
                             lastIdx = ((lastX / w) * count).toInt().coerceIn(0, count - 1)
                             hoverIdx = lastIdx
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            NothingHaptics.tap()
 
                             while (true) {
                                 val ev = awaitPointerEvent()
@@ -355,7 +365,7 @@ fun LiquidGlassFloatingNavBar(
                                 if (curIdx != lastIdx) {
                                     lastIdx = curIdx
                                     hoverIdx = curIdx
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    NothingHaptics.tick()
                                 }
                                 ch.consume()
                             }
