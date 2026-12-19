@@ -65,9 +65,9 @@ object AppUpdater {
 
     fun getCurrentVersionName(context: Context): String {
         return try {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.57"
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.58"
         } catch (_: Throwable) {
-            "1.57"
+            "1.58"
         }
     }
 
@@ -79,6 +79,41 @@ object AppUpdater {
 
     fun dismissDialog() {
         _state.value = _state.value.copy(showDialog = false, needsInstallPermission = false)
+    }
+
+    fun cleanupOldApks(context: Context) {
+        val appCtx = context.applicationContext
+        scope.launch {
+            try {
+                val currentVer = getCurrentVersionName(appCtx)
+                val dir = File(appCtx.cacheDir, "updates")
+                if (!dir.exists() || !dir.isDirectory) return@launch
+                dir.listFiles()?.forEach { f ->
+                    if (!f.isFile) return@forEach
+                    if (f.name.endsWith(".part") && !_state.value.isDownloading) {
+                        f.delete()
+                    } else if (f.name.startsWith("NothingTube_") && f.name.endsWith(".apk")) {
+                        val tag = f.name.removePrefix("NothingTube_").removeSuffix(".apk")
+                        if (compareVersions(tag, currentVer) <= 0) {
+                            f.delete()
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    fun onAppResumed(context: Context) {
+        val st = _state.value
+        if (st.needsInstallPermission && !st.downloadedApkPath.isNullOrBlank()) {
+            try {
+                if (context.packageManager.canRequestPackageInstalls()) {
+                    installDownloadedApk(context)
+                }
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     fun skipCurrentRelease(context: Context) {

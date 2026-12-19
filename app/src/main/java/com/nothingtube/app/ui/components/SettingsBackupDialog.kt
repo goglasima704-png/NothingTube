@@ -26,6 +26,8 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -59,13 +61,14 @@ fun SettingsBackupDialog(onDismiss: () -> Unit) {
     val clipboard = LocalClipboardManager.current
     var statusText by remember { mutableStateOf<String?>(null) }
     var isError by remember { mutableStateOf(false) }
+    var includeLibrary by remember { mutableStateOf(true) }
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         try {
-            val json = AppSettings.exportToJson()
+            val json = AppSettings.exportToJson(includeLibrary = includeLibrary)
             context.contentResolver.openOutputStream(uri)?.use { out ->
                 out.write(json.toByteArray(Charsets.UTF_8))
                 out.flush()
@@ -86,10 +89,10 @@ fun SettingsBackupDialog(onDismiss: () -> Unit) {
         try {
             val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
                 ?: throw IllegalStateException("Не удалось прочитать файл")
-            val res = AppSettings.importFromJson(raw)
+            val res = AppSettings.importFromJson(raw, includeLibrary = includeLibrary)
             res.onSuccess { count ->
                 isError = false
-                statusText = "Восстановлено параметров: $count"
+                statusText = "Восстановлено записей: $count"
                 NothingHaptics.confirm()
             }.onFailure { err ->
                 isError = true
@@ -131,7 +134,7 @@ fun SettingsBackupDialog(onDismiss: () -> Unit) {
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "UI, навигация, DPI, SponsorBlock, жесты, тактика и анти-кликбейт",
+                            text = "Настройки, UI, DPI, SponsorBlock, а также «Смотреть позже», «Лайки» и «Подписки»",
                             color = NothingColors.TextSecondary,
                             fontSize = 11.sp
                         )
@@ -154,6 +157,47 @@ fun SettingsBackupDialog(onDismiss: () -> Unit) {
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(NothingColors.SurfaceElevated)
+                        .border(1.dp, NothingColors.Border, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 13.dp, vertical = 9.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            text = "Включать библиотеку",
+                            color = NothingColors.White,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp
+                        )
+                        Text(
+                            text = "Смотреть позже, Понравившиеся и Подписки",
+                            color = NothingColors.TextSecondary,
+                            fontSize = 10.sp
+                        )
+                    }
+                    Switch(
+                        checked = includeLibrary,
+                        onCheckedChange = {
+                            NothingHaptics.tick()
+                            includeLibrary = it
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = NothingColors.Red,
+                            uncheckedThumbColor = NothingColors.TextSecondary,
+                            uncheckedTrackColor = NothingColors.Surface,
+                            uncheckedBorderColor = NothingColors.Border
+                        )
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     BackupActionCard(
@@ -185,7 +229,7 @@ fun SettingsBackupDialog(onDismiss: () -> Unit) {
                             icon = Icons.Rounded.ContentCopy,
                             label = "КОПИРОВАТЬ JSON",
                             onClick = {
-                                clipboard.setText(AnnotatedString(AppSettings.exportToJson()))
+                                clipboard.setText(AnnotatedString(AppSettings.exportToJson(includeLibrary = includeLibrary)))
                                 isError = false
                                 statusText = "JSON скопирован в буфер обмена"
                                 NothingHaptics.confirm()
@@ -201,7 +245,7 @@ fun SettingsBackupDialog(onDismiss: () -> Unit) {
                                     isError = true
                                     statusText = "Буфер обмена пуст"
                                 } else {
-                                    AppSettings.importFromJson(raw)
+                                    AppSettings.importFromJson(raw, includeLibrary = includeLibrary)
                                         .onSuccess { count ->
                                             isError = false
                                             statusText = "Восстановлено из буфера: $count"

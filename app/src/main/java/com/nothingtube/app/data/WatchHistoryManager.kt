@@ -162,6 +162,29 @@ object WatchHistoryManager {
         }
     }
 
+    fun exportSubscriptionsJson(): JSONArray {
+        val arr = JSONArray()
+        for (s in _subscriptions.value) {
+            arr.put(
+                JSONObject().apply {
+                    put("key", s.key)
+                    put("url", s.url ?: "")
+                    put("name", s.name)
+                    put("avatarUrl", s.avatarUrl ?: "")
+                    put("subs", s.subscribersText)
+                }
+            )
+        }
+        return arr
+    }
+
+    fun importSubscriptionsJson(arr: JSONArray): Int {
+        val imported = parseSubscriptions(arr.toString())
+        if (imported.isEmpty()) return 0
+        mergeCloudSubscriptions(imported)
+        return imported.size
+    }
+
     fun getSavedPositionSec(videoUrl: String): Float {
         val key = canonicalKey(videoUrl)
         val entry = _history.value.firstOrNull { canonicalKey(it.video.url) == key } ?: return 0f

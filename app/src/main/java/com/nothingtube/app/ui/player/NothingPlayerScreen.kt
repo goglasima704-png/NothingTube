@@ -336,11 +336,15 @@ fun NothingPlayerScreen(
     var directError by remember(initialVideo.url) { mutableStateOf<String?>(null) }
     var useWebFallback by remember(initialVideo.url) { mutableStateOf(startWebFast) }
 
-    val initialNetPrefHeight = AppSettings.getPreferredQualityHeight(androidx.compose.ui.platform.LocalContext.current)
+    val initialNetPrefHeight = AppSettings.getPreferredQualityHeight(context)
     var hlsTargetHeight by remember(initialVideo.url) { mutableStateOf(initialNetPrefHeight) }
     var selectedDirectQuality by remember(initialVideo.url) {
         val vids = cached?.qualities?.filter { it.height >= 144 }.orEmpty()
-        val targetH = if (initialNetPrefHeight > 0) initialNetPrefHeight else 720
+        val targetH = when {
+            initialNetPrefHeight > 0 -> initialNetPrefHeight
+            aiEnhanceMode != "off" -> Int.MAX_VALUE
+            else -> 720
+        }
         mutableStateOf(vids.firstOrNull { it.height <= targetH } ?: vids.lastOrNull() ?: vids.firstOrNull())
     }
     var selectedDirectSubtitle by remember(initialVideo.url) { mutableStateOf<SubtitleOption?>(null) }
@@ -412,17 +416,13 @@ fun NothingPlayerScreen(
     var exoLiveHeight by remember(initialVideo.url) { mutableStateOf(0) }
 
     val exoPlayer = remember {
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(30_000, 90_000, 350, 900)
-            .setBackBuffer(15_000, true)
-            .setPrioritizeTimeOverSizeThresholds(true)
-            .build()
         val audioAttrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
-        val fastLoadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+        val fastLoadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(4_500, 20_000, 350, 750)
+            .setBackBuffer(10_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
         ExoPlayer.Builder(context)
@@ -668,7 +668,13 @@ fun NothingPlayerScreen(
             val loaded = YouTubeRepository.loadStreamDetails(initialVideo.url, forceRefresh = force)
             directDetails = loaded
             val vids = loaded.qualities.filter { it.height >= 144 }
-            selectedDirectQuality = vids.firstOrNull { it.height <= 720 } ?: vids.firstOrNull()
+            val prefH = AppSettings.getPreferredQualityHeight(context)
+            val targetH = when {
+                prefH > 0 -> prefH
+                aiEnhanceMode != "off" -> Int.MAX_VALUE
+                else -> 720
+            }
+            selectedDirectQuality = vids.firstOrNull { it.height <= targetH } ?: vids.lastOrNull() ?: vids.firstOrNull()
             if (loaded.hlsUrl.isNullOrBlank() && vids.isEmpty() && !videoId.isNullOrBlank()) {
                 useWebFallback = true
             }
@@ -1504,9 +1510,12 @@ fun NothingPlayerScreen(
                         modifier = Modifier.fillMaxSize()
                     )
                 } else if (usingWeb) {
+                    val webStartSec = remember(initialVideo.url, usingWeb) {
+                        if (exoPositionSec > 1f) exoPositionSec else initialStartSec
+                    }
                     NothingVideoSurface(
                         videoId = videoId!!,
-                        initialStartSec = initialStartSec,
+                        initialStartSec = webStartSec,
                         zoomScale = zoomScale,
                         autoSkipAds = autoSkipAds,
                         subtitleSizeSp = subtitleSizeSp,
@@ -1636,6 +1645,15 @@ fun NothingPlayerScreen(
                         hudTouchNonce++
                         val next = if (videoReaction == 1) 0 else 1
                         WatchHistoryManager.setVideoReaction(videoReactionKey, next)
+                        UserLibraryManager.setLikedVideo(
+                            initialVideo.copy(
+                                title = resolvedTitle,
+                                channel = resolvedChannel,
+                                avatarUrl = directDetails?.avatarUrl ?: initialVideo.avatarUrl,
+                                channelUrl = resolvedChannelUrl
+                            ),
+                            next == 1
+                        )
                         if (!videoId.isNullOrBlank()) {
                             scope.launch { YouTubeInteractionsApi.sendVideoReaction(videoId, next) }
                         }
@@ -1644,6 +1662,9 @@ fun NothingPlayerScreen(
                         hudTouchNonce++
                         val next = if (videoReaction == -1) 0 else -1
                         WatchHistoryManager.setVideoReaction(videoReactionKey, next)
+                        if (next == -1) {
+                            UserLibraryManager.setLikedVideo(initialVideo, false)
+                        }
                         if (!videoId.isNullOrBlank()) {
                             scope.launch { YouTubeInteractionsApi.sendVideoReaction(videoId, next) }
                         }
@@ -2536,6 +2557,7 @@ fun NothingPlayerScreen(
                                     avatarUrl = rel.avatarUrl,
                                     isLive = rel.isLive,
                                     watchProgress = progressMap[relKey] ?: 0f,
+                                    videoUrl = rel.url,
                                     onClick = { onSelectVideo(rel, curSec) }
                                 )
                             }

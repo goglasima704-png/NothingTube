@@ -35,6 +35,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +52,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.nothingtube.app.data.AppSettings
+import com.nothingtube.app.data.NothingDpiProxy
 import com.nothingtube.app.data.YouTubeAuthManager
 import com.nothingtube.app.ui.theme.NothingColors
 
@@ -69,6 +73,13 @@ fun GoogleLoginScreen(
     var reloadNonce by remember { mutableIntStateOf(0) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var completed by remember { mutableStateOf(false) }
+    val vpnActive by NothingDpiProxy.isVpnActive.collectAsState()
+    val effDpiMode by NothingDpiProxy.effectiveMode.collectAsState()
+    val loginDpiPaused by NothingDpiProxy.isLoginDpiPaused.collectAsState()
+
+    LaunchedEffect(Unit) {
+        NothingDpiProxy.refreshNetworkState()
+    }
 
     fun checkAndFinish(): Boolean {
         if (completed) return true
@@ -109,6 +120,7 @@ fun GoogleLoginScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            NothingDpiProxy.setLoginBypassPaused(false)
             try {
                 webViewRef?.stopLoading()
                 webViewRef?.destroy()
@@ -185,6 +197,56 @@ fun GoogleLoginScreen(
                             modifier = Modifier.size(18.dp)
                         )
                     }
+                }
+            }
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
+        ) {
+            val transportLabel = when {
+                vpnActive -> "СЕТЬ: VPN АКТИВЕН"
+                effDpiMode != "off" -> "СЕТЬ: DPI (${AppSettings.dpiModeLabel(effDpiMode).uppercase()})"
+                loginDpiPaused -> "СЕТЬ: ПРЯМАЯ (DPI НА ПАУЗЕ)"
+                else -> "СЕТЬ: ПРЯМОЕ СОЕДИНЕНИЕ"
+            }
+            val transportColor = when {
+                vpnActive -> Color(0xFF30D158)
+                effDpiMode != "off" -> Color(0xFFFFB300)
+                else -> NothingColors.TextSecondary
+            }
+            Text(
+                text = transportLabel,
+                color = transportColor,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = 10.sp
+            )
+            if (!vpnActive && (effDpiMode != "off" || loginDpiPaused)) {
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(NothingColors.SurfaceElevated)
+                        .border(1.dp, NothingColors.Border, CircleShape)
+                        .clickable {
+                            NothingDpiProxy.setLoginBypassPaused(!loginDpiPaused)
+                            errorText = null
+                            failedUrl = null
+                            webViewRef?.reload()
+                        }
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = if (loginDpiPaused) "ВКЛ DPI" else "ПАУЗА DPI",
+                        color = NothingColors.White,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.sp
+                    )
                 }
             }
         }
@@ -315,6 +377,30 @@ fun GoogleLoginScreen(
                                 .padding(horizontal = 16.dp, vertical = 11.dp)
                         ) {
                             Text("СБРОСИТЬ СЕССИЮ", color = NothingColors.White, fontSize = 12.sp)
+                        }
+                    }
+                    if (!vpnActive && (effDpiMode != "off" || loginDpiPaused)) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(NothingColors.SurfaceElevated)
+                                .border(1.dp, Color(0xFFFFB300), RoundedCornerShape(12.dp))
+                                .clickable {
+                                    NothingDpiProxy.setLoginBypassPaused(!loginDpiPaused)
+                                    errorText = null
+                                    failedUrl = null
+                                    webViewRef?.loadUrl(LOGIN_URL)
+                                }
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = if (loginDpiPaused) "ВЕРНУТЬ DPI И ПОВТОРИТЬ" else "ОТКЛЮЧИТЬ DPI НА ВРЕМЯ ВХОДА",
+                                color = NothingColors.White,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp
+                            )
                         }
                     }
                 }

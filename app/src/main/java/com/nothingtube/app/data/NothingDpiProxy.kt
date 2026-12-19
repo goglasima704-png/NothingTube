@@ -30,7 +30,7 @@ import java.net.Socket
 import java.net.SocketAddress
 import java.net.URI
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
+import android.util.LruCache
 import java.util.concurrent.Executors
 
 object NothingDpiProxy {
@@ -45,6 +45,9 @@ object NothingDpiProxy {
 
     @Volatile
     private var activeMode: String = "off"
+
+    @Volatile
+    private var loginBypassPaused: Boolean = false
 
     @Volatile
     private var serverSocket: ServerSocket? = null
@@ -62,7 +65,10 @@ object NothingDpiProxy {
     private val _effectiveMode = MutableStateFlow("off")
     val effectiveMode: StateFlow<String> = _effectiveMode.asStateFlow()
 
-    private val dnsCache = ConcurrentHashMap<String, Pair<InetAddress, Long>>()
+    private val _isLoginDpiPaused = MutableStateFlow(false)
+    val isLoginDpiPaused: StateFlow<Boolean> = _isLoginDpiPaused.asStateFlow()
+
+    private val dnsCache = LruCache<String, Pair<InetAddress, Long>>(300)
     private const val DNS_TTL_MS = 600_000L
 
     private val pool = Executors.newCachedThreadPool { r ->
@@ -92,9 +98,16 @@ object NothingDpiProxy {
         "yt3.ggpht.com"
     )
 
+    private val sniBypassHosts = listOf(
+        "accounts.google.com",
+        "accounts.youtube.com",
+        "myaccount.google.com"
+    )
+
     private fun isSniTargetHost(host: String): Boolean {
         if (host.isBlank()) return false
         val low = host.lowercase(Locale.US)
+        if (sniBypassHosts.any { target -> low == target || low.endsWith(".$target") }) return false
         return sniTargets.any { target -> low == target || low.endsWith(".$target") }
     }
 
@@ -125,6 +138,13 @@ object NothingDpiProxy {
         refreshNetworkState()
     }
 
+    fun setLoginBypassPaused(paused: Boolean) {
+        if (loginBypassPaused == paused) return
+        loginBypassPaused = paused
+        _isLoginDpiPaused.value = paused
+        recomputeEffectiveMode()
+    }
+
     fun refreshNetworkState() {
         val ctx = appContext
         if (ctx != null) {
@@ -136,6 +156,7 @@ object NothingDpiProxy {
     private fun recomputeEffectiveMode() {
         val vpn = _isVpnActive.value
         val target = when {
+            loginBypassPaused -> "off"
             configuredMode == "off" -> "off"
             autoVpnEnabled && vpn -> "off"
             else -> configuredMode
@@ -271,6 +292,8 @@ object NothingDpiProxy {
                 .addBypassRule("127.0.0.1")
                 .addBypassRule("localhost")
                 .addBypassRule("<local>")
+                .addBypassRule("accounts.google.com")
+                .addBypassRule("accounts.youtube.com")
                 .build()
             controller.setProxyOverride(cfg, { it.run() }, {})
         } catch (_: Throwable) {
@@ -400,15 +423,14 @@ object NothingDpiProxy {
 
     private fun resolveHostFast(host: String): InetAddress? {
         val now = System.currentTimeMillis()
-        val cached = dnsCache[host]
+        val cached = dnsCache.get(host)
         if (cached != null && now - cached.second < DNS_TTL_MS) {
             return cached.first
         }
         return try {
             val addrs = InetAddress.getAllByName(host)
             val v4 = addrs.firstOrNull { it is Inet4Address } ?: addrs.firstOrNull() ?: return null
-            if (dnsCache.size > 300) dnsCache.clear()
-            dnsCache[host] = v4 to now
+            dnsCache.put(host, v4 to now)
             v4
         } catch (_: Throwable) {
             cached?.first

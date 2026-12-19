@@ -358,6 +358,7 @@ fun ProfilePlaylistSectionFromManager(
                             avatarUrl = video.avatarUrl,
                             isLive = video.isLive,
                             watchProgress = prog,
+                            videoUrl = video.url,
                             onClick = {
                                 onSelectVideo(video, WatchHistoryManager.getSavedPositionSec(video.url))
                             }

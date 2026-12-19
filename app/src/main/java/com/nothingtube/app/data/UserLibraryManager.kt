@@ -76,8 +76,39 @@ object UserLibraryManager {
         persist(KEY_LIKED, updated)
     }
 
-    private fun persist(key: String, list: List<VideoCardItem>) {
-        val sp = prefs ?: return
+    fun exportWatchLaterJson(): JSONArray = encodeList(_watchLater.value)
+
+    fun exportLikedJson(): JSONArray = encodeList(_likedVideos.value)
+
+    fun importWatchLaterJson(arr: JSONArray): Int {
+        val imported = decodeList(arr.toString())
+        if (imported.isEmpty()) return 0
+        val seen = HashSet<String>()
+        val merged = ArrayList<VideoCardItem>()
+        for (v in _watchLater.value + imported) {
+            if (seen.add(WatchHistoryManager.canonicalKey(v.url))) merged.add(v)
+        }
+        val finalList = merged.take(MAX_ITEMS)
+        _watchLater.value = finalList
+        persist(KEY_WATCH_LATER, finalList)
+        return imported.size
+    }
+
+    fun importLikedJson(arr: JSONArray): Int {
+        val imported = decodeList(arr.toString())
+        if (imported.isEmpty()) return 0
+        val seen = HashSet<String>()
+        val merged = ArrayList<VideoCardItem>()
+        for (v in _likedVideos.value + imported) {
+            if (seen.add(WatchHistoryManager.canonicalKey(v.url))) merged.add(v)
+        }
+        val finalList = merged.take(MAX_ITEMS)
+        _likedVideos.value = finalList
+        persist(KEY_LIKED, finalList)
+        return imported.size
+    }
+
+    private fun encodeList(list: List<VideoCardItem>): JSONArray {
         val arr = JSONArray()
         for (v in list) {
             val o = JSONObject().apply {
@@ -95,7 +126,12 @@ object UserLibraryManager {
             }
             arr.put(o)
         }
-        sp.edit().putString(key, arr.toString()).apply()
+        return arr
+    }
+
+    private fun persist(key: String, list: List<VideoCardItem>) {
+        val sp = prefs ?: return
+        sp.edit().putString(key, encodeList(list).toString()).apply()
     }
 
     private fun decodeList(raw: String?): List<VideoCardItem> {

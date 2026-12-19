@@ -288,6 +288,7 @@ class MainActivity : ComponentActivity() {
             isEnteringPipFlow.value = false
         }
         DisplayRefreshManager.applyToActivity(this, AppSettings.targetFps.value)
+        AppUpdater.onAppResumed(this)
     }
 
     override fun onPictureInPictureModeChanged(
@@ -342,6 +343,7 @@ class MainActivity : ComponentActivity() {
         YouTubeAuthManager.init(applicationContext)
         IncomingLinkHandler.handleIntent(intent)
         VideoDownloadManager.refreshSavedFiles(applicationContext)
+        AppUpdater.cleanupOldApks(applicationContext)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
@@ -368,9 +370,9 @@ private fun NothingTubeApp() {
     val scope = rememberCoroutineScope()
     val appVersion = remember {
         try {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.16"
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.58"
         } catch (_: Throwable) {
-            "1.16"
+            "1.58"
         }
     }
     val autoSkipAds by AppSettings.autoSkipAds.collectAsState()
@@ -874,15 +876,20 @@ private fun NothingTubeApp() {
     }
 
     if (showLoginScreen || !isLoggedIn) {
-        GoogleLoginScreen(
-            mandatory = true,
+        Box(modifier = Modifier.fillMaxSize()) {
+            GoogleLoginScreen(
+                mandatory = !isLoggedIn,
                 onClose = { if (YouTubeAuthManager.isLoggedIn()) showLoginScreen = false },
-            onSuccess = {
-                isLoggedIn = YouTubeAuthManager.isLoggedIn()
-                showLoginScreen = false
-                feedRefreshNonce++
+                onSuccess = {
+                    isLoggedIn = YouTubeAuthManager.isLoggedIn()
+                    showLoginScreen = false
+                    feedRefreshNonce++
+                }
+            )
+            if (updaterState.showDialog && updaterState.availableRelease != null) {
+                UpdateDialog(onDismiss = { AppUpdater.dismissDialog() })
             }
-        )
+        }
         return
     }
 
@@ -1071,7 +1078,7 @@ private fun NothingTubeApp() {
                 }
             )
             if (activeVideo != null && isPlayerMinimized && !isInPipMode) {
-                Box(modifier = Modifier.align(Alignment.BottomEnd).zIndex(50f)) {
+                Box(modifier = Modifier.align(miniPlayerAlignment).zIndex(50f)) {
                     sharedPlayer(activeVideo!!)
                 }
             }
@@ -1107,7 +1114,7 @@ private fun NothingTubeApp() {
                 }
             )
             if (activeVideo != null && isPlayerMinimized && !isInPipMode) {
-                Box(modifier = Modifier.align(Alignment.BottomEnd).zIndex(50f)) {
+                Box(modifier = Modifier.align(miniPlayerAlignment).zIndex(50f)) {
                     sharedPlayer(activeVideo!!)
                 }
             }
@@ -1421,6 +1428,7 @@ private fun NothingTubeApp() {
                                 avatarUrl = item.avatarUrl,
                                 isLive = item.isLive,
                                 watchProgress = progressMap[key] ?: 0f,
+                                videoUrl = item.url,
                                 onClick = {
                                     activeVideoStartSec = WatchHistoryManager.getSavedPositionSec(item.url)
                                     videoBackStack = emptyList()
@@ -1755,6 +1763,7 @@ private fun NothingTubeApp() {
                                         avatarUrl = item.avatarUrl,
                                         isLive = item.isLive,
                                         watchProgress = progressMap[key] ?: 0f,
+                                        videoUrl = item.url,
                                         onClick = {
                                             activeVideoStartSec = WatchHistoryManager.getSavedPositionSec(item.url)
                                             videoBackStack = emptyList()
@@ -1774,6 +1783,7 @@ private fun NothingTubeApp() {
                                         avatarUrl = item.avatarUrl,
                                         isLive = item.isLive,
                                         watchProgress = progressMap[key] ?: 0f,
+                                        videoUrl = item.url,
                                         onClick = {
                                             activeVideoStartSec = WatchHistoryManager.getSavedPositionSec(item.url)
                                             videoBackStack = emptyList()

@@ -759,7 +759,7 @@ object AppSettings {
         prefs?.edit()?.putBoolean(KEY_ANTI_CLICKBAIT_API, enabled)?.apply()
     }
 
-    fun exportToJson(): String {
+    fun exportToJson(includeLibrary: Boolean = true): String {
         val s = JSONObject().apply {
             put(KEY_AUTO_SKIP_ADS, _autoSkipAds.value)
             put(KEY_SUBTITLE_SIZE, _subtitleSizeSp.value)
@@ -827,14 +827,24 @@ object AppSettings {
         }
         val root = JSONObject().apply {
             put("app", "NothingTube")
-            put("schemaVersion", 1)
+            put("schemaVersion", 2)
             put("exportedAt", System.currentTimeMillis())
             put("settings", s)
+            if (includeLibrary) {
+                put(
+                    "library",
+                    JSONObject().apply {
+                        put("watchLater", UserLibraryManager.exportWatchLaterJson())
+                        put("likedVideos", UserLibraryManager.exportLikedJson())
+                        put("subscriptions", WatchHistoryManager.exportSubscriptionsJson())
+                    }
+                )
+            }
         }
         return root.toString(2)
     }
 
-    fun importFromJson(rawJson: String): Result<Int> {
+    fun importFromJson(rawJson: String, includeLibrary: Boolean = true): Result<Int> {
         return try {
             val trimmed = rawJson.trim()
             if (!trimmed.startsWith("{")) {
@@ -923,10 +933,19 @@ object AppSettings {
             if (s.has(KEY_TARGET_FPS)) { setTargetFps(s.optInt(KEY_TARGET_FPS, 120)); count++ }
             if (s.has(KEY_SAFE_DTAP_ZONE)) { setSafeDoubleTapZone(s.optBoolean(KEY_SAFE_DTAP_ZONE, true)); count++ }
 
+            if (includeLibrary) {
+                val lib = root.optJSONObject("library")
+                if (lib != null) {
+                    lib.optJSONArray("watchLater")?.let { count += UserLibraryManager.importWatchLaterJson(it) }
+                    lib.optJSONArray("likedVideos")?.let { count += UserLibraryManager.importLikedJson(it) }
+                    lib.optJSONArray("subscriptions")?.let { count += WatchHistoryManager.importSubscriptionsJson(it) }
+                }
+            }
+
             if (count == 0) {
                 Result.failure(IllegalArgumentException("В JSON не найдено параметров NothingTube"))
             } else {
-                NetworkClient.log("Импорт настроек: восстановлено $count параметров")
+                NetworkClient.log("Импорт настроек: восстановлено $count записей")
                 Result.success(count)
             }
         } catch (t: Throwable) {
