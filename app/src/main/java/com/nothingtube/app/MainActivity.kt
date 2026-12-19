@@ -311,6 +311,33 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val crashFile = java.io.File(filesDir, "last_crash.txt")
+        if (crashFile.exists()) {
+            val crashLog = try { crashFile.readText() } catch (_: Throwable) { "" }
+            crashFile.delete()
+            if (crashLog.isNotBlank()) {
+                android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle("Отчёт о вылете NothingTube")
+                    .setMessage(crashLog.take(3500))
+                    .setPositiveButton("Копировать") { _, _ ->
+                        val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("NothingTube Crash", crashLog))
+                    }
+                    .setNegativeButton("Закрыть", null)
+                    .show()
+            }
+        }
+        val prevCrashHandler = Thread.getDefaultUncaughtExceptionHandler()
+        if (prevCrashHandler?.javaClass?.name?.startsWith("com.nothingtube.app") != true) {
+            Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+                try {
+                    val trace = "Thread: " + thread.name + System.lineSeparator() + android.util.Log.getStackTraceString(throwable)
+                    crashFile.writeText(trace)
+                } catch (_: Throwable) {
+                }
+                prevCrashHandler?.uncaughtException(thread, throwable)
+            }
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 this,
