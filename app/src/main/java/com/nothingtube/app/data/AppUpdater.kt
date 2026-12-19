@@ -65,9 +65,9 @@ object AppUpdater {
 
     fun getCurrentVersionName(context: Context): String {
         return try {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.56"
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.57"
         } catch (_: Throwable) {
-            "1.56"
+            "1.57"
         }
     }
 

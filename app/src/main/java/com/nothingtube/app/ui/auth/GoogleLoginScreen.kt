@@ -1,8 +1,12 @@
 package com.nothingtube.app.ui.auth
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
 import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
@@ -16,40 +20,53 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.nothingtube.app.data.YouTubeAuthManager
-import com.nothingtube.app.ui.components.NothingPillTag
 import com.nothingtube.app.ui.theme.NothingColors
+
+private const val LOGIN_URL = "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fm.youtube.com%2F"
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun GoogleLoginScreen(
     onClose: () -> Unit,
-    onSuccess: () -> Unit
+    onSuccess: () -> Unit,
+    mandatory: Boolean = true
 ) {
     var statusHint by remember { mutableStateOf("Войди в Google — окно закроется само") }
+    var errorText by remember { mutableStateOf<String?>(null) }
+    var failedUrl by remember { mutableStateOf<String?>(null) }
+    var progress by remember { mutableIntStateOf(10) }
+    var reloadNonce by remember { mutableIntStateOf(0) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var completed by remember { mutableStateOf(false) }
 
@@ -63,12 +80,41 @@ fun GoogleLoginScreen(
         return false
     }
 
+    fun resetSessionAndReload() {
+        errorText = null
+        failedUrl = null
+        statusHint = "Сброс сессии и перезапуск входа..."
+        val cm = CookieManager.getInstance()
+        cm.removeAllCookies(null)
+        cm.flush()
+        webViewRef?.apply {
+            stopLoading()
+            clearCache(true)
+            clearHistory()
+            loadUrl(LOGIN_URL)
+        }
+        reloadNonce++
+    }
+
     BackHandler {
         val wv = webViewRef
-        if (wv != null && wv.canGoBack()) {
+        if (errorText == null && wv != null && wv.canGoBack()) {
             wv.goBack()
-        } else {
+        } else if (!mandatory) {
             onClose()
+        } else {
+            statusHint = "Для работы NothingTube необходим вход в аккаунт Google"
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            try {
+                webViewRef?.stopLoading()
+                webViewRef?.destroy()
+            } catch (_: Throwable) {
+            }
+            webViewRef = null
         }
     }
 
@@ -84,99 +130,196 @@ fun GoogleLoginScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(NothingColors.SurfaceElevated)
-                    .border(1.dp, NothingColors.Border, CircleShape)
-                    .clickable { onClose() }
-                    .padding(horizontal = 12.dp, vertical = 7.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.ArrowBack,
-                    contentDescription = "Назад",
-                    tint = NothingColors.White,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "НАЗАД",
+                    text = if (mandatory) "ВХОД ОБЯЗАТЕЛЕН" else "ВХОД В GOOGLE",
                     color = NothingColors.White,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 10.sp,
-                    letterSpacing = 1.2.sp
+                    fontSize = 13.sp
+                )
+                Text(
+                    text = statusHint,
+                    color = NothingColors.TextSecondary,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-
-            NothingPillTag(
-                text = "ГОТОВО",
-                accent = true,
-                onClick = {
-                    if (!checkAndFinish()) {
-                        statusHint = "Вход ещё не завершён — дождись открытия YouTube"
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(NothingColors.SurfaceElevated)
+                        .clickable {
+                            errorText = null
+                            failedUrl = null
+                            if (checkAndFinish()) return@clickable
+                            webViewRef?.reload()
+                        }
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Обновить",
+                        tint = NothingColors.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                if (!mandatory) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(NothingColors.SurfaceElevated)
+                            .clickable(onClick = onClose)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Закрыть",
+                            tint = NothingColors.White,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
-            )
+            }
         }
 
-        Text(
-            text = statusHint,
-            color = NothingColors.TextSecondary,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 10.sp,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+        LinearProgressIndicator(
+            progress = { (progress / 100f).coerceIn(0f, 1f) },
+            color = NothingColors.Red,
+            trackColor = NothingColors.SurfaceElevated,
+            modifier = Modifier.fillMaxWidth().height(3.dp)
         )
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             AndroidView(
                 factory = { ctx ->
                     WebView(ctx).apply {
-                        webViewRef = this
-                        val cm = CookieManager.getInstance()
-                        cm.setAcceptCookie(true)
-                        cm.setAcceptThirdPartyCookies(this, true)
-
+                        setBackgroundColor(android.graphics.Color.BLACK)
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         settings.databaseEnabled = true
-                        settings.useWideViewPort = true
-                        settings.loadWithOverviewMode = true
-                        val cleanUa = settings.userAgentString
-                            .replace("; wv)", ")")
-                            .replace("Version/4.0 ", "")
-                        settings.userAgentString = cleanUa
+                        settings.cacheMode = WebSettings.LOAD_DEFAULT
+                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBLE
+                        CookieManager.getInstance().setAcceptCookie(true)
+                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
 
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(
-                                view: WebView?,
-                                request: WebResourceRequest?
-                            ): Boolean {
-                                val u = request?.url?.toString() ?: return false
-                                if (u.startsWith("http://") || u.startsWith("https://")) {
-                                    return false
-                                }
-                                return true
-                            }
-
-                            override fun onPageFinished(view: WebView?, url: String?) {
-                                super.onPageFinished(view, url)
-                                if (!url.isNullOrBlank() && url.contains("youtube.com", ignoreCase = true)) {
-                                    checkAndFinish()
-                                }
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                progress = newProgress
                             }
                         }
 
-                        loadUrl(
-                            "https://accounts.google.com/ServiceLogin?service=youtube&hl=ru&continue=https%3A%2F%2Fm.youtube.com%2F"
-                        )
+                        webViewClient = object : WebViewClient() {
+                            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                errorText = null
+                                failedUrl = null
+                                statusHint = "Загрузка: ${url.orEmpty()}"
+                            }
+
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                CookieManager.getInstance().flush()
+                                if (checkAndFinish()) return
+                                if (url?.contains("youtube.com") == true && !url.contains("accounts.youtube.com")) {
+                                    statusHint = "Сессия получена, завершаем вход..."
+                                }
+                            }
+
+                            override fun onReceivedError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                error: WebResourceError?
+                            ) {
+                                if (request?.isForMainFrame != true) return
+                                val desc = error?.description?.toString().orEmpty()
+                                val url = request.url?.toString().orEmpty()
+                                if (url.contains("accounts.youtube.com") && checkAndFinish()) {
+                                    return
+                                }
+                                failedUrl = url
+                                errorText = if (desc.isBlank()) "Тайм-аут соединения при входе" else desc
+                                statusHint = "Ошибка загрузки страницы входа"
+                            }
+                        }
+                        loadUrl(LOGIN_URL)
+                        webViewRef = this
+                    }
+                },
+                update = { wv ->
+                    webViewRef = wv
+                    if (reloadNonce > 0 && wv.url.isNullOrBlank()) {
+                        wv.loadUrl(LOGIN_URL)
                     }
                 },
                 modifier = Modifier.fillMaxSize()
             )
+
+            if (errorText != null) {
+                Column(
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(NothingColors.Black)
+                        .padding(20.dp)
+                ) {
+                    Text(
+                        text = "СБОЙ ПРИ ВХОДЕ В АККАУНТ",
+                        color = NothingColors.Red,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = errorText.orEmpty(),
+                        color = NothingColors.White,
+                        fontSize = 13.sp
+                    )
+                    if (!failedUrl.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = failedUrl.orEmpty(),
+                            color = NothingColors.TextMuted,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(18.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(NothingColors.Red)
+                                .clickable {
+                                    if (checkAndFinish()) return@clickable
+                                    errorText = null
+                                    webViewRef?.loadUrl("https://m.youtube.com/")
+                                }
+                                .padding(horizontal = 16.dp, vertical = 11.dp)
+                        ) {
+                            Text("ПРОВЕРИТЬ ВХОД", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(NothingColors.SurfaceElevated)
+                                .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
+                                .clickable { resetSessionAndReload() }
+                                .padding(horizontal = 16.dp, vertical = 11.dp)
+                        ) {
+                            Text("СБРОСИТЬ СЕССИЮ", color = NothingColors.White, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
         }
     }
 }

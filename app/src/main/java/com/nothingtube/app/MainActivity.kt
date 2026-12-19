@@ -873,9 +873,10 @@ private fun NothingTubeApp() {
         }
     }
 
-    if (showLoginScreen) {
+    if (showLoginScreen || !isLoggedIn) {
         GoogleLoginScreen(
-            onClose = { showLoginScreen = false },
+            mandatory = true,
+                onClose = { if (YouTubeAuthManager.isLoggedIn()) showLoginScreen = false },
             onSuccess = {
                 isLoggedIn = YouTubeAuthManager.isLoggedIn()
                 showLoginScreen = false
