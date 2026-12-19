@@ -31,7 +31,17 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,10 +76,27 @@ fun NotificationsScreen(
     val thisWeek = items.filter { it.group == NotifGroup.THIS_WEEK }
     val older = items.filter { it.group == NotifGroup.OLDER }
 
+    var entered by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { entered = true }
+    val slideX by animateFloatAsState(
+        targetValue = if (entered) 0f else 48f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "notifX"
+    )
+    val fadeA by animateFloatAsState(
+        targetValue = if (entered) 1f else 0f,
+        animationSpec = tween(210),
+        label = "notifAlpha"
+    )
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(NothingColors.Black)
+            .graphicsLayer {
+                translationX = slideX
+                alpha = fadeA
+            }
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {

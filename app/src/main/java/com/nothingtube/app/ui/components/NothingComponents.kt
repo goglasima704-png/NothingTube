@@ -33,10 +33,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PointMode
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -50,17 +52,31 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.nothingtube.app.ui.theme.NothingColors
 
-fun Modifier.nothingDotGrid(spacing: Dp = 18.dp, dotRadius: Dp = 1.dp): Modifier = drawBehind {
-    val step = spacing.toPx()
-    val r = dotRadius.toPx()
+fun Modifier.nothingDotGrid(spacing: Dp = 18.dp, dotRadius: Dp = 1.dp): Modifier = drawWithCache {
+    val step = spacing.toPx().coerceAtLeast(4f)
+    val strokeW = (dotRadius.toPx() * 2f).coerceAtLeast(1f)
+    val cols = (size.width / step).toInt() + 1
+    val rows = (size.height / step).toInt() + 1
+    val pts = ArrayList<Offset>((cols * rows).coerceAtLeast(0))
     var y = step / 2f
     while (y < size.height) {
         var x = step / 2f
         while (x < size.width) {
-            drawCircle(color = NothingColors.DotGrid, radius = r, center = Offset(x, y))
+            pts.add(Offset(x, y))
             x += step
         }
         y += step
+    }
+    onDrawBehind {
+        if (pts.isNotEmpty()) {
+            drawPoints(
+                points = pts,
+                pointMode = PointMode.Points,
+                color = NothingColors.DotGrid,
+                strokeWidth = strokeW,
+                cap = StrokeCap.Round
+            )
+        }
     }
 }
 

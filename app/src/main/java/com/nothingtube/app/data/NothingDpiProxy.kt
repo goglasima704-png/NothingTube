@@ -29,6 +29,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketAddress
 import java.net.URI
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
@@ -62,10 +63,13 @@ object NothingDpiProxy {
     val effectiveMode: StateFlow<String> = _effectiveMode.asStateFlow()
 
     private val dnsCache = ConcurrentHashMap<String, Pair<InetAddress, Long>>()
-    private const val DNS_TTL_MS = 300_000L
+    private const val DNS_TTL_MS = 600_000L
 
     private val pool = Executors.newCachedThreadPool { r ->
-        Thread(r, "NothingDpiProxy").apply { isDaemon = true }
+        Thread(r, "NothingDpiProxy").apply {
+            isDaemon = true
+            priority = Thread.NORM_PRIORITY + 1
+        }
     }
 
     private val sniTargets = listOf(
@@ -75,8 +79,24 @@ object NothingDpiProxy {
         "ggpht.com",
         "youtu.be",
         "googleapis.com",
-        "google.com"
+        "google.com",
+        "googleusercontent.com",
+        "gstatic.com"
     )
+
+    private val prewarmHosts = listOf(
+        "www.youtube.com",
+        "m.youtube.com",
+        "youtubei.googleapis.com",
+        "i.ytimg.com",
+        "yt3.ggpht.com"
+    )
+
+    private fun isSniTargetHost(host: String): Boolean {
+        if (host.isBlank()) return false
+        val low = host.lowercase(Locale.US)
+        return sniTargets.any { target -> low == target || low.endsWith(".$target") }
+    }
 
     fun init(context: Context) {
         val ctx = context.applicationContext
@@ -84,6 +104,15 @@ object NothingDpiProxy {
         _isVpnActive.value = detectVpnActive(ctx)
         registerNetworkWatcher(ctx)
         recomputeEffectiveMode()
+        prewarmDnsAsync()
+    }
+
+    private fun prewarmDnsAsync() {
+        pool.execute {
+            for (h in prewarmHosts) {
+                resolveHostFast(h)
+            }
+        }
     }
 
     fun setAutoVpn(enabled: Boolean) {
@@ -181,6 +210,9 @@ object NothingDpiProxy {
             }
             return when (activeMode) {
                 "tls_split", "tls_multi" -> {
+                    if (!isSniTargetHost(host)) {
+                        return mutableListOf(Proxy.NO_PROXY)
+                    }
                     val port = ensureServerStarted()
                     if (port > 0) {
                         mutableListOf(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port)))
@@ -189,6 +221,9 @@ object NothingDpiProxy {
                     }
                 }
                 "external_byedpi" -> {
+                    if (!isSniTargetHost(host)) {
+                        return mutableListOf(Proxy.NO_PROXY)
+                    }
                     mutableListOf(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", 1080)))
                 }
                 else -> mutableListOf(Proxy.NO_PROXY)
@@ -247,7 +282,7 @@ object NothingDpiProxy {
         val cur = serverSocket
         if (cur != null && !cur.isClosed && localPort > 0) return localPort
         return try {
-            val srv = ServerSocket(0, 128, InetAddress.getByName("127.0.0.1"))
+            val srv = ServerSocket(0, 256, InetAddress.getByName("127.0.0.1"))
             serverSocket = srv
             localPort = srv.localPort
             pool.execute { acceptLoop(srv) }
@@ -283,9 +318,9 @@ object NothingDpiProxy {
     private fun handleClient(client: Socket) {
         try {
             client.tcpNoDelay = true
-            client.receiveBufferSize = 262_144
-            client.sendBufferSize = 262_144
-            client.soTimeout = 45_000
+            client.receiveBufferSize = 524_288
+            client.sendBufferSize = 524_288
+            client.soTimeout = 35_000
             val cIn = BufferedInputStream(client.getInputStream(), 32_768)
             val cOut = client.getOutputStream()
 
@@ -294,40 +329,48 @@ object NothingDpiProxy {
             val firstLine = headerStr.lineSequence().firstOrNull()?.trim().orEmpty()
             val parts = firstLine.split(" ")
             if (parts.size < 2) return
-            val method = parts[0].uppercase()
+            val method = parts[0].uppercase(Locale.US)
 
             if (method == "CONNECT") {
                 val target = parts[1]
                 val colon = target.lastIndexOf(':')
                 val host = if (colon > 0) target.substring(0, colon).trim('[', ']') else target
                 val port = if (colon > 0) target.substring(colon + 1).toIntOrNull() ?: 443 else 443
-                val upstream = connectUpstream(host, port) ?: run {
+                val isMediaHost = host.contains("googlevideo.com", ignoreCase = true) || host.contains("ytimg.com", ignoreCase = true)
+                val upstream = connectUpstream(host, port, isMediaHost) ?: run {
                     cOut.write("HTTP/1.1 502 Bad Gateway\r\n\r\n".toByteArray())
                     cOut.flush()
                     return
                 }
                 upstream.use { remote ->
                     remote.tcpNoDelay = true
-                    remote.receiveBufferSize = 262_144
-                    remote.sendBufferSize = 262_144
-                    remote.soTimeout = 45_000
+                    val sockBuf = if (isMediaHost) 524_288 else 262_144
+                    remote.receiveBufferSize = sockBuf
+                    remote.sendBufferSize = sockBuf
+                    remote.soTimeout = 35_000
                     cOut.write("HTTP/1.1 200 Connection Established\r\n\r\n".toByteArray())
                     cOut.flush()
 
                     val rOut = remote.getOutputStream()
                     val rIn = remote.getInputStream()
-                    val isMediaHost = host.contains("googlevideo.com", ignoreCase = true) || host.contains("ytimg.com", ignoreCase = true)
-                    forwardFirstTlsPacketWithSplit(cIn, rOut, activeMode == "tls_multi", isMediaHost)
+                    if (isSniTargetHost(host)) {
+                        forwardFirstTlsPacketWithSplit(cIn, rOut, activeMode == "tls_multi")
+                    }
 
-                    val tDown = pool.submit { pipeStreams(rIn, cOut) }
-                    pipeStreams(cIn, rOut)
+                    val pipeBufSize = if (isMediaHost) 131_072 else 65_536
+                    val tDown = pool.submit {
+                        pipeStreams(rIn, cOut, pipeBufSize)
+                        try { client.shutdownOutput() } catch (_: Throwable) {}
+                    }
+                    pipeStreams(cIn, rOut, pipeBufSize)
+                    try { remote.shutdownOutput() } catch (_: Throwable) {}
                     try { tDown.get() } catch (_: Throwable) {}
                 }
             } else {
                 val uri = try { URI(parts[1]) } catch (_: Throwable) { null }
                 val host = uri?.host ?: extractHostHeader(headerStr) ?: return
                 val port = if (uri != null && uri.port > 0) uri.port else 80
-                val upstream = connectUpstream(host, port) ?: return
+                val upstream = connectUpstream(host, port, false) ?: return
                 upstream.use { remote ->
                     remote.tcpNoDelay = true
                     remote.receiveBufferSize = 262_144
@@ -340,8 +383,12 @@ object NothingDpiProxy {
                     } else headerBytes
                     rOut.write(rewritten)
                     rOut.flush()
-                    val tDown = pool.submit { pipeStreams(rIn, cOut) }
-                    pipeStreams(cIn, rOut)
+                    val tDown = pool.submit {
+                        pipeStreams(rIn, cOut, 65_536)
+                        try { client.shutdownOutput() } catch (_: Throwable) {}
+                    }
+                    pipeStreams(cIn, rOut, 65_536)
+                    try { remote.shutdownOutput() } catch (_: Throwable) {}
                     try { tDown.get() } catch (_: Throwable) {}
                 }
             }
@@ -360,7 +407,7 @@ object NothingDpiProxy {
         return try {
             val addrs = InetAddress.getAllByName(host)
             val v4 = addrs.firstOrNull { it is Inet4Address } ?: addrs.firstOrNull() ?: return null
-            if (dnsCache.size > 200) dnsCache.clear()
+            if (dnsCache.size > 300) dnsCache.clear()
             dnsCache[host] = v4 to now
             v4
         } catch (_: Throwable) {
@@ -368,14 +415,15 @@ object NothingDpiProxy {
         }
     }
 
-    private fun connectUpstream(host: String, port: Int): Socket? {
+    private fun connectUpstream(host: String, port: Int, isMediaHost: Boolean): Socket? {
         return try {
             val addr = resolveHostFast(host) ?: return null
+            val sockBuf = if (isMediaHost) 524_288 else 262_144
             Socket().apply {
                 tcpNoDelay = true
-                receiveBufferSize = 262_144
-                sendBufferSize = 262_144
-                connect(InetSocketAddress(addr, port), 6_000)
+                receiveBufferSize = sockBuf
+                sendBufferSize = sockBuf
+                connect(InetSocketAddress(addr, port), 5_500)
             }
         } catch (_: Throwable) {
             dnsCache.remove(host)
@@ -383,7 +431,7 @@ object NothingDpiProxy {
         }
     }
 
-    private fun forwardFirstTlsPacketWithSplit(cIn: InputStream, rOut: OutputStream, multi: Boolean, isMediaHost: Boolean) {
+    private fun forwardFirstTlsPacketWithSplit(cIn: InputStream, rOut: OutputStream, multi: Boolean) {
         val buf = ByteArray(20_480)
         val firstRead = cIn.read(buf, 0, buf.size)
         if (firstRead <= 0) return
@@ -426,9 +474,6 @@ object NothingDpiProxy {
                         rOut.write(hdr)
                         rOut.write(buf, 5 + from, chunkLen)
                         rOut.flush()
-                        if (multi && !isMediaHost && i < cutPoints.size - 2) {
-                            try { Thread.sleep(1L) } catch (_: Throwable) {}
-                        }
                     }
                     if (total > need) {
                         rOut.write(buf, need, total - need)
@@ -479,8 +524,8 @@ object NothingDpiProxy {
         return null
     }
 
-    private fun pipeStreams(ins: InputStream, outs: OutputStream) {
-        val buf = ByteArray(65_536)
+    private fun pipeStreams(ins: InputStream, outs: OutputStream, bufSize: Int) {
+        val buf = ByteArray(bufSize)
         try {
             while (true) {
                 val n = ins.read(buf)

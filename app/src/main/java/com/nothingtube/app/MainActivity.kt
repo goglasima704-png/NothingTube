@@ -97,6 +97,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import com.nothingtube.app.data.AppSessionCache
 import com.nothingtube.app.data.AppSettings
 import com.nothingtube.app.data.NothingHaptics
 import com.nothingtube.app.data.GoogleSyncApi
@@ -131,12 +132,14 @@ import com.nothingtube.app.ui.components.NothingImageLoader
 import com.nothingtube.app.data.NothingDpiProxy
 import com.nothingtube.app.ui.components.DpiBypassSettingsDialog
 import com.nothingtube.app.ui.components.SponsorBlockSettingsDialog
+import com.nothingtube.app.ui.components.PlayerOverlayCustomizerDialog
 import com.nothingtube.app.ui.components.SettingsBackupDialog
 import com.nothingtube.app.ui.components.SettingsCategoryBanner
 import com.nothingtube.app.ui.components.UiCustomizerDialog
 import com.nothingtube.app.ui.components.YouTubeSplashOverlay
 import com.nothingtube.app.ui.components.staggeredEntrance
 import com.nothingtube.app.ui.notifications.NotificationsScreen
+import com.nothingtube.app.ui.settings.SettingsScreen
 import com.nothingtube.app.ui.player.ActiveVideoWebHolder
 import com.nothingtube.app.ui.player.NothingPlayerScreen
 import com.nothingtube.app.ui.theme.NothingColors
@@ -151,24 +154,100 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission()
     ) { }
 
+    private val pipActionReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
+            when (intent?.action) {
+                ACTION_PIP_TOGGLE_PLAY -> onPipTogglePlayCallback?.invoke()
+                ACTION_PIP_REWIND -> onPipSeekByCallback?.invoke(-10f)
+                ACTION_PIP_FORWARD -> onPipSeekByCallback?.invoke(10f)
+            }
+        }
+    }
+
     companion object {
+        private const val ACTION_PIP_TOGGLE_PLAY = "com.nothingtube.app.ACTION_PIP_TOGGLE_PLAY"
+        private const val ACTION_PIP_REWIND = "com.nothingtube.app.ACTION_PIP_REWIND"
+        private const val ACTION_PIP_FORWARD = "com.nothingtube.app.ACTION_PIP_FORWARD"
         @Volatile
         var isVideoPlayingForPip: Boolean = false
+        @Volatile
+        var isPipPlayingNow: Boolean = false
+        @Volatile
+        var pipSourceRect: android.graphics.Rect? = null
+        @Volatile
+        var onPipTogglePlayCallback: (() -> Unit)? = null
+        @Volatile
+        var onPipSeekByCallback: ((Float) -> Unit)? = null
         val isInPipModeFlow = kotlinx.coroutines.flow.MutableStateFlow(false)
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.O)
+    private fun makePipAction(actionName: String, reqCode: Int, iconRes: Int, label: String): android.app.RemoteAction {
+        val i = android.content.Intent(actionName).setPackage(packageName)
+        val pi = android.app.PendingIntent.getBroadcast(
+            this,
+            reqCode,
+            i,
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+        )
+        return android.app.RemoteAction(
+            android.graphics.drawable.Icon.createWithResource(this, iconRes),
+            label,
+            label,
+            pi
+        )
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.O)
+    private fun buildPipParams(isPlaying: Boolean, autoEnter: Boolean): android.app.PictureInPictureParams {
+        val rewAction = makePipAction(ACTION_PIP_REWIND, 700, android.R.drawable.ic_media_rew, "-10 сек")
+        val playAction = makePipAction(
+            ACTION_PIP_TOGGLE_PLAY,
+            701,
+            if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+            if (isPlaying) "Пауза" else "Продолжить"
+        )
+        val fwdAction = makePipAction(ACTION_PIP_FORWARD, 702, android.R.drawable.ic_media_ff, "+10 сек")
+        val builder = android.app.PictureInPictureParams.Builder()
+            .setAspectRatio(android.util.Rational(16, 9))
+            .setActions(listOf(rewAction, playAction, fwdAction))
+        val rect = pipSourceRect
+        if (rect != null && rect.width() > 0 && rect.height() > 0) {
+            builder.setSourceRectHint(rect)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(autoEnter)
+            builder.setSeamlessResizeEnabled(true)
+        }
+        return builder.build()
+    }
+
+    fun syncPipState(canAutoEnter: Boolean, isPlaying: Boolean, sourceRect: android.graphics.Rect? = pipSourceRect) {
+        isVideoPlayingForPip = canAutoEnter
+        isPipPlayingNow = isPlaying
+        pipSourceRect = sourceRect
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                setPictureInPictureParams(buildPipParams(isPlaying, canAutoEnter && AppSettings.pipEnabled.value))
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    fun updatePipActions(isPlaying: Boolean) {
+        syncPipState(isVideoPlayingForPip, isPlaying, pipSourceRect)
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
             AppSettings.pipEnabled.value &&
             isVideoPlayingForPip &&
             !isInPictureInPictureMode
         ) {
             try {
-                val params = android.app.PictureInPictureParams.Builder()
-                    .setAspectRatio(android.util.Rational(16, 9))
-                    .build()
-                enterPictureInPictureMode(params)
+                enterPictureInPictureMode(buildPipParams(isPipPlayingNow || isVideoPlayingForPip, true))
             } catch (_: Throwable) {
             }
         }
@@ -199,7 +278,18 @@ class MainActivity : ComponentActivity() {
                 requestNotifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
+        ContextCompat.registerReceiver(
+            this,
+            pipActionReceiver,
+            android.content.IntentFilter().apply {
+                addAction(ACTION_PIP_TOGGLE_PLAY)
+                addAction(ACTION_PIP_REWIND)
+                addAction(ACTION_PIP_FORWARD)
+            },
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
         AppSettings.init(applicationContext)
+        AppSessionCache.init(applicationContext)
         NothingHaptics.init(applicationContext)
         NothingDpiProxy.init(applicationContext)
         NothingDpiProxy.setAutoVpn(AppSettings.dpiAutoVpn.value)
@@ -219,6 +309,14 @@ class MainActivity : ComponentActivity() {
                 NothingTubeApp()
             }
         }
+    }
+
+    override fun onDestroy() {
+        try {
+            unregisterReceiver(pipActionReceiver)
+        } catch (_: Throwable) {
+        }
+        super.onDestroy()
     }
 }
 
@@ -269,11 +367,13 @@ private fun NothingTubeApp() {
     val antiClickbaitThumbs by AppSettings.antiClickbaitThumbs.collectAsState()
     val antiClickbaitApi by AppSettings.antiClickbaitDeArrowApi.collectAsState()
     val nightAudioEnabled by AppSettings.nightAudioEnabled.collectAsState()
-    var showLaunchSplash by remember { mutableStateOf(true) }
+    var showLaunchSplash by remember { mutableStateOf(!AppSessionCache.hasShownSplash && startupAnimationEnabled) }
+    var splashContentRevealed by remember { mutableStateOf(!showLaunchSplash) }
     var showUiCustomizerDialog by remember { mutableStateOf(false) }
     var showSponsorBlockDialog by remember { mutableStateOf(false) }
     var showDpiDialog by remember { mutableStateOf(false) }
     var showBackupDialog by remember { mutableStateOf(false) }
+    var showPlayerOverlayDialog by remember { mutableStateOf(false) }
     val miniPlayerAlignment = when (miniPlayerCorner) {
         "bottom_start" -> Alignment.BottomStart
         "top_end" -> Alignment.TopEnd
@@ -282,7 +382,7 @@ private fun NothingTubeApp() {
     }
     var showGestureZonesDialog by remember { mutableStateOf(false) }
     var showNotificationsScreen by remember { mutableStateOf(false) }
-    var notificationsList by remember { mutableStateOf(emptyList<NotificationEntry>()) }
+    var notificationsList by remember { mutableStateOf(AppSessionCache.notificationsList) }
     var notificationsLoading by remember { mutableStateOf(false) }
     var notifRefreshNonce by remember { mutableStateOf(0) }
     val unreadNotifCount = remember(notificationsList) { notificationsList.count { it.isUnread } }
@@ -303,8 +403,11 @@ private fun NothingTubeApp() {
     }
     val categories = remember { listOf("РЕКОМЕНДАЦИИ", "ТЕХНО", "МУЗЫКА", "ИГРЫ", "ДИЗАЙН") }
 
-    var selectedTab by remember { mutableStateOf("feed") }
-    var selectedCategory by remember { mutableStateOf("РЕКОМЕНДАЦИИ") }
+    var selectedTab by remember { mutableStateOf(AppSessionCache.selectedTab) }
+    var selectedCategory by remember { mutableStateOf(AppSessionCache.selectedCategory) }
+    LaunchedEffect(selectedTab, selectedCategory) {
+        AppSessionCache.saveNavState(context, selectedTab, selectedCategory)
+    }
     var activeVideo by remember { mutableStateOf<VideoCardItem?>(null) }
     var isPlayerMinimized by remember { mutableStateOf(false) }
     LaunchedEffect(activeVideo?.url) {
@@ -333,20 +436,20 @@ private fun NothingTubeApp() {
     var activeChannelSourceVideo by remember { mutableStateOf<String?>(null) }
     var activeShortsItems by remember { mutableStateOf(emptyList<VideoCardItem>()) }
     var activeShortsIndex by remember { mutableStateOf(0) }
-    var globalShortsItems by remember { mutableStateOf(emptyList<VideoCardItem>()) }
-    var globalShortsNextPage by remember { mutableStateOf<Page?>(null) }
-    var globalShortsQuery by remember { mutableStateOf("#shorts") }
+    var globalShortsItems by remember { mutableStateOf(AppSessionCache.globalShortsItems) }
+    var globalShortsNextPage by remember { mutableStateOf<Page?>(AppSessionCache.globalShortsNextPage) }
+    var globalShortsQuery by remember { mutableStateOf(AppSessionCache.globalShortsQuery) }
     var globalShortsLoading by remember { mutableStateOf(false) }
     var globalShortsLoadingMore by remember { mutableStateOf(false) }
     var globalShortsError by remember { mutableStateOf<String?>(null) }
     var globalShortsSeed by remember { mutableStateOf(0) }
-    var globalShortsGoogleCont by remember { mutableStateOf<String?>(null) }
+    var globalShortsGoogleCont by remember { mutableStateOf<String?>(AppSessionCache.globalShortsGoogleCont) }
     var activeShortsStep by remember { mutableStateOf(1) }
     var activeShortsLoadingMore by remember { mutableStateOf(false) }
-    var extraFeedItems by remember { mutableStateOf(emptyList<VideoCardItem>()) }
+    var extraFeedItems by remember { mutableStateOf(AppSessionCache.extraFeedItems) }
     var extraFeedLoading by remember { mutableStateOf(false) }
-    var extraFeedStep by remember { mutableStateOf(0) }
-    var extraFeedGoogleCont by remember { mutableStateOf<String?>(null) }
+    var extraFeedStep by remember { mutableStateOf(AppSessionCache.extraFeedStep) }
+    var extraFeedGoogleCont by remember { mutableStateOf<String?>(AppSessionCache.extraFeedGoogleCont) }
     var isLoggedIn by remember { mutableStateOf(YouTubeAuthManager.isLoggedIn()) }
     var showLoginScreen by remember { mutableStateOf(false) }
 
@@ -363,11 +466,11 @@ private fun NothingTubeApp() {
     var searchError by remember { mutableStateOf<String?>(null) }
     val searchFocusRequester = remember { FocusRequester() }
 
-    var feedItems by remember { mutableStateOf<List<VideoCardItem>>(emptyList()) }
-    var feedNextPage by remember { mutableStateOf<Page?>(null) }
-    var feedContinuation by remember { mutableStateOf<String?>(null) }
-    var feedQuery by remember { mutableStateOf("") }
-    var feedLoading by remember { mutableStateOf(true) }
+    var feedItems by remember { mutableStateOf<List<VideoCardItem>>(AppSessionCache.feedItems) }
+    var feedNextPage by remember { mutableStateOf<Page?>(AppSessionCache.feedNextPage) }
+    var feedContinuation by remember { mutableStateOf<String?>(AppSessionCache.feedContinuation) }
+    var feedQuery by remember { mutableStateOf(AppSessionCache.feedQuery) }
+    var feedLoading by remember { mutableStateOf(AppSessionCache.feedItems.isEmpty()) }
     var feedLoadingMore by remember { mutableStateOf(false) }
     var feedError by remember { mutableStateOf<String?>(null) }
     var feedRefreshNonce by remember { mutableStateOf(0) }
@@ -379,7 +482,16 @@ private fun NothingTubeApp() {
     var diagRunning by remember { mutableStateOf(false) }
     var logLines by remember { mutableStateOf<List<String>>(emptyList()) }
 
-    val feedListState = rememberLazyListState()
+    val feedListState = rememberLazyListState(
+        initialFirstVisibleItemIndex = AppSessionCache.feedScrollIndex,
+        initialFirstVisibleItemScrollOffset = AppSessionCache.feedScrollOffset
+    )
+    androidx.compose.runtime.DisposableEffect(feedListState) {
+        onDispose {
+            AppSessionCache.feedScrollIndex = feedListState.firstVisibleItemIndex
+            AppSessionCache.feedScrollOffset = feedListState.firstVisibleItemScrollOffset
+        }
+    }
     val searchListState = rememberLazyListState()
     val keyboardController = LocalSoftwareKeyboardController.current
 
@@ -412,7 +524,26 @@ private fun NothingTubeApp() {
         selectedTab = "feed"
     }
 
+    BackHandler(enabled = !isSearchOpen && selectedTab == "feed" && activeVideo == null && activeChannelName == null && activeShortsItems.isEmpty() && !showLoginScreen && !showNotificationsScreen && !showGestureZonesDialog && !showSponsorBlockDialog && !showUiCustomizerDialog && !showDpiDialog && !showBackupDialog && !showPlayerOverlayDialog) {
+        AppSessionCache.feedScrollIndex = feedListState.firstVisibleItemIndex
+        AppSessionCache.feedScrollOffset = feedListState.firstVisibleItemScrollOffset
+        (context as? android.app.Activity)?.moveTaskToBack(true)
+    }
+
     LaunchedEffect(selectedCategory, feedRefreshNonce, isLoggedIn) {
+        if (feedRefreshNonce == 0 &&
+            AppSessionCache.cachedCategory == selectedCategory &&
+            AppSessionCache.cachedLoggedIn == isLoggedIn &&
+            AppSessionCache.feedItems.isNotEmpty()
+        ) {
+            feedItems = AppSessionCache.feedItems
+            feedNextPage = AppSessionCache.feedNextPage
+            feedContinuation = AppSessionCache.feedContinuation
+            feedQuery = AppSessionCache.feedQuery
+            feedLoading = false
+            feedError = null
+            return@LaunchedEffect
+        }
         feedLoading = true
         feedError = null
         feedNextPage = null
@@ -456,6 +587,14 @@ private fun NothingTubeApp() {
             feedError = "${t.javaClass.simpleName}: ${t.message ?: "Нет ответа от YouTube"}"
         } finally {
             feedLoading = false
+            if (feedItems.isNotEmpty()) {
+                AppSessionCache.cachedCategory = selectedCategory
+                AppSessionCache.cachedLoggedIn = isLoggedIn
+                AppSessionCache.feedItems = feedItems
+                AppSessionCache.feedNextPage = feedNextPage
+                AppSessionCache.feedContinuation = feedContinuation
+                AppSessionCache.feedQuery = feedQuery
+            }
             logLines = NetworkClient.getLogs()
         }
     }
@@ -596,9 +735,19 @@ private fun NothingTubeApp() {
     }
 
     LaunchedEffect(isLoggedIn, subscriptions.size, notifRefreshNonce) {
+        if (notifRefreshNonce == 0 &&
+            AppSessionCache.notificationsList.isNotEmpty() &&
+            (System.currentTimeMillis() - AppSessionCache.lastNotifFetchMs) < 5 * 60_000L
+        ) {
+            notificationsList = AppSessionCache.notificationsList
+            return@LaunchedEffect
+        }
         notificationsLoading = true
         try {
-            notificationsList = NotificationsApi.fetchNotifications(context, subscriptions)
+            val loaded = NotificationsApi.fetchNotifications(context, subscriptions)
+            notificationsList = loaded
+            AppSessionCache.notificationsList = loaded
+            AppSessionCache.lastNotifFetchMs = System.currentTimeMillis()
         } catch (_: Throwable) {
         } finally {
             notificationsLoading = false
@@ -615,10 +764,23 @@ private fun NothingTubeApp() {
     }
 
     LaunchedEffect(selectedCategory, feedRefreshNonce, isLoggedIn) {
+        if (feedRefreshNonce == 0 &&
+            AppSessionCache.cachedCategory == selectedCategory &&
+            AppSessionCache.cachedLoggedIn == isLoggedIn &&
+            AppSessionCache.extraFeedItems.isNotEmpty()
+        ) {
+            extraFeedItems = AppSessionCache.extraFeedItems
+            extraFeedStep = AppSessionCache.extraFeedStep
+            extraFeedGoogleCont = AppSessionCache.extraFeedGoogleCont
+            return@LaunchedEffect
+        }
         extraFeedItems = emptyList()
         extraFeedStep = 0
         extraFeedGoogleCont = null
         extraFeedLoading = false
+        AppSessionCache.extraFeedItems = emptyList()
+        AppSessionCache.extraFeedStep = 0
+        AppSessionCache.extraFeedGoogleCont = null
     }
 
     LaunchedEffect(selectedTab, globalShortsSeed) {
@@ -923,8 +1085,24 @@ private fun NothingTubeApp() {
         if (showBackupDialog) {
             SettingsBackupDialog(onDismiss = { showBackupDialog = false })
         }
+        if (showPlayerOverlayDialog) {
+            PlayerOverlayCustomizerDialog(
+                onOpenGestureZones = {
+                    showPlayerOverlayDialog = false
+                    showGestureZonesDialog = true
+                },
+                onDismiss = { showPlayerOverlayDialog = false }
+            )
+        }
         if (showLaunchSplash) {
-            YouTubeSplashOverlay(onFinished = { showLaunchSplash = false })
+            YouTubeSplashOverlay(
+                onRevealContent = { splashContentRevealed = true },
+                onFinished = {
+                    AppSessionCache.hasShownSplash = true
+                    splashContentRevealed = true
+                    showLaunchSplash = false
+                }
+            )
         }
         Column(
             modifier = Modifier
@@ -1213,7 +1391,7 @@ private fun NothingTubeApp() {
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.staggeredEntrance(startupAnimationEnabled && !showLaunchSplash, 0, 28f, 560, if (showLaunchSplash) 0 else 1)
+                        modifier = Modifier.staggeredEntrance(startupAnimationEnabled, 0, 24f, 480, 0, startWhen = splashContentRevealed)
                     ) {
                         DotMatrixPlayEmblem(modifier = Modifier.size(28.dp))
                         Spacer(modifier = Modifier.width(10.dp))
@@ -1318,7 +1496,7 @@ private fun NothingTubeApp() {
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
-                                        .staggeredEntrance(startupAnimationEnabled && !showLaunchSplash, 1, 38f, 620, if (showLaunchSplash) 0 else 1)
+                                        .staggeredEntrance(startupAnimationEnabled, 1, 30f, 500, 0, startWhen = splashContentRevealed)
                                 ) {
                                     if (showQuickNotifs) {
                                         Row(
@@ -1412,7 +1590,7 @@ private fun NothingTubeApp() {
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier
                                     .padding(bottom = 12.dp)
-                                    .staggeredEntrance(startupAnimationEnabled && !showLaunchSplash, 2, 44f, 660, if (showLaunchSplash) 0 else 1)
+                                    .staggeredEntrance(startupAnimationEnabled, 2, 34f, 520, 0, startWhen = splashContentRevealed)
                             ) {
                                 items(categories) { cat ->
                                     NothingPillTag(
@@ -1436,7 +1614,9 @@ private fun NothingTubeApp() {
                             state = feedListState,
                             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 104.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .staggeredEntrance(startupAnimationEnabled, 2, 38f, 540, selectedCategory.hashCode(), startWhen = splashContentRevealed)
                         ) {
                             if (selectedCategory == "ИСТОРИЯ" && watchHistory.isNotEmpty()) {
                                 item {
@@ -1596,7 +1776,9 @@ private fun NothingTubeApp() {
                         LazyColumn(
                             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 104.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .staggeredEntrance(startupAnimationEnabled, 0, 34f, 480, savedFiles.size)
                         ) {
                             if (galleryToast != null) {
                                 item {
@@ -1887,7 +2069,30 @@ private fun NothingTubeApp() {
                     }
 
                     else -> {
-                        LazyColumn(
+                        SettingsScreen(
+                            appVersion = appVersion,
+                            isLoggedIn = isLoggedIn,
+                            onOpenLogin = { showLoginScreen = true },
+                            onLogout = {
+                                YouTubeAuthManager.logout()
+                                isLoggedIn = false
+                                feedRefreshNonce++
+                                logLines = NetworkClient.getLogs()
+                            },
+                            onOpenUiCustomizer = { showUiCustomizerDialog = true },
+                            onOpenSponsorBlock = { showSponsorBlockDialog = true },
+                            onOpenDpiDialog = { showDpiDialog = true },
+                            onOpenGestureZones = { showGestureZonesDialog = true },
+                            onOpenPlayerOverlayCustomizer = { showPlayerOverlayDialog = true },
+                            onOpenBackupDialog = { showBackupDialog = true },
+                            onMiniPlayerDisabled = {
+                                if (isPlayerMinimized) {
+                                    activeVideo = null
+                                    isPlayerMinimized = false
+                                }
+                            }
+                        )
+                        if (false) LazyColumn(
                             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 104.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                             modifier = Modifier.fillMaxSize()
@@ -2704,7 +2909,7 @@ private fun NothingTubeApp() {
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .padding(bottom = if (navBarStyle == "dock") 0.dp else 14.dp)
-                    .staggeredEntrance(startupAnimationEnabled && !showLaunchSplash, 3, 60f, 720, if (showLaunchSplash) 0 else 1)
+                    .staggeredEntrance(startupAnimationEnabled, 3, 48f, 560, 0, startWhen = splashContentRevealed)
             )
         }
     }

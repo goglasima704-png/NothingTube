@@ -59,6 +59,20 @@ object AppSettings {
     private const val KEY_ANTI_CLICKBAIT_TITLES = "feed_anti_clickbait_titles"
     private const val KEY_ANTI_CLICKBAIT_THUMBS = "feed_anti_clickbait_thumbs"
     private const val KEY_ANTI_CLICKBAIT_API = "feed_anti_clickbait_api"
+    private const val KEY_HUD_BTN_SCALE = "hud_btn_scale"
+    private const val KEY_HUD_SHOW_CAPTIONS = "hud_show_captions"
+    private const val KEY_HUD_SHOW_PREV_NEXT = "hud_show_prev_next"
+    private const val KEY_HUD_SHOW_ZOOM = "hud_show_zoom"
+    private const val KEY_HUD_SHOW_MUTE = "hud_show_mute"
+    private const val KEY_HUD_SHOW_CHAPTER = "hud_show_chapter"
+    private const val KEY_HUD_SHOW_ACTIONS = "hud_show_actions"
+    private const val KEY_HUD_ACTIONS_ALIGN = "hud_actions_align"
+    private const val KEY_DTAP_SEEK_ENABLED = "gest_dtap_seek_enabled"
+    private const val KEY_DTAP_SEEK_SEC = "gest_dtap_seek_sec"
+    private const val KEY_HOLD_SPEED_ENABLED = "gest_hold_speed_enabled"
+    private const val KEY_HOLD_SPEED_RATE = "gest_hold_speed_rate"
+    private const val KEY_PINCH_ZOOM_ENABLED = "gest_pinch_zoom_enabled"
+    private const val KEY_DEFAULT_ZOOM_FILL = "player_default_zoom_fill"
 
     val defaultNavTabOrder = listOf("feed", "shorts", "downloads", "profile", "system")
     val defaultSbCategories = setOf("sponsor", "selfpromo")
@@ -217,6 +231,48 @@ object AppSettings {
     private val _antiClickbaitDeArrowApi = MutableStateFlow(true)
     val antiClickbaitDeArrowApi: StateFlow<Boolean> = _antiClickbaitDeArrowApi.asStateFlow()
 
+    private val _hudButtonScale = MutableStateFlow(1.0f)
+    val hudButtonScale: StateFlow<Float> = _hudButtonScale.asStateFlow()
+
+    private val _hudShowCaptions = MutableStateFlow(true)
+    val hudShowCaptions: StateFlow<Boolean> = _hudShowCaptions.asStateFlow()
+
+    private val _hudShowPrevNext = MutableStateFlow(true)
+    val hudShowPrevNext: StateFlow<Boolean> = _hudShowPrevNext.asStateFlow()
+
+    private val _hudShowZoomBtn = MutableStateFlow(true)
+    val hudShowZoomBtn: StateFlow<Boolean> = _hudShowZoomBtn.asStateFlow()
+
+    private val _hudShowMuteBtn = MutableStateFlow(true)
+    val hudShowMuteBtn: StateFlow<Boolean> = _hudShowMuteBtn.asStateFlow()
+
+    private val _hudShowChapter = MutableStateFlow(true)
+    val hudShowChapter: StateFlow<Boolean> = _hudShowChapter.asStateFlow()
+
+    private val _hudShowActionsRow = MutableStateFlow(true)
+    val hudShowActionsRow: StateFlow<Boolean> = _hudShowActionsRow.asStateFlow()
+
+    private val _hudActionsAlign = MutableStateFlow("start")
+    val hudActionsAlign: StateFlow<String> = _hudActionsAlign.asStateFlow()
+
+    private val _doubleTapSeekEnabled = MutableStateFlow(true)
+    val doubleTapSeekEnabled: StateFlow<Boolean> = _doubleTapSeekEnabled.asStateFlow()
+
+    private val _doubleTapSeekSec = MutableStateFlow(10)
+    val doubleTapSeekSec: StateFlow<Int> = _doubleTapSeekSec.asStateFlow()
+
+    private val _holdSpeedEnabled = MutableStateFlow(true)
+    val holdSpeedEnabled: StateFlow<Boolean> = _holdSpeedEnabled.asStateFlow()
+
+    private val _holdSpeedRate = MutableStateFlow(2.0f)
+    val holdSpeedRate: StateFlow<Float> = _holdSpeedRate.asStateFlow()
+
+    private val _pinchZoomEnabled = MutableStateFlow(true)
+    val pinchZoomEnabled: StateFlow<Boolean> = _pinchZoomEnabled.asStateFlow()
+
+    private val _defaultZoomFill = MutableStateFlow(false)
+    val defaultZoomFill: StateFlow<Boolean> = _defaultZoomFill.asStateFlow()
+
     fun init(context: Context) {
         if (prefs == null) {
             val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -285,6 +341,21 @@ object AppSettings {
             _antiClickbaitTitles.value = sp.getBoolean(KEY_ANTI_CLICKBAIT_TITLES, true)
             _antiClickbaitThumbs.value = sp.getBoolean(KEY_ANTI_CLICKBAIT_THUMBS, true)
             _antiClickbaitDeArrowApi.value = sp.getBoolean(KEY_ANTI_CLICKBAIT_API, true)
+            _hudButtonScale.value = sp.getFloat(KEY_HUD_BTN_SCALE, 1.0f).coerceIn(0.75f, 1.35f)
+            _hudShowCaptions.value = sp.getBoolean(KEY_HUD_SHOW_CAPTIONS, true)
+            _hudShowPrevNext.value = sp.getBoolean(KEY_HUD_SHOW_PREV_NEXT, true)
+            _hudShowZoomBtn.value = sp.getBoolean(KEY_HUD_SHOW_ZOOM, true)
+            _hudShowMuteBtn.value = sp.getBoolean(KEY_HUD_SHOW_MUTE, true)
+            _hudShowChapter.value = sp.getBoolean(KEY_HUD_SHOW_CHAPTER, true)
+            _hudShowActionsRow.value = sp.getBoolean(KEY_HUD_SHOW_ACTIONS, true)
+            val savedActAlign = sp.getString(KEY_HUD_ACTIONS_ALIGN, "start") ?: "start"
+            _hudActionsAlign.value = if (savedActAlign in listOf("start", "center", "end")) savedActAlign else "start"
+            _doubleTapSeekEnabled.value = sp.getBoolean(KEY_DTAP_SEEK_ENABLED, true)
+            _doubleTapSeekSec.value = sp.getInt(KEY_DTAP_SEEK_SEC, 10).coerceIn(5, 30)
+            _holdSpeedEnabled.value = sp.getBoolean(KEY_HOLD_SPEED_ENABLED, true)
+            _holdSpeedRate.value = sp.getFloat(KEY_HOLD_SPEED_RATE, 2.0f).coerceIn(1.25f, 3.0f)
+            _pinchZoomEnabled.value = sp.getBoolean(KEY_PINCH_ZOOM_ENABLED, true)
+            _defaultZoomFill.value = sp.getBoolean(KEY_DEFAULT_ZOOM_FILL, false)
         }
     }
 
@@ -439,7 +510,13 @@ object AppSettings {
 
     fun setSbEnabled(enabled: Boolean) {
         _sbEnabled.value = enabled
-        prefs?.edit()?.putBoolean(KEY_SB_ENABLED, enabled)?.apply()
+        val ed = prefs?.edit()?.putBoolean(KEY_SB_ENABLED, enabled)
+        if (enabled && !_autoSkipAds.value) {
+            _autoSkipAds.value = true
+            ed?.putBoolean(KEY_AUTO_SKIP_ADS, true)
+        }
+        ed?.apply()
+        SponsorBlockApi.clearCache()
         NetworkClient.log("SponsorBlock: ${if (enabled) "ВКЛ" else "ВЫКЛ"}")
     }
 
@@ -720,6 +797,20 @@ object AppSettings {
             put(KEY_ANTI_CLICKBAIT_TITLES, _antiClickbaitTitles.value)
             put(KEY_ANTI_CLICKBAIT_THUMBS, _antiClickbaitThumbs.value)
             put(KEY_ANTI_CLICKBAIT_API, _antiClickbaitDeArrowApi.value)
+            put(KEY_HUD_BTN_SCALE, _hudButtonScale.value.toDouble())
+            put(KEY_HUD_SHOW_CAPTIONS, _hudShowCaptions.value)
+            put(KEY_HUD_SHOW_PREV_NEXT, _hudShowPrevNext.value)
+            put(KEY_HUD_SHOW_ZOOM, _hudShowZoomBtn.value)
+            put(KEY_HUD_SHOW_MUTE, _hudShowMuteBtn.value)
+            put(KEY_HUD_SHOW_CHAPTER, _hudShowChapter.value)
+            put(KEY_HUD_SHOW_ACTIONS, _hudShowActionsRow.value)
+            put(KEY_HUD_ACTIONS_ALIGN, _hudActionsAlign.value)
+            put(KEY_DTAP_SEEK_ENABLED, _doubleTapSeekEnabled.value)
+            put(KEY_DTAP_SEEK_SEC, _doubleTapSeekSec.value)
+            put(KEY_HOLD_SPEED_ENABLED, _holdSpeedEnabled.value)
+            put(KEY_HOLD_SPEED_RATE, _holdSpeedRate.value.toDouble())
+            put(KEY_PINCH_ZOOM_ENABLED, _pinchZoomEnabled.value)
+            put(KEY_DEFAULT_ZOOM_FILL, _defaultZoomFill.value)
         }
         val root = JSONObject().apply {
             put("app", "NothingTube")
@@ -802,6 +893,20 @@ object AppSettings {
             if (s.has(KEY_ANTI_CLICKBAIT_TITLES)) { setAntiClickbaitTitles(s.optBoolean(KEY_ANTI_CLICKBAIT_TITLES, true)); count++ }
             if (s.has(KEY_ANTI_CLICKBAIT_THUMBS)) { setAntiClickbaitThumbs(s.optBoolean(KEY_ANTI_CLICKBAIT_THUMBS, true)); count++ }
             if (s.has(KEY_ANTI_CLICKBAIT_API)) { setAntiClickbaitDeArrowApi(s.optBoolean(KEY_ANTI_CLICKBAIT_API, true)); count++ }
+            if (s.has(KEY_HUD_BTN_SCALE)) { setHudButtonScale(s.optDouble(KEY_HUD_BTN_SCALE, 1.0).toFloat()); count++ }
+            if (s.has(KEY_HUD_SHOW_CAPTIONS)) { setHudShowCaptions(s.optBoolean(KEY_HUD_SHOW_CAPTIONS, true)); count++ }
+            if (s.has(KEY_HUD_SHOW_PREV_NEXT)) { setHudShowPrevNext(s.optBoolean(KEY_HUD_SHOW_PREV_NEXT, true)); count++ }
+            if (s.has(KEY_HUD_SHOW_ZOOM)) { setHudShowZoomBtn(s.optBoolean(KEY_HUD_SHOW_ZOOM, true)); count++ }
+            if (s.has(KEY_HUD_SHOW_MUTE)) { setHudShowMuteBtn(s.optBoolean(KEY_HUD_SHOW_MUTE, true)); count++ }
+            if (s.has(KEY_HUD_SHOW_CHAPTER)) { setHudShowChapter(s.optBoolean(KEY_HUD_SHOW_CHAPTER, true)); count++ }
+            if (s.has(KEY_HUD_SHOW_ACTIONS)) { setHudShowActionsRow(s.optBoolean(KEY_HUD_SHOW_ACTIONS, true)); count++ }
+            if (s.has(KEY_HUD_ACTIONS_ALIGN)) { setHudActionsAlign(s.optString(KEY_HUD_ACTIONS_ALIGN, "start")); count++ }
+            if (s.has(KEY_DTAP_SEEK_ENABLED)) { setDoubleTapSeekEnabled(s.optBoolean(KEY_DTAP_SEEK_ENABLED, true)); count++ }
+            if (s.has(KEY_DTAP_SEEK_SEC)) { setDoubleTapSeekSec(s.optInt(KEY_DTAP_SEEK_SEC, 10)); count++ }
+            if (s.has(KEY_HOLD_SPEED_ENABLED)) { setHoldSpeedEnabled(s.optBoolean(KEY_HOLD_SPEED_ENABLED, true)); count++ }
+            if (s.has(KEY_HOLD_SPEED_RATE)) { setHoldSpeedRate(s.optDouble(KEY_HOLD_SPEED_RATE, 2.0).toFloat()); count++ }
+            if (s.has(KEY_PINCH_ZOOM_ENABLED)) { setPinchZoomEnabled(s.optBoolean(KEY_PINCH_ZOOM_ENABLED, true)); count++ }
+            if (s.has(KEY_DEFAULT_ZOOM_FILL)) { setDefaultZoomFill(s.optBoolean(KEY_DEFAULT_ZOOM_FILL, false)); count++ }
 
             if (count == 0) {
                 Result.failure(IllegalArgumentException("В JSON не найдено параметров NothingTube"))
@@ -812,6 +917,97 @@ object AppSettings {
         } catch (t: Throwable) {
             Result.failure(t)
         }
+    }
+
+    fun setHudButtonScale(scale: Float) {
+        val safe = scale.coerceIn(0.75f, 1.35f)
+        _hudButtonScale.value = safe
+        prefs?.edit()?.putFloat(KEY_HUD_BTN_SCALE, safe)?.apply()
+    }
+
+    fun setHudShowCaptions(show: Boolean) {
+        _hudShowCaptions.value = show
+        prefs?.edit()?.putBoolean(KEY_HUD_SHOW_CAPTIONS, show)?.apply()
+    }
+
+    fun setHudShowPrevNext(show: Boolean) {
+        _hudShowPrevNext.value = show
+        prefs?.edit()?.putBoolean(KEY_HUD_SHOW_PREV_NEXT, show)?.apply()
+    }
+
+    fun setHudShowZoomBtn(show: Boolean) {
+        _hudShowZoomBtn.value = show
+        prefs?.edit()?.putBoolean(KEY_HUD_SHOW_ZOOM, show)?.apply()
+    }
+
+    fun setHudShowMuteBtn(show: Boolean) {
+        _hudShowMuteBtn.value = show
+        prefs?.edit()?.putBoolean(KEY_HUD_SHOW_MUTE, show)?.apply()
+    }
+
+    fun setHudShowChapter(show: Boolean) {
+        _hudShowChapter.value = show
+        prefs?.edit()?.putBoolean(KEY_HUD_SHOW_CHAPTER, show)?.apply()
+    }
+
+    fun setHudShowActionsRow(show: Boolean) {
+        _hudShowActionsRow.value = show
+        prefs?.edit()?.putBoolean(KEY_HUD_SHOW_ACTIONS, show)?.apply()
+    }
+
+    fun setHudActionsAlign(align: String) {
+        val safe = if (align in listOf("start", "center", "end")) align else "start"
+        _hudActionsAlign.value = safe
+        prefs?.edit()?.putString(KEY_HUD_ACTIONS_ALIGN, safe)?.apply()
+    }
+
+    fun setDoubleTapSeekEnabled(enabled: Boolean) {
+        _doubleTapSeekEnabled.value = enabled
+        prefs?.edit()?.putBoolean(KEY_DTAP_SEEK_ENABLED, enabled)?.apply()
+    }
+
+    fun setDoubleTapSeekSec(sec: Int) {
+        val safe = sec.coerceIn(5, 30)
+        _doubleTapSeekSec.value = safe
+        prefs?.edit()?.putInt(KEY_DTAP_SEEK_SEC, safe)?.apply()
+    }
+
+    fun setHoldSpeedEnabled(enabled: Boolean) {
+        _holdSpeedEnabled.value = enabled
+        prefs?.edit()?.putBoolean(KEY_HOLD_SPEED_ENABLED, enabled)?.apply()
+    }
+
+    fun setHoldSpeedRate(rate: Float) {
+        val safe = rate.coerceIn(1.25f, 3.0f)
+        _holdSpeedRate.value = safe
+        prefs?.edit()?.putFloat(KEY_HOLD_SPEED_RATE, safe)?.apply()
+    }
+
+    fun setPinchZoomEnabled(enabled: Boolean) {
+        _pinchZoomEnabled.value = enabled
+        prefs?.edit()?.putBoolean(KEY_PINCH_ZOOM_ENABLED, enabled)?.apply()
+    }
+
+    fun setDefaultZoomFill(enabled: Boolean) {
+        _defaultZoomFill.value = enabled
+        prefs?.edit()?.putBoolean(KEY_DEFAULT_ZOOM_FILL, enabled)?.apply()
+    }
+
+    fun resetPlayerOverlaySettings() {
+        setHudButtonScale(1.0f)
+        setHudShowCaptions(true)
+        setHudShowPrevNext(true)
+        setHudShowZoomBtn(true)
+        setHudShowMuteBtn(true)
+        setHudShowChapter(true)
+        setHudShowActionsRow(true)
+        setHudActionsAlign("start")
+        setDoubleTapSeekEnabled(true)
+        setDoubleTapSeekSec(10)
+        setHoldSpeedEnabled(true)
+        setHoldSpeedRate(2.0f)
+        setPinchZoomEnabled(true)
+        setDefaultZoomFill(false)
     }
 
     fun resetGestureSettings() {

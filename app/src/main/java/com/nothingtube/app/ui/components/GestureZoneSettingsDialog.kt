@@ -75,6 +75,7 @@ fun GestureZoneSettingsDialog(onDismiss: () -> Unit) {
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 20.dp)
+                .staggeredEntrance(true, 0, 26f, 340)
         ) {
             Column(
                 modifier = Modifier

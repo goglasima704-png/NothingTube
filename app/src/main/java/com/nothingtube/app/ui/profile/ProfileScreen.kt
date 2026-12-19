@@ -1,9 +1,17 @@
 package com.nothingtube.app.ui.profile
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -178,17 +186,31 @@ fun ProfileScreen(
     val totalHistoryCount = combinedHistory.size
     val totalLikedDisplay = maxOf(likedCount, likedList.size)
 
-    if (profileSection == "watch_later" || profileSection == "liked") {
+    val profileAnim by com.nothingtube.app.data.AppSettings.startupAnimationEnabled.collectAsState()
+    AnimatedContent(
+        targetState = profileSection,
+        transitionSpec = {
+            val glide = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+            val forward = targetState != "overview"
+            if (forward) {
+                (slideInHorizontally(tween(240, easing = glide)) { it / 5 } + fadeIn(tween(190)))
+                    .togetherWith(slideOutHorizontally(tween(180, easing = glide)) { -it / 7 } + fadeOut(tween(140)))
+            } else {
+                (slideInHorizontally(tween(240, easing = glide)) { -it / 5 } + fadeIn(tween(190)))
+                    .togetherWith(slideOutHorizontally(tween(180, easing = glide)) { it / 7 } + fadeOut(tween(140)))
+            }
+        },
+        label = "profileSectionTransition",
+        modifier = Modifier.fillMaxSize()
+    ) { activeSection ->
+    if (activeSection == "watch_later" || activeSection == "liked") {
         ProfilePlaylistSectionFromManager(
-            section = profileSection,
+            section = activeSection,
             progressMap = progressMap,
             onBack = { profileSection = "overview" },
             onSelectVideo = onSelectVideo
         )
-        return
-    }
-
-    if (profileSection == "history") {
+    } else if (activeSection == "history") {
         BackHandler { profileSection = "overview" }
         Column(modifier = Modifier.fillMaxSize()) {
             Row(
@@ -306,17 +328,12 @@ fun ProfileScreen(
                 }
             }
         }
-        return
-    }
-
-    val profileAnim by com.nothingtube.app.data.AppSettings.startupAnimationEnabled.collectAsState()
+    } else {
     // Основной экран Профиля: Шапка -> История (горизонтально) -> Плейлисты -> Подписки -> Загрузки
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
-        modifier = Modifier
-            .fillMaxSize()
-            .staggeredEntrance(profileAnim, 0, 46f, 620)
+        modifier = Modifier.fillMaxSize()
     ) {
         // 1. Аккуратная карточка профиля в стиле YouTube + Nothing OS
         item {
@@ -327,6 +344,7 @@ fun ProfileScreen(
                 border = BorderStroke(1.dp, NothingColors.Border),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .staggeredEntrance(profileAnim, 0, 26f, 400)
                     .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
             ) {
                 Column(
@@ -492,7 +510,7 @@ fun ProfileScreen(
 
         // 2. История просмотров — горизонтальная лента как в оригинальном YouTube
         item {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.fillMaxWidth().staggeredEntrance(profileAnim, 1, 30f, 430)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -597,16 +615,18 @@ fun ProfileScreen(
 
         // 3. Плейлисты: Смотреть позже + Понравившиеся
         item {
+            Box(modifier = Modifier.fillMaxWidth().staggeredEntrance(profileAnim, 2, 32f, 460)) {
             ProfilePlaylistsShelfFromManager(
                 onOpenWatchLater = { profileSection = "watch_later" },
                 onOpenLiked = { profileSection = "liked" }
             )
+            }
         }
 
         // 4. Подписки
         if (subscriptions.isNotEmpty()) {
             item {
-                Column(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.fillMaxWidth().staggeredEntrance(profileAnim, 3, 34f, 480)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -670,6 +690,7 @@ fun ProfileScreen(
                 border = BorderStroke(1.dp, NothingColors.Border),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .staggeredEntrance(profileAnim, 4, 36f, 500)
                     .clip(RoundedCornerShape(18.dp))
                     .clickable(onClick = onOpenDownloads)
             ) {
@@ -717,6 +738,8 @@ fun ProfileScreen(
                 }
             }
         }
+    }
+    }
     }
 }
 

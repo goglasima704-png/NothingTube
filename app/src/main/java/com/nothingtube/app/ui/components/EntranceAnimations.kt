@@ -39,23 +39,28 @@ import com.nothingtube.app.ui.theme.NothingColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val SmoothGlideOut = CubicBezierEasing(0.12f, 1f, 0.22f, 1f)
+private val SmoothGlideOut = CubicBezierEasing(0.14f, 1f, 0.24f, 1f)
 
 fun Modifier.staggeredEntrance(
     enabled: Boolean,
     orderIndex: Int = 0,
-    offsetYDp: Float = 44f,
-    durationMs: Int = 640,
-    replayKey: Int = 0
+    offsetYDp: Float = 36f,
+    durationMs: Int = 520,
+    replayKey: Int = 0,
+    startWhen: Boolean = true
 ): Modifier = composed {
     if (!enabled) return@composed this
     val progress = remember(replayKey) { Animatable(0f) }
     val offsetPx = with(LocalDensity.current) { offsetYDp.dp.toPx() }
 
-    LaunchedEffect(replayKey, enabled) {
+    LaunchedEffect(replayKey, enabled, startWhen) {
+        if (!startWhen) {
+            progress.snapTo(0f)
+            return@LaunchedEffect
+        }
         progress.snapTo(0f)
         if (orderIndex > 0) {
-            delay(orderIndex * 75L)
+            delay(orderIndex * 60L)
         }
         progress.animateTo(
             targetValue = 1f,
@@ -75,26 +80,28 @@ fun Modifier.staggeredEntrance(
 
 @Composable
 fun YouTubeSplashOverlay(
+    onRevealContent: () -> Unit = {},
     onFinished: () -> Unit
 ) {
-    val logoScale = remember { Animatable(0.72f) }
+    val logoScale = remember { Animatable(0.76f) }
     val logoAlpha = remember { Animatable(0f) }
     val barProgress = remember { Animatable(0f) }
     val overlayAlpha = remember { Animatable(1f) }
 
     LaunchedEffect(Unit) {
         launch {
-            logoAlpha.animateTo(1f, tween(340, easing = SmoothGlideOut))
+            logoAlpha.animateTo(1f, tween(260, easing = SmoothGlideOut))
         }
         launch {
-            logoScale.animateTo(1f, spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessLow))
+            logoScale.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow))
         }
         launch {
-            delay(140L)
-            barProgress.animateTo(1f, tween(760, easing = SmoothGlideOut))
+            delay(80L)
+            barProgress.animateTo(1f, tween(520, easing = SmoothGlideOut))
         }
-        delay(920L)
-        overlayAlpha.animateTo(0f, tween(320, easing = SmoothGlideOut))
+        delay(620L)
+        onRevealContent()
+        overlayAlpha.animateTo(0f, tween(280, easing = SmoothGlideOut))
         onFinished()
     }
 

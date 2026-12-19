@@ -6,6 +6,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -33,10 +34,15 @@ object NetworkClient {
     }
 
     val okHttpClient: OkHttpClient by lazy {
+        val dispatcher = Dispatcher().apply {
+            maxRequests = 64
+            maxRequestsPerHost = 16
+        }
         OkHttpClient.Builder()
+            .dispatcher(dispatcher)
             .dns(ipv4FirstDns)
             .proxySelector(NothingDpiProxy.dynamicProxySelector)
-            .connectionPool(ConnectionPool(12, 5, TimeUnit.MINUTES))
+            .connectionPool(ConnectionPool(20, 5, TimeUnit.MINUTES))
             .connectTimeout(7, TimeUnit.SECONDS)
             .readTimeout(12, TimeUnit.SECONDS)
             .writeTimeout(12, TimeUnit.SECONDS)
@@ -67,8 +73,8 @@ object NetworkClient {
     val probeHttpClient: OkHttpClient by lazy {
         okHttpClient.newBuilder()
             .connectTimeout(4, TimeUnit.SECONDS)
-            .readTimeout(5, TimeUnit.SECONDS)
-            .callTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
+            .callTimeout(8, TimeUnit.SECONDS)
             .build()
     }
 
@@ -76,7 +82,7 @@ object NetworkClient {
         synchronized(logBuffer) {
             val ts = timeFmt.format(Date())
             logBuffer.addFirst("[$ts] $message")
-            while (logBuffer.size > 25) {
+            while (logBuffer.size > 30) {
                 logBuffer.removeLast()
             }
         }
@@ -88,7 +94,8 @@ object NetworkClient {
         val targets = listOf(
             "youtube.com" to "https://www.youtube.com/generate_204",
             "youtubei API" to "https://youtubei.googleapis.com/generate_204",
-            "обложки ytimg" to "https://i.ytimg.com/generate_204"
+            "обложки ytimg" to "https://i.ytimg.com/generate_204",
+            "SponsorBlock" to "https://sponsor.ajay.app/api/status"
         )
         coroutineScope {
             targets.map { (label, url) ->
