@@ -60,7 +60,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
 import com.nothingtube.app.data.AppSettings
+import com.nothingtube.app.data.AppUpdater
 import com.nothingtube.app.data.DisplayRefreshManager
 import com.nothingtube.app.data.NetworkClient
 import com.nothingtube.app.data.NothingDpiProxy
@@ -84,8 +86,10 @@ fun SettingsScreen(
     onOpenBackupDialog: () -> Unit,
     onMiniPlayerDisabled: () -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var section by remember { mutableStateOf("home") }
+    val updaterState by AppUpdater.state.collectAsState()
 
     val themeMode by AppSettings.themeMode.collectAsState()
     val targetFps by AppSettings.targetFps.collectAsState()
@@ -238,9 +242,15 @@ fun SettingsScreen(
                     SettingsHubCard(
                         icon = Icons.Rounded.Backup,
                         accent = NothingColors.TextSecondary,
-                        title = "Аккаунт, бэкап и система",
-                        subtitle = if (isLoggedIn) "Google подключён • JSON-бэкап и диагностика" else "Вход в Google • JSON-бэкап и диагностика",
-                        badge = if (isLoggedIn) "GOOGLE" else "ГОСТЬ",
+                        title = "Аккаунт, обновления и система",
+                        subtitle = if (updaterState.availableRelease != null) {
+                            "Доступно обновление ${updaterState.availableRelease!!.tagName} • Бэкап и диагностика"
+                        } else if (isLoggedIn) {
+                            "Google подключён • Обновления, бэкап и диагностика"
+                        } else {
+                            "Вход в Google • Обновления, бэкап и диагностика"
+                        },
+                        badge = updaterState.availableRelease?.tagName?.uppercase() ?: if (isLoggedIn) "GOOGLE" else "ГОСТЬ",
                         orderIndex = 5,
                         animEnabled = startupAnim,
                         onClick = {
@@ -632,6 +642,38 @@ fun SettingsScreen(
                         }
 
                         else -> {
+                            item {
+                                SettingsCardBox(
+                                    borderColor = if (updaterState.availableRelease != null) NothingColors.Red else NothingColors.Border
+                                ) {
+                                    val hasUpd = updaterState.availableRelease != null
+                                    val sub = when {
+                                        updaterState.isChecking -> "Проверка новой версии на GitHub..."
+                                        updaterState.errorMessage != null -> updaterState.errorMessage!!
+                                        hasUpd -> "Вышла версия ${updaterState.availableRelease!!.tagName} — нажми для установки"
+                                        !updaterState.statusMessage.isNullOrBlank() -> updaterState.statusMessage!!
+                                        else -> "Текущая версия v$appVersion • Автообновление через GitHub Releases"
+                                    }
+                                    SettingsActionTile(
+                                        title = "Обновления NothingTube",
+                                        subtitle = sub,
+                                        buttonText = when {
+                                            updaterState.isChecking -> "..."
+                                            hasUpd -> "ОБНОВИТЬ"
+                                            else -> "ПРОВЕРИТЬ"
+                                        },
+                                        accent = hasUpd,
+                                        onClick = {
+                                            NothingHaptics.tap()
+                                            if (hasUpd) {
+                                                AppUpdater.openUpdateDialog()
+                                            } else {
+                                                AppUpdater.checkForUpdates(context, manual = true)
+                                            }
+                                        }
+                                    )
+                                }
+                            }
                             item {
                                 SettingsCardBox {
                                     SettingsActionTile(

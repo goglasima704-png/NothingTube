@@ -11,8 +11,8 @@ android {
         applicationId = "com.nothingtube.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 55
-        versionName = "1.55"
+        versionCode = 56
+        versionName = "1.56"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -20,8 +20,22 @@ android {
         }
     }
 
+    val ksPath = System.getenv("NOTHINGTUBE_KEYSTORE_PATH")
+    val ksFile = if (!ksPath.isNullOrBlank()) file(ksPath) else null
+    if (ksFile != null && ksFile.exists()) {
+        signingConfigs {
+            create("release") {
+                storeFile = ksFile
+                storePassword = System.getenv("NOTHINGTUBE_STORE_PASSWORD") ?: ""
+                keyAlias = System.getenv("NOTHINGTUBE_KEY_ALIAS") ?: ""
+                keyPassword = System.getenv("NOTHINGTUBE_KEY_PASSWORD") ?: ""
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

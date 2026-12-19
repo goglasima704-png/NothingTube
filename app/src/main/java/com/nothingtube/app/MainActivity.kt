@@ -99,6 +99,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import com.nothingtube.app.data.AppSessionCache
 import com.nothingtube.app.data.AppSettings
+import com.nothingtube.app.data.AppUpdater
 import com.nothingtube.app.data.DisplayRefreshManager
 import com.nothingtube.app.data.NothingHaptics
 import com.nothingtube.app.data.GoogleSyncApi
@@ -134,6 +135,7 @@ import com.nothingtube.app.data.NothingDpiProxy
 import com.nothingtube.app.ui.components.DpiBypassSettingsDialog
 import com.nothingtube.app.ui.components.SponsorBlockSettingsDialog
 import com.nothingtube.app.ui.components.PlayerOverlayCustomizerDialog
+import com.nothingtube.app.ui.components.UpdateDialog
 import com.nothingtube.app.ui.components.SettingsBackupDialog
 import com.nothingtube.app.ui.components.SettingsCategoryBanner
 import com.nothingtube.app.ui.components.UiCustomizerDialog
@@ -414,6 +416,11 @@ private fun NothingTubeApp() {
     var showDpiDialog by remember { mutableStateOf(false) }
     var showBackupDialog by remember { mutableStateOf(false) }
     var showPlayerOverlayDialog by remember { mutableStateOf(false) }
+    val updaterState by AppUpdater.state.collectAsState()
+    LaunchedEffect(Unit) {
+        delay(2_200L)
+        AppUpdater.checkForUpdates(context, manual = false)
+    }
     val miniPlayerAlignment = when (miniPlayerCorner) {
         "bottom_start" -> Alignment.BottomStart
         "top_end" -> Alignment.TopEnd
@@ -1141,6 +1148,9 @@ private fun NothingTubeApp() {
                 },
                 onDismiss = { showPlayerOverlayDialog = false }
             )
+        }
+        if (updaterState.showDialog && updaterState.availableRelease != null) {
+            UpdateDialog(onDismiss = { AppUpdater.dismissDialog() })
         }
         if (showLaunchSplash) {
             YouTubeSplashOverlay(

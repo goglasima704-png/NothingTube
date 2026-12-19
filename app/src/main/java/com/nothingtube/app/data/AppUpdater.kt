@@ -1,0 +1,426 @@
+package com.nothingtube.app.data
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Request
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.util.Locale
+
+data class UpdateReleaseInfo(
+    val tagName: String,
+    val title: String,
+    val changelog: String,
+    val apkUrl: String?,
+    val apkName: String?,
+    val apkSizeBytes: Long,
+    val htmlUrl: String,
+    val publishedAt: String
+)
+
+data class UpdaterUiState(
+    val isChecking: Boolean = false,
+    val availableRelease: UpdateReleaseInfo? = null,
+    val showDialog: Boolean = false,
+    val isDownloading: Boolean = false,
+    val downloadProgress: Float = 0f,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val downloadedApkPath: String? = null,
+    val statusMessage: String? = null,
+    val errorMessage: String? = null,
+    val needsInstallPermission: Boolean = false
+)
+
+object AppUpdater {
+    private const val REPO_OWNER = "goglasima704-png"
+    private const val REPO_NAME = "NothingTube"
+    private const val LATEST_API_URL = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/latest"
+    private const val PREFS_NAME = "nothingtube_updater_v1"
+    private const val KEY_LAST_CHECK_MS = "last_check_ms"
+    private const val KEY_SKIPPED_TAG = "skipped_tag"
+    private const val AUTO_CHECK_INTERVAL_MS = 4L * 60L * 60L * 1000L
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile private var activeCall: Call? = null
+    @Volatile private var downloadJob: Job? = null
+
+    private val _state = MutableStateFlow(UpdaterUiState())
+    val state: StateFlow<UpdaterUiState> = _state.asStateFlow()
+
+    fun getCurrentVersionName(context: Context): String {
+        return try {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.56"
+        } catch (_: Throwable) {
+            "1.56"
+        }
+    }
+
+    fun openUpdateDialog() {
+        if (_state.value.availableRelease != null) {
+            _state.value = _state.value.copy(showDialog = true, errorMessage = null)
+        }
+    }
+
+    fun dismissDialog() {
+        _state.value = _state.value.copy(showDialog = false, needsInstallPermission = false)
+    }
+
+    fun skipCurrentRelease(context: Context) {
+        val tag = _state.value.availableRelease?.tagName ?: return
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_SKIPPED_TAG, tag)
+            .apply()
+        _state.value = _state.value.copy(showDialog = false)
+    }
+
+    fun cancelDownload() {
+        try {
+            activeCall?.cancel()
+        } catch (_: Throwable) {
+        }
+        activeCall = null
+        downloadJob?.cancel()
+        downloadJob = null
+        _state.value = _state.value.copy(
+            isDownloading = false,
+            downloadProgress = 0f,
+            downloadedBytes = 0L,
+            statusMessage = "Загрузка отменена"
+        )
+    }
+
+    fun checkForUpdates(context: Context, manual: Boolean) {
+        if (_state.value.isChecking || _state.value.isDownloading) return
+        val appCtx = context.applicationContext
+        val sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        if (!manual) {
+            val last = sp.getLong(KEY_LAST_CHECK_MS, 0L)
+            if (now - last < AUTO_CHECK_INTERVAL_MS && _state.value.availableRelease == null) {
+                return
+            }
+        }
+
+        _state.value = _state.value.copy(
+            isChecking = true,
+            errorMessage = null,
+            statusMessage = if (manual) "Проверка обновлений на GitHub..." else _state.value.statusMessage
+        )
+
+        scope.launch {
+            try {
+                val currentVer = getCurrentVersionName(appCtx)
+                val release = fetchLatestRelease()
+                sp.edit().putLong(KEY_LAST_CHECK_MS, System.currentTimeMillis()).apply()
+
+                if (release == null) {
+                    _state.value = _state.value.copy(
+                        isChecking = false,
+                        statusMessage = if (manual) "На GitHub пока нет опубликованных релизов" else null
+                    )
+                    return@launch
+                }
+
+                val isNewer = compareVersions(release.tagName, currentVer) > 0
+                if (isNewer) {
+                    val skippedTag = sp.getString(KEY_SKIPPED_TAG, null)
+                    val cachedApk = findCachedApk(appCtx, release.tagName)
+                    val shouldOpen = manual || skippedTag != release.tagName
+                    NetworkClient.log("Найдено обновление: ${release.tagName} (текущая v$currentVer)")
+                    _state.value = _state.value.copy(
+                        isChecking = false,
+                        availableRelease = release,
+                        showDialog = shouldOpen,
+                        downloadedApkPath = cachedApk?.absolutePath,
+                        statusMessage = "Доступна версия ${release.tagName}",
+                        errorMessage = null
+                    )
+                } else {
+                    _state.value = _state.value.copy(
+                        isChecking = false,
+                        availableRelease = null,
+                        showDialog = false,
+                        statusMessage = if (manual) "Установлена последняя версия (v$currentVer)" else null,
+                        errorMessage = null
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                NetworkClient.log("Проверка обновлений: ${t.javaClass.simpleName}")
+                _state.value = _state.value.copy(
+                    isChecking = false,
+                    errorMessage = if (manual) "Не удалось проверить обновления: ${t.message ?: t.javaClass.simpleName}" else null,
+                    statusMessage = if (manual) null else _state.value.statusMessage
+                )
+            }
+        }
+    }
+
+    fun startDownloadAndInstall(context: Context) {
+        val release = _state.value.availableRelease ?: return
+        val apkUrl = release.apkUrl
+        if (apkUrl.isNullOrBlank()) {
+            openReleasePage(context, release.htmlUrl)
+            return
+        }
+        if (_state.value.isDownloading) return
+
+        val appCtx = context.applicationContext
+        val existing = findCachedApk(appCtx, release.tagName)
+        if (existing != null && (release.apkSizeBytes <= 0L || existing.length() == release.apkSizeBytes)) {
+            _state.value = _state.value.copy(downloadedApkPath = existing.absolutePath)
+            triggerInstall(context, existing)
+            return
+        }
+
+        _state.value = _state.value.copy(
+            isDownloading = true,
+            downloadProgress = 0f,
+            downloadedBytes = 0L,
+            totalBytes = release.apkSizeBytes,
+            errorMessage = null,
+            needsInstallPermission = false,
+            statusMessage = "Скачивание ${release.tagName}..."
+        )
+
+        downloadJob = scope.launch {
+            val dir = File(appCtx.cacheDir, "updates").apply { if (!exists()) mkdirs() }
+            dir.listFiles()?.forEach { old ->
+                if (old.isFile) old.delete()
+            }
+            val safeTag = release.tagName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            val partFile = File(dir, "NothingTube_$safeTag.apk.part")
+            val finalFile = File(dir, "NothingTube_$safeTag.apk")
+
+            try {
+                val req = Request.Builder()
+                    .url(apkUrl)
+                    .header("User-Agent", "NothingTube-Updater")
+                    .header("Accept", "application/octet-stream")
+                    .get()
+                    .build()
+                val call = NetworkClient.streamingHttpClient.newCall(req)
+                activeCall = call
+
+                call.execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        throw IllegalStateException("HTTP ${resp.code}")
+                    }
+                    val body = resp.body ?: throw IllegalStateException("Пустой ответ сервера")
+                    val total = body.contentLength().takeIf { it > 0L } ?: release.apkSizeBytes
+                    val buf = ByteArray(32 * 1024)
+                    var done = 0L
+                    var lastEmitMs = 0L
+
+                    body.byteStream().use { input ->
+                        FileOutputStream(partFile).use { output ->
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n <= 0) break
+                                output.write(buf, 0, n)
+                                done += n
+                                val now = System.currentTimeMillis()
+                                if (now - lastEmitMs >= 100L || (total > 0L && done >= total)) {
+                                    lastEmitMs = now
+                                    val prog = if (total > 0L) (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                                    _state.value = _state.value.copy(
+                                        downloadProgress = prog,
+                                        downloadedBytes = done,
+                                        totalBytes = total
+                                    )
+                                }
+                            }
+                            output.flush()
+                        }
+                    }
+                }
+                activeCall = null
+                if (partFile.length() < 100_000L) {
+                    partFile.delete()
+                    throw IllegalStateException("Файл обновления повреждён")
+                }
+                if (!partFile.renameTo(finalFile)) {
+                    partFile.copyTo(finalFile, overwrite = true)
+                    partFile.delete()
+                }
+                _state.value = _state.value.copy(
+                    isDownloading = false,
+                    downloadProgress = 1f,
+                    downloadedApkPath = finalFile.absolutePath,
+                    statusMessage = "Обновление скачано"
+                )
+                NetworkClient.log("APK обновления скачан: ${finalFile.name}")
+                withContext(Dispatchers.Main) {
+                    triggerInstall(context, finalFile)
+                }
+            } catch (ce: CancellationException) {
+                partFile.delete()
+                throw ce
+            } catch (t: Throwable) {
+                partFile.delete()
+                activeCall = null
+                NetworkClient.log("Ошибка скачивания обновления: ${t.message}")
+                _state.value = _state.value.copy(
+                    isDownloading = false,
+                    errorMessage = "Ошибка загрузки: ${t.message ?: t.javaClass.simpleName}"
+                )
+            }
+        }
+    }
+
+    fun installDownloadedApk(context: Context) {
+        val path = _state.value.downloadedApkPath ?: return
+        val file = File(path)
+        if (file.exists()) {
+            triggerInstall(context, file)
+        } else {
+            _state.value = _state.value.copy(downloadedApkPath = null)
+            startDownloadAndInstall(context)
+        }
+    }
+
+    fun openReleasePage(context: Context, url: String) {
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun triggerInstall(context: Context, apkFile: File) {
+        try {
+            if (!context.packageManager.canRequestPackageInstalls()) {
+                _state.value = _state.value.copy(
+                    needsInstallPermission = true,
+                    statusMessage = "Разреши установку для NothingTube и вернись обратно"
+                )
+                val permIntent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${context.packageName}")
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(permIntent)
+                return
+            }
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                apkFile
+            )
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            _state.value = _state.value.copy(needsInstallPermission = false)
+            context.startActivity(installIntent)
+        } catch (t: Throwable) {
+            _state.value = _state.value.copy(
+                errorMessage = "Не удалось открыть установщик: ${t.message ?: t.javaClass.simpleName}"
+            )
+        }
+    }
+
+    private fun findCachedApk(context: Context, tagName: String): File? {
+        val safeTag = tagName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val f = File(File(context.cacheDir, "updates"), "NothingTube_$safeTag.apk")
+        return if (f.exists() && f.length() > 100_000L) f else null
+    }
+
+    private fun fetchLatestRelease(): UpdateReleaseInfo? {
+        val req = Request.Builder()
+            .url(LATEST_API_URL)
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "NothingTube-Android")
+            .get()
+            .build()
+        NetworkClient.okHttpClient.newCall(req).execute().use { resp ->
+            if (resp.code == 404) return null
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful || !raw.startsWith("{")) {
+                throw IllegalStateException("GitHub API HTTP ${resp.code}")
+            }
+            val json = JSONObject(raw)
+            if (json.optBoolean("draft", false)) return null
+            val tag = json.optString("tag_name", "").trim()
+            if (tag.isBlank()) return null
+            val name = json.optString("name", "").trim().ifBlank { "NothingTube $tag" }
+            val body = json.optString("body", "").trim()
+            val htmlUrl = json.optString("html_url", "https://github.com/$REPO_OWNER/$REPO_NAME/releases").trim()
+            val publishedAt = json.optString("published_at", "").take(10)
+
+            var apkUrl: String? = null
+            var apkName: String? = null
+            var apkSize = 0L
+            val assets = json.optJSONArray("assets")
+            if (assets != null) {
+                for (i in 0 until assets.length()) {
+                    val a = assets.optJSONObject(i) ?: continue
+                    val aName = a.optString("name", "").trim()
+                    val dlUrl = a.optString("browser_download_url", "").trim()
+                    if (aName.endsWith(".apk", ignoreCase = true) && dlUrl.startsWith("http")) {
+                        apkUrl = dlUrl
+                        apkName = aName
+                        apkSize = a.optLong("size", 0L)
+                        break
+                    }
+                }
+            }
+            return UpdateReleaseInfo(
+                tagName = tag,
+                title = name,
+                changelog = body,
+                apkUrl = apkUrl,
+                apkName = apkName,
+                apkSizeBytes = apkSize,
+                htmlUrl = htmlUrl,
+                publishedAt = publishedAt
+            )
+        }
+    }
+
+    fun compareVersions(remoteTag: String, currentVersion: String): Int {
+        val rParts = parseVersionParts(remoteTag)
+        val cParts = parseVersionParts(currentVersion)
+        val len = maxOf(rParts.size, cParts.size)
+        for (i in 0 until len) {
+            val rv = rParts.getOrElse(i) { 0 }
+            val cv = cParts.getOrElse(i) { 0 }
+            if (rv != cv) return rv.compareTo(cv)
+        }
+        return 0
+    }
+
+    private fun parseVersionParts(raw: String): List<Int> {
+        val clean = raw.trim().removePrefix("v").removePrefix("V").substringBefore("-")
+        return clean.split(".").mapNotNull { seg ->
+            seg.takeWhile { it.isDigit() }.toIntOrNull()
+        }
+    }
+
+    fun formatMb(bytes: Long): String {
+        if (bytes <= 0L) return ""
+        return String.format(Locale.US, "%.1f МБ", bytes / (1024.0 * 1024.0))
+    }
+}
