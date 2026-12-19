@@ -1280,8 +1280,6 @@ private fun NothingTubeApp() {
                     }
                 }
                 }
-
-                }
                 }
 
                 LaunchedEffect(hiddenNavTabs) {
