@@ -130,6 +130,34 @@ object NetworkClient {
         }
     }
 
+    @Volatile private var prewarmStarted = false
+
+    fun prewarmConnectionsAsync() {
+        if (prewarmStarted) return
+        prewarmStarted = true
+        val targets = listOf(
+            "https://www.youtube.com/generate_204",
+            "https://m.youtube.com/generate_204",
+            "https://i.ytimg.com/generate_204"
+        )
+        targets.forEach { target ->
+            try {
+                okHttpClient.dispatcher.executorService.execute {
+                    try {
+                        val req = okhttp3.Request.Builder()
+                            .url(target)
+                            .header("User-Agent", USER_AGENT)
+                            .get()
+                            .build()
+                        okHttpClient.newCall(req).execute().close()
+                    } catch (_: Throwable) {
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     suspend fun runDiagnostics(): List<String> = withContext(Dispatchers.IO) {
         val targets = listOf(
             "youtube.com" to "https://www.youtube.com/generate_204",

@@ -379,6 +379,7 @@ class MainActivity : ComponentActivity() {
         AppUpdater.cleanupOldApks(applicationContext)
         com.nothingtube.app.data.UsageStatsManager.init(applicationContext)
         com.nothingtube.app.data.DevModeManager.init(applicationContext)
+        com.nothingtube.app.data.NetworkClient.prewarmConnectionsAsync()
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)

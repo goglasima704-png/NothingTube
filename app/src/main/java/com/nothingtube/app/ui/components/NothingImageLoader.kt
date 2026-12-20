@@ -73,4 +73,25 @@ object NothingImageLoader {
         } catch (_: Throwable) {
         }
     }
+
+    fun prefetchThumbnails(context: Context, urls: List<String>, portrait: Boolean = false) {
+        try {
+            val appCtx = context.applicationContext
+            val loader = Coil.imageLoader(appCtx)
+            val w = 720
+            val h = if (portrait) 1280 else 405
+            urls.distinct().forEach { url ->
+                if (url.isNotBlank()) {
+                    val req = coil.request.ImageRequest.Builder(appCtx)
+                        .data(url)
+                        .size(w, h)
+                        .precision(coil.size.Precision.INEXACT)
+                        .allowHardware(true)
+                        .build()
+                    loader.enqueue(req)
+                }
+            }
+        } catch (_: Throwable) {
+        }
+    }
 }

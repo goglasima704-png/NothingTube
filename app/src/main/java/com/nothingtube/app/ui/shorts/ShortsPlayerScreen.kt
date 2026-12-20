@@ -167,6 +167,7 @@ private class ShortsPreloadPool(
     private var activeId: String? = null
     private var globalMuted: Boolean = false
 
+    private var pendingPreloadTask: Runnable? = null
     private val adHosts = listOf(
         "doubleclick.net",
         "googlesyndication.com",
@@ -177,6 +178,28 @@ private class ShortsPreloadPool(
         "/youtubei/v1/log_event",
         "/ptracking"
     )
+    private val junkHosts = listOf(
+        "i.ytimg.com",
+        "yt3.ggpht.com",
+        "yt3.googleusercontent.com",
+        "fonts.gstatic.com",
+        "fonts.googleapis.com",
+        "/api/stats/qoe",
+        "/api/stats/atr",
+        "/api/stats/playback",
+        "/youtubei/v1/guide",
+        "/youtubei/v1/browse",
+        "/youtubei/v1/feedback",
+        "/pcs/activeview",
+        "/generate_204"
+    )
+
+    private fun triggerPendingPreloadNow() {
+        val task = pendingPreloadTask ?: return
+        pendingPreloadTask = null
+        mainHandler.removeCallbacks(task)
+        task.run()
+    }
 
     fun getOrCreateContainer(videoId: String): FrameLayout {
         val slot = ensureSlot(videoId, active = (videoId == activeId))
@@ -192,12 +215,29 @@ private class ShortsPreloadPool(
         val curId = items.getOrNull(currentIndex)?.let { InnerTubeFallback.extractVideoId(it.url) }
         activeId = curId
 
-        val windowOffsets = listOf(0, 1, -1, 2)
-        for (off in windowOffsets) {
-            val item = items.getOrNull(currentIndex + off) ?: continue
-            val vid = InnerTubeFallback.extractVideoId(item.url) ?: continue
-            keepIds.add(vid)
-            ensureSlot(vid, active = (vid == curId))
+        pendingPreloadTask?.let { mainHandler.removeCallbacks(it) }
+        pendingPreloadTask = null
+        val prevId = items.getOrNull(currentIndex - 1)?.let { InnerTubeFallback.extractVideoId(it.url) }
+        val nextId = items.getOrNull(currentIndex + 1)?.let { InnerTubeFallback.extractVideoId(it.url) }
+        if (curId != null) {
+            keepIds.add(curId)
+            ensureSlot(curId, active = true)
+        }
+        if (prevId != null && slots.containsKey(prevId)) {
+            keepIds.add(prevId)
+        }
+        if (nextId != null) {
+            keepIds.add(nextId)
+            if (!slots.containsKey(nextId)) {
+                val expectedActive = curId
+                val task = Runnable {
+                    if (activeId == expectedActive && !slots.containsKey(nextId)) {
+                        ensureSlot(nextId, active = false)
+                    }
+                }
+                pendingPreloadTask = task
+                mainHandler.postDelayed(task, 650L)
+            }
         }
 
         for ((vid, slot) in slots) {
@@ -258,6 +298,8 @@ private class ShortsPreloadPool(
     }
 
     fun releaseAll() {
+        pendingPreloadTask?.let { mainHandler.removeCallbacks(it) }
+        pendingPreloadTask = null
         val all = slots.values.toList()
         slots.clear()
         for (s in all) destroySlot(s)
@@ -334,6 +376,8 @@ private class ShortsPreloadPool(
             settings.textZoom = 100
             settings.setSupportZoom(false)
             settings.builtInZoomControls = false
+            settings.blockNetworkImage = true
+            settings.loadsImagesAutomatically = false
             settings.userAgentString = cleanUa
 
             addJavascriptInterface(object {
@@ -349,7 +393,12 @@ private class ShortsPreloadPool(
                             durationSec = j.optDouble("dur", 0.0).toFloat(),
                             channelId = j.optString("cid", "")
                         )
-                        mainHandler.post { onState(videoId, st) }
+                        mainHandler.post {
+                            if (st.isReady && videoId == activeId) {
+                                triggerPendingPreloadNow()
+                            }
+                            onState(videoId, st)
+                        }
                     } catch (_: Throwable) {
                     }
                 }
@@ -395,7 +444,16 @@ private class ShortsPreloadPool(
                     request: WebResourceRequest?
                 ): WebResourceResponse? {
                     val u = request?.url?.toString() ?: return null
-                    if (AppSettings.autoSkipAds.value && adHosts.any { u.contains(it, ignoreCase = true) }) {
+                    if (u.contains("/youtubei/v1/next", ignoreCase = true)) {
+                        return WebResourceResponse(
+                            "application/json",
+                            "utf-8",
+                            ByteArrayInputStream("{}".toByteArray())
+                        )
+                    }
+                    if (junkHosts.any { u.contains(it, ignoreCase = true) } ||
+                        (AppSettings.autoSkipAds.value && adHosts.any { u.contains(it, ignoreCase = true) })
+                    ) {
                         return WebResourceResponse(
                             "text/plain",
                             "utf-8",
@@ -475,7 +533,19 @@ fun ShortsPlayerScreen(
     val pool = remember {
         ShortsPreloadPool(
             context = context,
-            onState = { vid, st -> statesMap[vid] = st },
+            onState = { vid, st ->
+                val prev = statesMap[vid]
+                if (prev == null ||
+                    prev.isReady != st.isReady ||
+                    prev.isPlaying != st.isPlaying ||
+                    prev.isBuffering != st.isBuffering ||
+                    prev.channelId != st.channelId ||
+                    kotlin.math.abs(prev.durationSec - st.durationSec) >= 0.5f ||
+                    kotlin.math.abs(prev.currentSec - st.currentSec) >= 0.2f
+                ) {
+                    statesMap[vid] = st
+                }
+            },
             onMeta = { vid, meta ->
                 val old = ruMetaMap[vid]
                 ruMetaMap[vid] = VideoRuMeta(
@@ -621,8 +691,19 @@ fun ShortsPlayerScreen(
             LaunchedEffect(pagerState.currentPage, items.size) {
                 val cur = pagerState.currentPage
                 pool.syncWindow(cur, items)
-                if (cur >= items.size - 4) {
+                if (cur >= items.size - 6) {
                     onNeedMore()
+                }
+                val nextThumbs = listOfNotNull(
+                    items.getOrNull(cur + 1)?.thumbnailUrl,
+                    items.getOrNull(cur + 2)?.thumbnailUrl
+                )
+                if (nextThumbs.isNotEmpty()) {
+                    com.nothingtube.app.ui.components.NothingImageLoader.prefetchThumbnails(
+                        context = context,
+                        urls = nextThumbs,
+                        portrait = true
+                    )
                 }
                 for (off in listOf(0, 1)) {
                     val targetItem = items.getOrNull(cur + off) ?: continue
@@ -635,6 +716,10 @@ fun ShortsPlayerScreen(
                     }
                     if (ruMetaMap[vid]?.description.isNullOrBlank() || ruMetaMap[vid]?.author.isNullOrBlank()) {
                         launch {
+                            delay(if (off == 0) 900L else 1400L)
+                            if (!ruMetaMap[vid]?.description.isNullOrBlank() && !ruMetaMap[vid]?.author.isNullOrBlank()) {
+                                return@launch
+                            }
                             val meta = YouTubeInteractionsApi.fetchVideoRuMeta(vid)
                             if (meta != null) {
                                 val old = ruMetaMap[vid]
@@ -750,8 +835,16 @@ fun ShortsPlayerScreen(
                             modifier = Modifier.fillMaxSize().background(Color.Black)
                         ) {
                             if (!item.thumbnailUrl.isNullOrBlank()) {
+                                val coverReq = remember(item.thumbnailUrl) {
+                                    coil.request.ImageRequest.Builder(context)
+                                        .data(item.thumbnailUrl)
+                                        .size(720, 1280)
+                                        .precision(coil.size.Precision.INEXACT)
+                                        .allowHardware(true)
+                                        .build()
+                                }
                                 AsyncImage(
-                                    model = item.thumbnailUrl,
+                                    model = coverReq,
                                     contentDescription = resolvedTitle,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
