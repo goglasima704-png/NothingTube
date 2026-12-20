@@ -73,17 +73,22 @@ object NothingDpiProxy {
 
     private val pool = java.util.concurrent.ThreadPoolExecutor(
         0,
-        128,
-        20L,
+        512,
+        15L,
         java.util.concurrent.TimeUnit.SECONDS,
         java.util.concurrent.SynchronousQueue<Runnable>(),
         java.util.concurrent.ThreadFactory { r ->
             Thread(r, "NothingDpiProxy").apply {
                 isDaemon = true
-                priority = Thread.NORM_PRIORITY - 1
+                priority = Thread.NORM_PRIORITY
             }
         },
-        java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy()
+        java.util.concurrent.RejectedExecutionHandler { r, _ ->
+            Thread(r, "NothingDpiProxy-Overflow").apply {
+                isDaemon = true
+                priority = Thread.NORM_PRIORITY
+            }.start()
+        }
     )
 
     private val sniTargets = listOf(
