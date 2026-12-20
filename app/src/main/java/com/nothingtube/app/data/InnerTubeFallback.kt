@@ -20,6 +20,9 @@ import java.util.Locale
 object InnerTubeFallback {
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     @Volatile var lastWorkingProfileLabel: String? = null
+
+    private const val IOS_UA =
+        "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
     private const val SAFARI_UA =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15"
     private const val TIZEN_UA =
@@ -46,34 +49,47 @@ object InnerTubeFallback {
 
     private val profiles = listOf(
         ClientProfile(
-            label = "WEB_SAFARI_AUTH",
-            name = "WEB",
-            version = "2.20260901.00.00",
-            clientId = "1",
-            userAgent = SAFARI_UA,
-            referer = "https://www.youtube.com/",
-            preferHls = true,
-            supportsWebAuth = true
-        ),
-        ClientProfile(
             label = "TV_AUTH",
             name = "TVHTML5",
-            version = "7.20250219.14.00",
+            version = "7.20260218.19.00",
             clientId = "7",
             userAgent = TIZEN_UA,
             referer = "https://www.youtube.com/tv",
             supportsWebAuth = true
         ),
         ClientProfile(
-            label = "EMBED_AUTH",
-            name = "WEB_EMBEDDED_PLAYER",
-            version = "1.20260707.01.00",
-            clientId = "56",
-            userAgent = SAFARI_UA,
-            referer = "https://www.youtube-nocookie.com/",
+            label = "TV_EMBED_AUTH",
+            name = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+            version = "2.0",
+            clientId = "85",
+            userAgent = TIZEN_UA,
+            referer = "https://www.youtube.com/tv",
             isEmbed = true,
-            preferHls = true,
             supportsWebAuth = true
+        ),
+        ClientProfile(
+            label = "IOS",
+            name = "IOS",
+            version = "20.10.4",
+            clientId = "5",
+            userAgent = IOS_UA,
+            deviceMake = "Apple",
+            deviceModel = "iPhone16,2",
+            osName = "iPhone",
+            osVersion = "18.3.2.22D82",
+            preferHls = true
+        ),
+        ClientProfile(
+            label = "ANDROID_VR",
+            name = "ANDROID_VR",
+            version = "1.65.10",
+            clientId = "28",
+            userAgent = VR_UA,
+            deviceMake = "Oculus",
+            deviceModel = "Quest 3",
+            osName = "Android",
+            osVersion = "12L",
+            androidSdk = 32
         ),
         ClientProfile(
             label = "VISIONOS",
@@ -88,16 +104,15 @@ object InnerTubeFallback {
             preferHls = true
         ),
         ClientProfile(
-            label = "ANDROID_VR",
-            name = "ANDROID_VR",
-            version = "1.65.10",
-            clientId = "28",
-            userAgent = VR_UA,
-            deviceMake = "Oculus",
-            deviceModel = "Quest 3",
-            osName = "Android",
-            osVersion = "12L",
-            androidSdk = 32
+            label = "EMBED_AUTH",
+            name = "WEB_EMBEDDED_PLAYER",
+            version = "1.20260707.01.00",
+            clientId = "56",
+            userAgent = SAFARI_UA,
+            referer = "https://www.youtube-nocookie.com/",
+            isEmbed = true,
+            preferHls = true,
+            supportsWebAuth = true
         )
     )
 
@@ -110,7 +125,7 @@ object InnerTubeFallback {
         return if (clean.length == 11) clean else null
     }
 
-    fun isStreamReachable(url: String, userAgent: String, isHls: Boolean): Boolean {
+    private fun probeStreamError(url: String, userAgent: String, isHls: Boolean): String? {
         return try {
             val b = Request.Builder()
                 .url(url)
@@ -121,11 +136,15 @@ object InnerTubeFallback {
                 b.header("Range", "bytes=0-1023")
             }
             NetworkClient.probeHttpClient.newCall(b.build()).execute().use { resp ->
-                resp.code == 200 || resp.code == 206
+                if (resp.code == 200 || resp.code == 206) null else "Stream HTTP ${resp.code}"
             }
-        } catch (_: Throwable) {
-            false
+        } catch (t: Throwable) {
+            "Stream ${t.javaClass.simpleName}"
         }
+    }
+
+    fun isStreamReachable(url: String, userAgent: String, isHls: Boolean): Boolean {
+        return probeStreamError(url, userAgent, isHls) == null
     }
 
     suspend fun fetchStreamDetailsFast(videoUrl: String): StreamDetails = coroutineScope {
@@ -200,15 +219,17 @@ object InnerTubeFallback {
 
         if (!DevModeManager.skipStreamProbe.value) {
             val sample = parsed.qualities.firstOrNull { it.height in 360..1080 } ?: parsed.qualities.first()
-            val (videoOk, audioOk) = coroutineScope {
-                val vDef = async(Dispatchers.IO) { isStreamReachable(sample.videoUrl, sample.userAgent, sample.isHls) }
+            val (videoErr, audioErr) = coroutineScope {
+                val vDef = async(Dispatchers.IO) { probeStreamError(sample.videoUrl, sample.userAgent, sample.isHls) }
                 val aDef = async(Dispatchers.IO) {
-                    sample.audioUrl.isNullOrBlank() || isStreamReachable(sample.audioUrl, sample.userAgent, sample.isHls)
+                    if (sample.audioUrl.isNullOrBlank()) null
+                    else probeStreamError(sample.audioUrl, sample.userAgent, sample.isHls)
                 }
                 vDef.await() to aDef.await()
             }
-            if (!videoOk || !audioOk) {
-                throw IllegalStateException("HTTP 403")
+            val err = videoErr ?: audioErr
+            if (err != null) {
+                throw IllegalStateException(err)
             }
         }
         NetworkClient.log("${profile.label}: MP4 OK (${parsed.qualities.size} кач.)")

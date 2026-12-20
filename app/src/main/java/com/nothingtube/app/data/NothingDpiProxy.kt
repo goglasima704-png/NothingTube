@@ -397,7 +397,7 @@ object NothingDpiProxy {
                     val rOut = remote.getOutputStream()
                     val rIn = remote.getInputStream()
                     if (isSniTargetHost(host)) {
-                        forwardFirstTlsPacketWithSplit(cIn, rOut, activeMode == "tls_multi")
+                        forwardFirstTlsPacketWithSplitV2(cIn, rOut, activeMode == "tls_multi", isMediaHost)
                     }
 
                     val pipeBufSize = if (isMediaHost) 131_072 else 65_536
@@ -529,6 +529,116 @@ object NothingDpiProxy {
         rOut.flush()
     }
 
+    private fun forwardFirstTlsPacketWithSplitV2(
+        cIn: InputStream,
+        rOut: OutputStream,
+        multi: Boolean,
+        isMediaHost: Boolean = false
+    ) {
+        val buf = ByteArray(24_576)
+        val firstRead = cIn.read(buf, 0, buf.size)
+        if (firstRead <= 0) return
+        if (firstRead >= 5 && buf[0].toInt() == 0x16 && buf[1].toInt() == 0x03) {
+            val verMajor = buf[1]
+            val verMinor = buf[2]
+            val recLen = ((buf[3].toInt() and 0xFF) shl 8) or (buf[4].toInt() and 0xFF)
+            if (recLen in 40..16_384) {
+                var total = firstRead
+                val need = 5 + recLen
+                while (total < need && total < buf.size) {
+                    val n = cIn.read(buf, total, minOf(need - total, buf.size - total))
+                    if (n <= 0) break
+                    total += n
+                }
+                if (total >= need) {
+                    val sniRange = findTlsSniRange(buf, 5, recLen)
+                    val sniStart = sniRange?.first ?: findSniOffset(buf, 5, recLen)
+                    val sniEnd = sniRange?.second ?: (sniStart + 10).coerceAtMost(recLen - 2)
+                    val sniLen = (sniEnd - sniStart).coerceAtLeast(4)
+                    val cutPoints = if (multi) {
+                        val p1 = 1
+                        val p2 = (sniStart + 1).coerceIn(3, recLen - 5)
+                        val p3 = (sniStart + (sniLen / 2).coerceAtLeast(3)).coerceIn(p2 + 2, recLen - 3)
+                        val p4 = (sniEnd - 2).coerceIn(p3 + 2, recLen - 1)
+                        listOf(0, p1, p2, p3, p4, recLen).distinct().sorted()
+                    } else if (isMediaHost) {
+                        val p1 = 1
+                        val p2 = (sniStart + (sniLen / 2).coerceAtLeast(3)).coerceIn(3, recLen - 2)
+                        listOf(0, p1, p2, recLen).distinct().sorted()
+                    } else {
+                        val p = (sniStart + (sniLen / 2).coerceAtLeast(3)).coerceIn(2, recLen - 2)
+                        listOf(0, p, recLen)
+                    }
+                    val pauseMs = when {
+                        multi && isMediaHost -> 8L
+                        multi || isMediaHost -> 4L
+                        else -> 2L
+                    }
+                    for (i in 0 until cutPoints.size - 1) {
+                        val from = cutPoints[i]
+                        val to = cutPoints[i + 1]
+                        val chunkLen = to - from
+                        if (chunkLen <= 0) continue
+                        val packet = ByteArray(5 + chunkLen)
+                        packet[0] = 0x16
+                        packet[1] = verMajor
+                        packet[2] = verMinor
+                        packet[3] = ((chunkLen ushr 8) and 0xFF).toByte()
+                        packet[4] = (chunkLen and 0xFF).toByte()
+                        System.arraycopy(buf, 5 + from, packet, 5, chunkLen)
+                        rOut.write(packet)
+                        rOut.flush()
+                        if (i < cutPoints.size - 2) {
+                            try {
+                                Thread.sleep(pauseMs)
+                            } catch (_: InterruptedException) {
+                            }
+                        }
+                    }
+                    if (total > need) {
+                        rOut.write(buf, need, total - need)
+                        rOut.flush()
+                    }
+                    return
+                }
+            }
+        }
+        rOut.write(buf, 0, firstRead)
+        rOut.flush()
+    }
+
+    private fun findTlsSniRange(buf: ByteArray, offset: Int, len: Int): Pair<Int, Int>? {
+        if (len < 44) return null
+        if ((buf[offset].toInt() and 0xFF) != 0x01) return null
+        var pos = 38
+        if (pos >= len) return null
+        val sidLen = buf[offset + pos].toInt() and 0xFF
+        pos += 1 + sidLen
+        if (pos + 2 > len) return null
+        val csLen = ((buf[offset + pos].toInt() and 0xFF) shl 8) or (buf[offset + pos + 1].toInt() and 0xFF)
+        pos += 2 + csLen
+        if (pos + 1 > len) return null
+        val compLen = buf[offset + pos].toInt() and 0xFF
+        pos += 1 + compLen
+        if (pos + 2 > len) return null
+        val extLen = ((buf[offset + pos].toInt() and 0xFF) shl 8) or (buf[offset + pos + 1].toInt() and 0xFF)
+        pos += 2
+        val extEnd = minOf(len, pos + extLen)
+        while (pos + 4 <= extEnd) {
+            val eType = ((buf[offset + pos].toInt() and 0xFF) shl 8) or (buf[offset + pos + 1].toInt() and 0xFF)
+            val eLen = ((buf[offset + pos + 2].toInt() and 0xFF) shl 8) or (buf[offset + pos + 3].toInt() and 0xFF)
+            pos += 4
+            if (eType == 0 && pos + 5 <= extEnd) {
+                val nameLen = ((buf[offset + pos + 3].toInt() and 0xFF) shl 8) or (buf[offset + pos + 4].toInt() and 0xFF)
+                val start = pos + 5
+                val end = minOf(extEnd, start + nameLen)
+                if (end > start) return start to end
+            }
+            pos += eLen
+        }
+        return null
+    }
+
     private fun findSniOffset(buf: ByteArray, offset: Int, len: Int): Int {
         val text = String(buf, offset, len, Charsets.ISO_8859_1)
         for (domain in sniTargets) {
@@ -594,7 +704,21 @@ object NothingDpiProxy {
                 val ms = System.currentTimeMillis() - start
                 if (resp.code in 200..399) {
                     val tag = if (_isVpnActive.value && autoVpnEnabled) "через VPN" else AppSettings.dpiModeLabel(activeMode)
-                    "YouTube доступен ($tag) • ${ms} мс"
+                    val vStart = System.currentTimeMillis()
+                    val videoStatus = try {
+                        val vReq = Request.Builder()
+                            .url("https://redirector.googlevideo.com/generate_204")
+                            .header("User-Agent", NetworkClient.USER_AGENT)
+                            .get()
+                            .build()
+                        NetworkClient.probeHttpClient.newCall(vReq).execute().use { vResp ->
+                            val vMs = System.currentTimeMillis() - vStart
+                            if (vResp.code in 200..499) "Видео OK (${vMs} мс)" else "Видео HTTP ${vResp.code}"
+                        }
+                    } catch (vt: Throwable) {
+                        "Видео БЛОК (${vt.javaClass.simpleName})"
+                    }
+                    "YouTube ${ms} мс • $videoStatus ($tag)"
                 } else {
                     "Ответ HTTP ${resp.code} • ${ms} мс"
                 }
