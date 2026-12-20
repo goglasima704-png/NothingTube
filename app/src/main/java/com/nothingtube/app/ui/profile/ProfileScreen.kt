@@ -509,6 +509,13 @@ fun ProfileScreen(
             }
         }
 
+        // 1.5. Статистика использования клиента
+        item {
+            ProfileUsageStatsCard(
+                modifier = Modifier.staggeredEntrance(profileAnim, 1, 28f, 420)
+            )
+        }
+
         // 2. История просмотров — горизонтальная лента как в оригинальном YouTube
         item {
             Column(modifier = Modifier.fillMaxWidth().staggeredEntrance(profileAnim, 1, 30f, 430)) {
@@ -873,6 +880,182 @@ private fun ProfileCompactHistoryCard(
             text = video.channel,
             color = NothingColors.TextSecondary,
             fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun ProfileUsageStatsCard(modifier: Modifier = Modifier) {
+    val stats by com.nothingtube.app.data.UsageStatsManager.stats.collectAsState()
+    LaunchedEffect(Unit) {
+        while (true) {
+            com.nothingtube.app.data.UsageStatsManager.flushActiveSession()
+            kotlinx.coroutines.delay(5_000L)
+        }
+    }
+    val totalMediaSec = stats.totalWatchSec + stats.sponsorSavedSec
+    val savedPct = if (totalMediaSec > 0L && stats.sponsorSavedSec > 0L) {
+        ((stats.sponsorSavedSec * 100L) / totalMediaSec).toInt().coerceIn(1, 99)
+    } else 0
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = NothingColors.Surface,
+        border = BorderStroke(1.dp, NothingColors.Border),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(15.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(NothingColors.Red)
+                    )
+                    Spacer(modifier = Modifier.width(7.dp))
+                    Text(
+                        text = "СТАТИСТИКА // КЛИЕНТ",
+                        color = NothingColors.White,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        letterSpacing = 1.2.sp
+                    )
+                }
+                Text(
+                    text = "С ${com.nothingtube.app.data.UsageStatsManager.formatFirstDate(stats.firstUsedMs)}",
+                    color = NothingColors.TextMuted,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                StatsMetricTile(
+                    label = "В ПРИЛОЖЕНИИ",
+                    value = com.nothingtube.app.data.UsageStatsManager.formatDurationRu(stats.totalAppSec),
+                    sub = "запусков: ${stats.appLaunches}",
+                    accent = NothingColors.White,
+                    modifier = Modifier.weight(1f)
+                )
+                StatsMetricTile(
+                    label = "СЭКОНОМЛЕНО",
+                    value = com.nothingtube.app.data.UsageStatsManager.formatDurationRu(stats.sponsorSavedSec),
+                    sub = "рекламы: ${stats.sponsorSkippedCount}",
+                    accent = Color(0xFF30D158),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                StatsMetricTile(
+                    label = "ПРОСМОТР ВИДЕО",
+                    value = com.nothingtube.app.data.UsageStatsManager.formatDurationRu(stats.totalWatchSec),
+                    sub = "роликов: ${stats.videosWatchedCount}",
+                    accent = NothingColors.White,
+                    modifier = Modifier.weight(1f)
+                )
+                StatsMetricTile(
+                    label = "АКТИВНЫХ ДНЕЙ",
+                    value = "${stats.activeDaysCount}",
+                    sub = "в NothingTube",
+                    accent = NothingColors.Red,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            if (savedPct > 0) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "SponsorBlock вырезал $savedPct% лишнего времени",
+                        color = NothingColors.TextSecondary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 9.sp
+                    )
+                    Text(
+                        text = "+$savedPct%",
+                        color = Color(0xFF30D158),
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.sp
+                    )
+                }
+                Spacer(modifier = Modifier.height(5.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(NothingColors.SurfaceElevated)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth((savedPct / 100f).coerceIn(0.04f, 1f))
+                            .clip(CircleShape)
+                            .background(Color(0xFF30D158))
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatsMetricTile(
+    label: String,
+    value: String,
+    sub: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(NothingColors.SurfaceElevated)
+            .border(1.dp, NothingColors.Border, RoundedCornerShape(14.dp))
+            .padding(horizontal = 11.dp, vertical = 10.dp)
+    ) {
+        Text(
+            text = label,
+            color = NothingColors.TextMuted,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            fontSize = 8.sp,
+            letterSpacing = 0.8.sp,
+            maxLines = 1
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = value,
+            color = accent,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            fontSize = 15.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = sub,
+            color = NothingColors.TextSecondary,
+            fontSize = 10.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

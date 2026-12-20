@@ -815,7 +815,7 @@ fun NothingPlayerScreen(
 
     val cached = remember(initialVideo.url) { YouTubeRepository.getCachedStream(initialVideo.url) }
     val startWebFast = remember(initialVideo.url) {
-        !isLocalFile && cached == null && YouTubeRepository.shouldStartWebImmediately()
+        !isLocalFile && (com.nothingtube.app.data.DevModeManager.forceWebPlayer.value || (cached == null && YouTubeRepository.shouldStartWebImmediately()))
     }
     var directDetails by remember(initialVideo.url) { mutableStateOf<StreamDetails?>(cached) }
     var directLoading by remember(initialVideo.url) { mutableStateOf(!isLocalFile && cached == null) }
@@ -1414,11 +1414,20 @@ fun NothingPlayerScreen(
     )
 
     LaunchedEffect(initialVideo.url) {
-        if (isLocalFile) return@LaunchedEffect
+        com.nothingtube.app.data.UsageStatsManager.recordVideoOpened(initialVideo.url)
+        var lastTickSec = latestCurSec
         while (true) {
             delay(3_000L)
-            if (latestReady && latestCurSec >= 2f) {
-                WatchHistoryManager.saveProgress(latestHistoryVideo, latestCurSec, latestDurSec)
+            if (latestReady) {
+                val cur = latestCurSec
+                val delta = cur - lastTickSec
+                if (delta > 0.5f && delta <= 12f) {
+                    com.nothingtube.app.data.UsageStatsManager.addWatchSeconds(kotlin.math.round(delta).toLong())
+                }
+                lastTickSec = cur
+                if (!isLocalFile && cur >= 2f) {
+                    WatchHistoryManager.saveProgress(latestHistoryVideo, cur, latestDurSec)
+                }
             }
         }
     }
@@ -1795,6 +1804,7 @@ fun NothingPlayerScreen(
                 webController.seekTo(targetSec)
             }
             NothingHaptics.tick()
+            com.nothingtube.app.data.UsageStatsManager.recordSponsorSkip((seg.endSec - seg.startSec).coerceAtLeast(0f))
             sponsorToast = "${SponsorBlockApi.categoryLabel(seg.category).uppercase()} ПРОПУЩЕНО"
         }
     }
@@ -2193,6 +2203,7 @@ fun NothingPlayerScreen(
                             webController.seekTo(targetSec)
                         }
                         NothingHaptics.tick()
+                        com.nothingtube.app.data.UsageStatsManager.recordSponsorSkip((seg.endSec - seg.startSec).coerceAtLeast(0f))
                         sponsorToast = "${SponsorBlockApi.categoryLabel(seg.category).uppercase()} ПРОПУЩЕНО"
                     },
                     onUnlockScreen = {

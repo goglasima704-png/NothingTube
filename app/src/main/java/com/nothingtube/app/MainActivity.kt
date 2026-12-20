@@ -289,6 +289,12 @@ class MainActivity : ComponentActivity() {
         }
         DisplayRefreshManager.applyToActivity(this, AppSettings.targetFps.value)
         AppUpdater.onAppResumed(this)
+        com.nothingtube.app.data.UsageStatsManager.onAppForeground()
+    }
+
+    override fun onPause() {
+        com.nothingtube.app.data.UsageStatsManager.onAppBackground()
+        super.onPause()
     }
 
     override fun onPictureInPictureModeChanged(
@@ -371,6 +377,8 @@ class MainActivity : ComponentActivity() {
         IncomingLinkHandler.handleIntent(intent)
         VideoDownloadManager.refreshSavedFiles(applicationContext)
         AppUpdater.cleanupOldApks(applicationContext)
+        com.nothingtube.app.data.UsageStatsManager.init(applicationContext)
+        com.nothingtube.app.data.DevModeManager.init(applicationContext)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
@@ -445,6 +453,10 @@ private fun NothingTubeApp() {
     var showDpiDialog by remember { mutableStateOf(false) }
     var showBackupDialog by remember { mutableStateOf(false) }
     var showPlayerOverlayDialog by remember { mutableStateOf(false) }
+    var showDevModeDialog by remember { mutableStateOf(false) }
+    var devTapCount by remember { mutableStateOf(0) }
+    var devLastTapMs by remember { mutableStateOf(0L) }
+    val devOverlayEnabled by com.nothingtube.app.data.DevModeManager.devOverlayEnabled.collectAsState()
     val updaterState by AppUpdater.state.collectAsState()
     LaunchedEffect(Unit) {
         delay(2_200L)
@@ -1187,6 +1199,42 @@ private fun NothingTubeApp() {
         if (updaterState.showDialog && updaterState.availableRelease != null) {
             UpdateDialog(onDismiss = { AppUpdater.dismissDialog() })
         }
+        if (showDevModeDialog) {
+            com.nothingtube.app.ui.components.DeveloperModeDialog(
+                appVersion = appVersion,
+                onDismiss = { showDevModeDialog = false }
+            )
+        }
+        if (devOverlayEnabled) {
+            val devEffDpi by NothingDpiProxy.effectiveMode.collectAsState()
+            val devVpn by NothingDpiProxy.isVpnActive.collectAsState()
+            val netTag = when {
+                devVpn -> "VPN"
+                devEffDpi != "off" -> devEffDpi.uppercase()
+                else -> "DIRECT"
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 2.dp)
+                    .zIndex(150f)
+                    .clip(CircleShape)
+                    .background(Color(0xCC0A0A0D))
+                    .border(1.dp, NothingColors.Red, CircleShape)
+                    .clickable { showDevModeDialog = true }
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = "DEV • v$appVersion • $netTag • ${AppSettings.fpsLabel(targetFps)}",
+                    color = NothingColors.Red,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 8.sp,
+                    letterSpacing = 0.8.sp
+                )
+            }
+        }
         if (showLaunchSplash) {
             YouTubeSplashOverlay(
                 onRevealContent = { splashContentRevealed = true },
@@ -1481,7 +1529,24 @@ private fun NothingTubeApp() {
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.staggeredEntrance(startupAnimationEnabled, 0, 24f, 480, 0, startWhen = splashContentRevealed)
+                        modifier = Modifier
+                            .staggeredEntrance(startupAnimationEnabled, 0, 24f, 480, 0, startWhen = splashContentRevealed)
+                            .clickable(
+                                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                indication = null
+                            ) {
+                                val now = System.currentTimeMillis()
+                                val next = if (now - devLastTapMs <= 1500L) devTapCount + 1 else 1
+                                devLastTapMs = now
+                                if (next >= 7) {
+                                    devTapCount = 0
+                                    NothingHaptics.confirm()
+                                    showDevModeDialog = true
+                                } else {
+                                    devTapCount = next
+                                    if (next >= 5) NothingHaptics.tick()
+                                }
+                            }
                     ) {
                         DotMatrixPlayEmblem(modifier = Modifier.size(28.dp))
                         Spacer(modifier = Modifier.width(10.dp))
