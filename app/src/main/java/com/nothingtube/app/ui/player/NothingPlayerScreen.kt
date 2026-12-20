@@ -259,7 +259,11 @@ private data class PlayerHudConfig(
 
 @Composable
 private fun rememberPlayerHudConfig(): PlayerHudConfig {
-    val hudCfg = rememberPlayerHudConfig()
+    val swipeGesturesEnabled by AppSettings.swipeGesturesEnabled.collectAsState()
+    val brightnessOnLeft by AppSettings.brightnessOnLeft.collectAsState()
+    val brightnessZonePercent by AppSettings.brightnessZonePercent.collectAsState()
+    val volumeZonePercent by AppSettings.volumeZonePercent.collectAsState()
+    val gestureHudScale by AppSettings.gestureHudScale.collectAsState()
     val hudButtonScale by AppSettings.hudButtonScale.collectAsState()
     val hudShowCaptions by AppSettings.hudShowCaptions.collectAsState()
     val hudShowPrevNext by AppSettings.hudShowPrevNext.collectAsState()
@@ -591,11 +595,7 @@ fun NothingPlayerScreen(
     val subtitleAlign by AppSettings.subtitleAlign.collectAsState()
     val miniPlayerEnabled by AppSettings.miniPlayerEnabled.collectAsState()
     val pipEnabled by AppSettings.pipEnabled.collectAsState()
-    val swipeGesturesEnabled by AppSettings.swipeGesturesEnabled.collectAsState()
-    val brightnessOnLeft by AppSettings.brightnessOnLeft.collectAsState()
-    val brightnessZonePercent by AppSettings.brightnessZonePercent.collectAsState()
-    val volumeZonePercent by AppSettings.volumeZonePercent.collectAsState()
-    val gestureHudScale by AppSettings.gestureHudScale.collectAsState()
+    val hudCfg = rememberPlayerHudConfig()
     val aiEnhanceMode by AppSettings.aiEnhanceMode.collectAsState()
     val aiEnhanceStrength by AppSettings.aiEnhanceStrength.collectAsState()
     val wifiQualityHeight by AppSettings.wifiQualityHeight.collectAsState()
