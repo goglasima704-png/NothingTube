@@ -234,6 +234,183 @@ private data class SettingsQualityEntry(
     val label: String
 )
 
+@Composable
+private fun TimelineHeatmapWave(
+    points: List<Float>,
+    progressFraction: Float,
+    isDragging: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val waveHeight by animateDpAsState(
+        targetValue = if (isDragging) 24.dp else 15.dp,
+        animationSpec = tween(180),
+        label = "heatmapHeight"
+    )
+    Canvas(modifier = modifier.height(waveHeight)) {
+        if (points.size < 2) return@Canvas
+        val w = size.width
+        val h = size.height
+        if (w <= 1f || h <= 1f) return@Canvas
+        val maxVal = (points.maxOrNull() ?: 1f).coerceAtLeast(0.15f)
+        val stepX = w / (points.size - 1).toFloat()
+        val padPx = 1.5.dp.toPx()
+        val usableH = (h - padPx * 2f).coerceAtLeast(1f)
+
+        val xs = FloatArray(points.size) { i -> i * stepX }
+        val ys = FloatArray(points.size) { i ->
+            val norm = (points[i] / maxVal).coerceIn(0f, 1f)
+            h - (norm * usableH) - padPx
+        }
+
+        val strokePath = androidx.compose.ui.graphics.Path().apply {
+            moveTo(xs[0], ys[0])
+            for (i in 0 until points.size - 1) {
+                val midX = (xs[i] + xs[i + 1]) * 0.5f
+                cubicTo(midX, ys[i], midX, ys[i + 1], xs[i + 1], ys[i + 1])
+            }
+        }
+        val fillPath = androidx.compose.ui.graphics.Path().apply {
+            addPath(strokePath)
+            lineTo(w, h)
+            lineTo(0f, h)
+            close()
+        }
+
+        val p = progressFraction.coerceIn(0.001f, 0.998f)
+        val pNext = (p + 0.001f).coerceAtMost(1f)
+        drawPath(
+            path = fillPath,
+            brush = Brush.verticalGradient(
+                colors = listOf(Color(0x52FFFFFF), Color(0x08FFFFFF))
+            )
+        )
+        drawPath(
+            path = fillPath,
+            brush = Brush.horizontalGradient(
+                0f to NothingColors.Red.copy(alpha = 0.34f),
+                p to NothingColors.Red.copy(alpha = 0.34f),
+                pNext to Color.Transparent,
+                1f to Color.Transparent
+            )
+        )
+        drawPath(
+            path = strokePath,
+            brush = Brush.horizontalGradient(
+                0f to NothingColors.Red.copy(alpha = 0.92f),
+                p to NothingColors.Red.copy(alpha = 0.92f),
+                pNext to Color(0x8CFFFFFF),
+                1f to Color(0x8CFFFFFF)
+            ),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.3.dp.toPx())
+        )
+    }
+}
+
+@Composable
+private fun VideoLikeDislikePill(
+    likeLabel: String,
+    dislikeLabel: String,
+    likesCount: Long,
+    dislikesCount: Long,
+    videoReaction: Int,
+    onLike: () -> Unit,
+    onDislike: () -> Unit
+) {
+    val hasRatio = likesCount >= 0L && dislikesCount >= 0L && (likesCount + dislikesCount) > 0L
+    val likeFrac = if (hasRatio) {
+        (likesCount.toFloat() / (likesCount + dislikesCount).toFloat()).coerceIn(0f, 1f)
+    } else 1f
+
+    Column(
+        modifier = Modifier
+            .width(androidx.compose.foundation.layout.IntrinsicSize.Max)
+            .clip(RoundedCornerShape(20.dp))
+            .background(NothingColors.SurfaceElevated)
+            .border(
+                1.dp,
+                if (videoReaction != 0) NothingColors.Red else NothingColors.Border,
+                RoundedCornerShape(20.dp)
+            )
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clickable(onClick = onLike)
+                    .padding(start = 12.dp, end = 10.dp, top = 8.dp, bottom = if (hasRatio) 6.dp else 8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ThumbUp,
+                    contentDescription = "Лайк",
+                    tint = if (videoReaction == 1) NothingColors.Red else NothingColors.White,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = likeLabel,
+                    color = if (videoReaction == 1) NothingColors.Red else NothingColors.White,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 12.sp
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(16.dp)
+                    .background(NothingColors.Border)
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clickable(onClick = onDislike)
+                    .padding(start = 10.dp, end = 12.dp, top = 8.dp, bottom = if (hasRatio) 6.dp else 8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ThumbDown,
+                    contentDescription = "Дизлайк",
+                    tint = if (videoReaction == -1) NothingColors.Red else NothingColors.White,
+                    modifier = Modifier.size(15.dp)
+                )
+                if (dislikeLabel.isNotBlank()) {
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = dislikeLabel,
+                        color = if (videoReaction == -1) NothingColors.Red else NothingColors.TextSecondary,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+        }
+        if (hasRatio) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.5.dp)
+                    .background(NothingColors.Border)
+            ) {
+                if (likeFrac > 0.005f) {
+                    Box(
+                        modifier = Modifier
+                            .weight(likeFrac.coerceIn(0.01f, 1f))
+                            .height(2.5.dp)
+                            .background(Color(0xFF30D158))
+                    )
+                }
+                val disFrac = 1f - likeFrac
+                if (disFrac > 0.005f) {
+                    Box(
+                        modifier = Modifier
+                            .weight(disFrac.coerceIn(0.01f, 1f))
+                            .height(2.5.dp)
+                            .background(NothingColors.Red)
+                    )
+                }
+            }
+        }
+    }
+}
+
 private data class PlayerHudConfig(
     val swipeGesturesEnabled: Boolean,
     val brightnessOnLeft: Boolean,
@@ -696,7 +873,8 @@ fun NothingPlayerScreen(
     val progressMap = remember(watchHistory) { WatchHistoryManager.buildProgressMap(watchHistory) }
     val videoReaction = allVideoReactions[videoReactionKey] ?: 0
     val allCommentReactions by WatchHistoryManager.commentReactions.collectAsState()
-    var fetchedLikeCount by remember(initialVideo.url) { mutableStateOf(-1L) }
+    var fetchedVotes by remember(initialVideo.url) { mutableStateOf(com.nothingtube.app.data.VideoVotes()) }
+    var heatmapPoints by remember(initialVideo.url) { mutableStateOf<List<Float>>(emptyList()) }
     var ruMeta by remember(initialVideo.url) { mutableStateOf<VideoRuMeta?>(null) }
     var dismissDragPx by remember(initialVideo.url) { mutableStateOf(0f) }
 
@@ -1488,8 +1666,12 @@ fun NothingPlayerScreen(
         if (isLocalFile) return@LaunchedEffect
         if (!videoId.isNullOrBlank()) {
             launch {
-                val cnt = YouTubeInteractionsApi.fetchVideoLikeCount(videoId)
-                if (cnt >= 0L) fetchedLikeCount = cnt
+                val v = YouTubeInteractionsApi.fetchVideoVotes(videoId)
+                if (v.likes >= 0L || v.dislikes >= 0L) fetchedVotes = v
+            }
+            launch {
+                val hm = YouTubeInteractionsApi.fetchVideoHeatmap(videoId)
+                if (hm.isNotEmpty()) heatmapPoints = hm
             }
             launch {
                 val m = YouTubeInteractionsApi.fetchVideoRuMeta(videoId)
@@ -1902,6 +2084,7 @@ fun NothingPlayerScreen(
                     volumeZonePercent = hudCfg.volumeZonePercent,
                     isSpeedBoost = isSpeedBoost,
                     chapters = videoChapters,
+                    heatmapPoints = heatmapPoints,
                     onOpenChapters = { showChaptersSheet = true },
                     onScrubChange = { dragging, sec, frac ->
                         scrubDragging = dragging
@@ -2260,13 +2443,21 @@ fun NothingPlayerScreen(
                     modifier = Modifier.fillMaxSize()
                 ) {
                     item {
-                        val baseLikeCount = directDetails?.likeCount?.takeIf { it >= 0L } ?: fetchedLikeCount
+                        val baseLikeCount = directDetails?.likeCount?.takeIf { it >= 0L } ?: fetchedVotes.likes
                         val displayedLikeCount = if (baseLikeCount >= 0L) {
                             (baseLikeCount + if (videoReaction == 1) 1L else 0L).coerceAtLeast(0L)
+                        } else -1L
+                        val displayedDislikeCount = if (fetchedVotes.dislikes >= 0L) {
+                            (fetchedVotes.dislikes + if (videoReaction == -1) 1L else 0L).coerceAtLeast(0L)
                         } else -1L
                         val likeLabel = when {
                             displayedLikeCount > 0L -> YouTubeInteractionsApi.formatShortCount(displayedLikeCount)
                             else -> "Нравится"
+                        }
+                        val dislikeLabel = when {
+                            displayedDislikeCount > 0L -> YouTubeInteractionsApi.formatShortCount(displayedDislikeCount)
+                            displayedDislikeCount == 0L -> "0"
+                            else -> ""
                         }
                         val descLikesStr = if (displayedLikeCount > 0L) YouTubeInteractionsApi.formatShortCount(displayedLikeCount) else "—"
                         val descViewsStr = when {
@@ -2401,81 +2592,39 @@ fun NothingPlayerScreen(
                             ) {
                                 if (!isLocalFile) {
                                     item {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .background(NothingColors.SurfaceElevated)
-                                                .border(
-                                                    1.dp,
-                                                    if (videoReaction != 0) NothingColors.Red else NothingColors.Border,
-                                                    CircleShape
+                                        VideoLikeDislikePill(
+                                            likeLabel = likeLabel,
+                                            dislikeLabel = dislikeLabel,
+                                            likesCount = displayedLikeCount,
+                                            dislikesCount = displayedDislikeCount,
+                                            videoReaction = videoReaction,
+                                            onLike = {
+                                                val next = if (videoReaction == 1) 0 else 1
+                                                WatchHistoryManager.setVideoReaction(videoReactionKey, next)
+                                                UserLibraryManager.setLikedVideo(
+                                                    initialVideo.copy(
+                                                        title = resolvedTitle,
+                                                        channel = resolvedChannel,
+                                                        avatarUrl = resolvedAvatar,
+                                                        channelUrl = resolvedChannelUrl
+                                                    ),
+                                                    next == 1
                                                 )
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                modifier = Modifier
-                                                    .clickable {
-                                                        val next = if (videoReaction == 1) 0 else 1
-                                                        WatchHistoryManager.setVideoReaction(videoReactionKey, next)
-                                                        UserLibraryManager.setLikedVideo(
-                                                            initialVideo.copy(
-                                                                title = resolvedTitle,
-                                                                channel = resolvedChannel,
-                                                                avatarUrl = resolvedAvatar,
-                                                                channelUrl = resolvedChannelUrl
-                                                            ),
-                                                            next == 1
-                                                        )
-                                                        if (!videoId.isNullOrBlank()) {
-                                                            scope.launch { YouTubeInteractionsApi.sendVideoReaction(videoId, next) }
-                                                        }
-                                                    }
-                                                    .padding(start = 12.dp, end = 10.dp, top = 8.dp, bottom = 8.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.ThumbUp,
-                                                    contentDescription = "Лайк",
-                                                    tint = if (videoReaction == 1) NothingColors.Red else NothingColors.White,
-                                                    modifier = Modifier.size(15.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text(
-                                                    text = likeLabel,
-                                                    color = if (videoReaction == 1) NothingColors.Red else NothingColors.White,
-                                                    fontWeight = FontWeight.Medium,
-                                                    fontSize = 12.sp
-                                                )
+                                                if (!videoId.isNullOrBlank()) {
+                                                    scope.launch { YouTubeInteractionsApi.sendVideoReaction(videoId, next) }
+                                                }
+                                            },
+                                            onDislike = {
+                                                val next = if (videoReaction == -1) 0 else -1
+                                                WatchHistoryManager.setVideoReaction(videoReactionKey, next)
+                                                if (next == -1) {
+                                                    UserLibraryManager.setLikedVideo(initialVideo, false)
+                                                }
+                                                if (!videoId.isNullOrBlank()) {
+                                                    scope.launch { YouTubeInteractionsApi.sendVideoReaction(videoId, next) }
+                                                }
                                             }
-                                            Box(
-                                                modifier = Modifier
-                                                    .width(1.dp)
-                                                    .height(16.dp)
-                                                    .background(NothingColors.Border)
-                                            )
-                                            Box(
-                                                contentAlignment = Alignment.Center,
-                                                modifier = Modifier
-                                                    .clickable {
-                                                        val next = if (videoReaction == -1) 0 else -1
-                                                        WatchHistoryManager.setVideoReaction(videoReactionKey, next)
-                                                        if (next == -1) {
-                                                            UserLibraryManager.setLikedVideo(initialVideo, false)
-                                                        }
-                                                        if (!videoId.isNullOrBlank()) {
-                                                            scope.launch { YouTubeInteractionsApi.sendVideoReaction(videoId, next) }
-                                                        }
-                                                    }
-                                                    .padding(start = 10.dp, end = 12.dp, top = 8.dp, bottom = 8.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.ThumbDown,
-                                                    contentDescription = "Дизлайк",
-                                                    tint = if (videoReaction == -1) NothingColors.Red else NothingColors.White,
-                                                    modifier = Modifier.size(15.dp)
-                                                )
-                                            }
-                                        }
+                                        )
                                     }
                                 }
 
@@ -2910,7 +3059,7 @@ fun NothingPlayerScreen(
             exit = slideOutVertically(targetOffsetY = { it / 3 }, animationSpec = tween(200)) + fadeOut(tween(150)),
             modifier = Modifier.fillMaxSize()
         ) {
-            val baseL = directDetails?.likeCount?.takeIf { it >= 0L } ?: fetchedLikeCount
+            val baseL = directDetails?.likeCount?.takeIf { it >= 0L } ?: fetchedVotes.likes
             val dispL = if (baseL >= 0L) (baseL + if (videoReaction == 1) 1L else 0L).coerceAtLeast(0L) else -1L
             val likesStr = if (dispL > 0L) YouTubeInteractionsApi.formatShortCount(dispL) else "—"
             val viewsStr = when {
@@ -3636,6 +3785,7 @@ private fun NothingPlayerHud(
     onSetZoomFill: (Boolean) -> Unit = {},
     isSpeedBoost: Boolean = false,
     chapters: List<VideoChapter> = emptyList(),
+    heatmapPoints: List<Float> = emptyList(),
     onOpenChapters: () -> Unit = {},
     onScrubChange: (Boolean, Float, Float) -> Unit = { _, _, _ -> },
     onSpeedBoostChange: (Boolean) -> Unit = {},
@@ -4186,6 +4336,16 @@ private fun NothingPlayerHud(
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
+                    if (heatmapPoints.size >= 4 && durationSec > 1f) {
+                        TimelineHeatmapWave(
+                            points = heatmapPoints,
+                            progressFraction = (displaySec / safeMax).coerceIn(0f, 1f),
+                            isDragging = isDragging,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp)
+                        )
+                    }
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier

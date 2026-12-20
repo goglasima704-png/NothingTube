@@ -47,9 +47,15 @@ data class VideoRuMeta(
     val storyboardSpec: String = ""
 )
 
+data class VideoVotes(
+    val likes: Long = -1L,
+    val dislikes: Long = -1L
+)
+
 object YouTubeInteractionsApi {
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     private const val WEB_CLIENT_VERSION = "2.20260901.00.00"
+    private val heatmapCache = android.util.LruCache<String, List<Float>>(48)
 
     suspend fun sendVideoReaction(videoId: String, reaction: Int): Boolean = withContext(Dispatchers.IO) {
         if (!YouTubeAuthManager.isLoggedIn()) return@withContext false
@@ -100,8 +106,9 @@ object YouTubeInteractionsApi {
         }
     }
 
-    suspend fun fetchVideoLikeCount(videoId: String): Long = withContext(Dispatchers.IO) {
-        // 1. Пробуем быстрый точный источник Return YouTube Dislike API (возвращает точное число лайков)
+    suspend fun fetchVideoVotes(videoId: String): VideoVotes = withContext(Dispatchers.IO) {
+        var rydLikes = -1L
+        var rydDislikes = -1L
         try {
             withTimeout(4_500L) {
                 val rydReq = Request.Builder()
@@ -113,15 +120,76 @@ object YouTubeInteractionsApi {
                 NetworkClient.probeHttpClient.newCall(rydReq).execute().use { resp ->
                     val raw = resp.body?.string().orEmpty()
                     if (resp.isSuccessful && raw.startsWith("{")) {
-                        val likes = JSONObject(raw).optLong("likes", -1L)
-                        if (likes >= 0L) return@withTimeout likes
+                        val obj = JSONObject(raw)
+                        rydLikes = obj.optLong("likes", -1L)
+                        rydDislikes = obj.optLong("dislikes", -1L)
                     }
-                    -1L
                 }
             }
         } catch (_: Throwable) {
-            -1L
-        }.let { if (it >= 0L) return@withContext it }
+        }
+        if (rydLikes >= 0L) {
+            return@withContext VideoVotes(likes = rydLikes, dislikes = rydDislikes)
+        }
+        val fallbackLikes = fetchVideoLikeCountFromNext(videoId)
+        VideoVotes(likes = fallbackLikes, dislikes = rydDislikes)
+    }
+
+    suspend fun fetchVideoHeatmap(videoId: String): List<Float> = withContext(Dispatchers.IO) {
+        if (videoId.length != 11) return@withContext emptyList()
+        synchronized(heatmapCache) { heatmapCache.get(videoId) }?.let { return@withContext it }
+        val result = try {
+            withTimeout(7_000L) {
+                val payload = JSONObject().apply {
+                    put(
+                        "context",
+                        JSONObject().put(
+                            "client",
+                            JSONObject().apply {
+                                put("clientName", "WEB")
+                                put("clientVersion", WEB_CLIENT_VERSION)
+                                put("hl", "en")
+                                put("gl", "US")
+                            }
+                        )
+                    )
+                    put("videoId", videoId)
+                }
+                val req = Request.Builder()
+                    .url("https://www.youtube.com/youtubei/v1/next?prettyPrint=false")
+                    .post(payload.toString().toRequestBody(JSON_MEDIA))
+                    .header("User-Agent", NetworkClient.USER_AGENT)
+                    .header("Accept-Language", "en-US,en;q=0.9")
+                    .header("Content-Type", "application/json")
+                    .header("Origin", "https://www.youtube.com")
+                    .header("X-YouTube-Client-Name", "1")
+                    .header("X-YouTube-Client-Version", WEB_CLIENT_VERSION)
+                    .build()
+                NetworkClient.probeHttpClient.newCall(req).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful || raw.isBlank()) return@use emptyList()
+                    val m1 = Regex("\"heatMarkerIntensityScoreNormalized\"\\s*:\\s*([0-9]+(?:\\.[0-9]+)?)")
+                        .findAll(raw)
+                        .mapNotNull { it.groupValues[1].toFloatOrNull()?.coerceIn(0f, 1f) }
+                        .toList()
+                    if (m1.size >= 8) return@use m1.take(120)
+                    val m2 = Regex("\"intensityScoreNormalized\"\\s*:\\s*([0-9]+(?:\\.[0-9]+)?)")
+                        .findAll(raw)
+                        .mapNotNull { it.groupValues[1].toFloatOrNull()?.coerceIn(0f, 1f) }
+                        .toList()
+                    if (m2.size >= 8) m2.take(120) else emptyList()
+                }
+            }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        synchronized(heatmapCache) { heatmapCache.put(videoId, result) }
+        result
+    }
+
+    suspend fun fetchVideoLikeCount(videoId: String): Long = fetchVideoVotes(videoId).likes
+
+    private suspend fun fetchVideoLikeCountFromNext(videoId: String): Long = withContext(Dispatchers.IO) {
 
         // 2. Резерв: парсинг youtubei/v1/next (все актуальные поля YouTube)
         try {
