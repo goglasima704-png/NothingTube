@@ -282,12 +282,15 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                             fontWeight = FontWeight.Bold,
                             fontSize = 10.sp
                         )
+                        val tr = testResult
                         Text(
-                            text = testResult ?: "Нажми, чтобы проверить пинг и режим",
+                            text = tr ?: "Нажми, чтобы проверить пинг и режим",
                             color = when {
-                                testResult?.startsWith("YouTube доступен") == true -> Color(0xFF30D158)
-                                testResult != null -> NothingColors.Red
-                                else -> NothingColors.TextSecondary
+                                tr == null -> NothingColors.TextSecondary
+                                tr.startsWith("YouTube") && tr.contains("Видео OK") -> Color(0xFF30D158)
+                                tr.startsWith("YouTube доступен") -> Color(0xFF30D158)
+                                tr.startsWith("YouTube") -> Color(0xFFFFB300)
+                                else -> NothingColors.Red
                             },
                             fontSize = 11.sp
                         )

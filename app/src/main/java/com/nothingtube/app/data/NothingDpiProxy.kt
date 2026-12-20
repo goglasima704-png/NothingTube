@@ -59,6 +59,15 @@ object NothingDpiProxy {
     @Volatile
     private var callbackRegistered: Boolean = false
 
+    @Volatile
+    private var lastNetworkSignature: String = ""
+
+    @Volatile
+    private var lastAppliedWebViewMode: String? = null
+
+    @Volatile
+    private var lastNetResetLogMs: Long = 0L
+
     private val _isVpnActive = MutableStateFlow(false)
     val isVpnActive: StateFlow<Boolean> = _isVpnActive.asStateFlow()
 
@@ -128,8 +137,9 @@ object NothingDpiProxy {
         val ctx = context.applicationContext
         appContext = ctx
         _isVpnActive.value = detectVpnActive(ctx)
+        lastNetworkSignature = currentNetworkSignature(ctx)
         registerNetworkWatcher(ctx)
-        recomputeEffectiveMode()
+        recomputeEffectiveMode(networkChanged = false)
         prewarmDnsAsync()
     }
 
@@ -165,15 +175,50 @@ object NothingDpiProxy {
 
     fun getDnsCacheSize(): Int = dnsCache.size()
 
-    fun refreshNetworkState() {
-        val ctx = appContext
-        if (ctx != null) {
-            _isVpnActive.value = detectVpnActive(ctx)
+    private fun currentNetworkSignature(ctx: Context): String {
+        return try {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return ""
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val active = cm.activeNetwork
+                val activeCaps = active?.let { cm.getNetworkCapabilities(it) }
+                val activeHandle = active?.networkHandle ?: 0L
+                val hasWifi = activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+                val hasCell = activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+                val hasVpn = activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+                @Suppress("DEPRECATION")
+                val vpnHandles = cm.allNetworks
+                    .filter { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true }
+                    .map { it.networkHandle }
+                    .sorted()
+                    .joinToString(",")
+                "$activeHandle|$hasWifi|$hasCell|$hasVpn|$vpnHandles"
+            } else {
+                ""
+            }
+        } catch (_: Throwable) {
+            ""
         }
-        recomputeEffectiveMode()
     }
 
-    private fun recomputeEffectiveMode() {
+    fun refreshNetworkState(forceReset: Boolean = false) {
+        val ctx = appContext
+        var netChanged = forceReset
+        if (ctx != null) {
+            val prevVpn = _isVpnActive.value
+            val nowVpn = detectVpnActive(ctx)
+            _isVpnActive.value = nowVpn
+            val newSig = currentNetworkSignature(ctx)
+            if (nowVpn != prevVpn || (newSig.isNotEmpty() && lastNetworkSignature.isNotEmpty() && newSig != lastNetworkSignature)) {
+                netChanged = true
+            }
+            if (newSig.isNotEmpty()) {
+                lastNetworkSignature = newSig
+            }
+        }
+        recomputeEffectiveMode(networkChanged = netChanged)
+    }
+
+    private fun recomputeEffectiveMode(networkChanged: Boolean = false) {
         val vpn = _isVpnActive.value
         val target = when {
             loginBypassPaused -> "off"
@@ -190,19 +235,28 @@ object NothingDpiProxy {
         } else {
             stopServer()
         }
-        if (changed) {
-            try {
-                NetworkClient.okHttpClient.connectionPool.evictAll()
-            } catch (_: Throwable) {
-            }
-            if (autoVpnEnabled && configuredMode != "off") {
+        if (changed || networkChanged) {
+            dnsCache.evictAll()
+            NetworkClient.evictAllConnections(prewarm = true)
+            YouTubeRepository.resetDirectFailureHint()
+            InnerTubeFallback.lastWorkingProfileLabel = null
+            if (changed && autoVpnEnabled && configuredMode != "off") {
                 NetworkClient.log(
                     if (vpn) "VPN обнаружен -> DPI-обход на паузе"
                     else "VPN выключен -> DPI-обход активирован (${AppSettings.dpiModeLabel(target)})"
                 )
+            } else if (networkChanged) {
+                val now = System.currentTimeMillis()
+                if (now - lastNetResetLogMs >= 1_500L) {
+                    lastNetResetLogMs = now
+                    NetworkClient.log("Сеть/VPN изменилась -> сброс пулов соединений и DNS")
+                }
             }
         }
-        applyWebViewProxy(target)
+        if (lastAppliedWebViewMode != target) {
+            lastAppliedWebViewMode = target
+            applyWebViewProxy(target)
+        }
     }
 
     private fun registerNetworkWatcher(ctx: Context) {
@@ -210,9 +264,9 @@ object NothingDpiProxy {
         try {
             val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
             val cb = object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) = refreshNetworkState()
-                override fun onLost(network: Network) = refreshNetworkState()
-                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = refreshNetworkState()
+                override fun onAvailable(network: Network) = refreshNetworkState(forceReset = false)
+                override fun onLost(network: Network) = refreshNetworkState(forceReset = true)
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = refreshNetworkState(forceReset = false)
             }
             val req = NetworkRequest.Builder()
                 .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)

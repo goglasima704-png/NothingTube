@@ -10,6 +10,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.schabi.newpipe.extractor.InfoItem
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.Page
@@ -429,6 +430,7 @@ object YouTubeRepository {
 
     suspend fun loadStreamDetails(videoUrl: String, forceRefresh: Boolean = false): StreamDetails {
         val startedMs = System.currentTimeMillis()
+        val vid = InnerTubeFallback.extractVideoId(videoUrl) ?: videoUrl.takeLast(11)
         if (forceRefresh) {
             resetDirectFailureHint()
         } else {
@@ -443,31 +445,40 @@ object YouTubeRepository {
         var stage1Result: StreamDetails? = null
 
         try {
-            val fast = withTimeout(3_800L) {
+            val fast = withTimeoutOrNull(6_500L) {
                 InnerTubeFallback.fetchStreamDetailsFast(videoUrl)
             }
-            stage1Result = fast
-            if (fast.qualities.any { it.height >= 720 }) {
-                lastDirectFailureAt = 0L
-                lastStreamSource = "InnerTube (${InnerTubeFallback.lastWorkingProfileLabel ?: "Direct"})"
-                lastStreamLoadMs = System.currentTimeMillis() - startedMs
-                synchronized(streamCache) { streamCache.put(videoUrl, Pair(System.currentTimeMillis(), fast)) }
-                return fast
+            if (fast == null) {
+                stage1Err = "Таймаут прямого этапа (6.5с)"
+                NetworkClient.log("Этап 1 ($vid): таймаут 6.5с")
+            } else {
+                stage1Result = fast
+                if (fast.qualities.any { it.height >= 720 }) {
+                    lastDirectFailureAt = 0L
+                    lastStreamSource = "InnerTube (${InnerTubeFallback.lastWorkingProfileLabel ?: "Direct"})"
+                    lastStreamLoadMs = System.currentTimeMillis() - startedMs
+                    NetworkClient.log("Поток $vid OK: $lastStreamSource (${lastStreamLoadMs} мс)")
+                    synchronized(streamCache) { streamCache.put(videoUrl, Pair(System.currentTimeMillis(), fast)) }
+                    return fast
+                }
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
             stage1Err = t.message
-            NetworkClient.log("Этап 1 (прямой): ${t.message ?: t.javaClass.simpleName}")
+            NetworkClient.log("Этап 1 ($vid): ${t.message ?: t.javaClass.simpleName}")
         }
 
         val stage2 = try {
-            withTimeout(8_000L) {
+            withTimeoutOrNull(8_000L) {
                 raceBackupProviders(videoUrl)
+            }.also {
+                if (it == null) NetworkClient.log("Этап 2 ($vid): резерв не ответил (8с)")
             }
         } catch (ce: CancellationException) {
             throw ce
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            NetworkClient.log("Этап 2 ($vid): ${t.message ?: t.javaClass.simpleName}")
             null
         }
         val merged = mergeDetails(stage2, stage1Result)
@@ -475,12 +486,16 @@ object YouTubeRepository {
             lastDirectFailureAt = 0L
             lastStreamSource = if (stage2 != null) "Резерв (Invidious/NewPipe)" else "InnerTube (SD)"
             lastStreamLoadMs = System.currentTimeMillis() - startedMs
+            NetworkClient.log("Поток $vid OK: $lastStreamSource (${lastStreamLoadMs} мс)")
             synchronized(streamCache) { streamCache.put(videoUrl, Pair(System.currentTimeMillis(), merged)) }
             return merged
         }
 
         lastDirectFailureAt = System.currentTimeMillis()
+        lastStreamSource = "Fallback -> WebView"
+        lastStreamLoadMs = System.currentTimeMillis() - startedMs
         val msg = stage1Err ?: "Потоки заблокированы на текущем VPN-сервере"
+        NetworkClient.log("Поток $vid сбой (${lastStreamLoadMs} мс): $msg -> WebView")
         throw IllegalStateException("$msg (попробуй сменить сервер VPN или нажми Повторить)")
     }
 
@@ -557,8 +572,10 @@ object YouTubeRepository {
             val rawNp = loadViaNewPipe(videoUrl)
             val sample = rawNp.qualities.firstOrNull { it.height in 360..1080 } ?: rawNp.qualities.firstOrNull()
             if (sample != null) {
-                val ok = InnerTubeFallback.isStreamReachable(sample.videoUrl, sample.userAgent, sample.isHls) &&
+                val ok = DevModeManager.skipStreamProbe.value || (
+                    InnerTubeFallback.isStreamReachable(sample.videoUrl, sample.userAgent, sample.isHls) &&
                     (sample.audioUrl.isNullOrBlank() || InnerTubeFallback.isStreamReachable(sample.audioUrl, sample.userAgent, sample.isHls))
+                )
                 if (ok) {
                     NetworkClient.log("NewPipe: OK (${rawNp.qualities.size} кач.)")
                     return rawNp

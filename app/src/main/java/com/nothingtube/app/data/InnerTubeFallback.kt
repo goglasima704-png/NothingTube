@@ -143,6 +143,26 @@ object InnerTubeFallback {
         }
     }
 
+    private suspend fun probeStreamErrorSuspend(url: String, userAgent: String, isHls: Boolean): String? {
+        return try {
+            val b = Request.Builder()
+                .url(url)
+                .header("User-Agent", userAgent)
+                .header("Accept", "*/*")
+                .get()
+            if (!isHls) {
+                b.header("Range", "bytes=0-1023")
+            }
+            NetworkClient.executeCancellable(NetworkClient.probeHttpClient, b.build()).use { resp ->
+                if (resp.code == 200 || resp.code == 206) null else "Stream HTTP ${resp.code}"
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            "Stream ${t.javaClass.simpleName}"
+        }
+    }
+
     fun isStreamReachable(url: String, userAgent: String, isHls: Boolean): Boolean {
         return probeStreamError(url, userAgent, isHls) == null
     }
@@ -220,10 +240,10 @@ object InnerTubeFallback {
         if (!DevModeManager.skipStreamProbe.value) {
             val sample = parsed.qualities.firstOrNull { it.height in 360..1080 } ?: parsed.qualities.first()
             val (videoErr, audioErr) = coroutineScope {
-                val vDef = async(Dispatchers.IO) { probeStreamError(sample.videoUrl, sample.userAgent, sample.isHls) }
+                val vDef = async(Dispatchers.IO) { probeStreamErrorSuspend(sample.videoUrl, sample.userAgent, sample.isHls) }
                 val aDef = async(Dispatchers.IO) {
                     if (sample.audioUrl.isNullOrBlank()) null
-                    else probeStreamError(sample.audioUrl, sample.userAgent, sample.isHls)
+                    else probeStreamErrorSuspend(sample.audioUrl, sample.userAgent, sample.isHls)
                 }
                 vDef.await() to aDef.await()
             }
@@ -236,7 +256,7 @@ object InnerTubeFallback {
         return parsed
     }
 
-    private fun requestPlayer(videoId: String, profile: ClientProfile, useAuth: Boolean): JSONObject {
+    private suspend fun requestPlayer(videoId: String, profile: ClientProfile, useAuth: Boolean): JSONObject {
         val clientJson = JSONObject().apply {
             put("clientName", profile.name)
             put("clientVersion", profile.version)
@@ -285,7 +305,7 @@ object InnerTubeFallback {
             }
         }
 
-        NetworkClient.probeHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+        NetworkClient.executeCancellable(NetworkClient.probeHttpClient, reqBuilder.build()).use { resp ->
             val body = resp.body?.string() ?: ""
             if (!resp.isSuccessful || body.isBlank()) {
                 throw IllegalStateException("HTTP ${resp.code}")
@@ -294,7 +314,7 @@ object InnerTubeFallback {
         }
     }
 
-    private fun parsePlayerResponse(videoUrl: String, root: JSONObject, profile: ClientProfile): StreamDetails {
+    private suspend fun parsePlayerResponse(videoUrl: String, root: JSONObject, profile: ClientProfile): StreamDetails {
         val ua = profile.userAgent
         val videoDetails = root.optJSONObject("videoDetails")
         val title = videoDetails?.optString("title").orEmpty().trim()
@@ -476,14 +496,14 @@ object InnerTubeFallback {
         )
     }
 
-    private fun parseMasterHlsQualities(masterUrl: String, ua: String): List<VideoQualityOption> {
+    private suspend fun parseMasterHlsQualities(masterUrl: String, ua: String): List<VideoQualityOption> {
         return try {
             val req = Request.Builder()
                 .url(masterUrl)
                 .header("User-Agent", ua)
                 .get()
                 .build()
-            val text = NetworkClient.probeHttpClient.newCall(req).execute().use { resp ->
+            val text = NetworkClient.executeCancellable(NetworkClient.probeHttpClient, req).use { resp ->
                 if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
             }
             if (text.isBlank()) return emptyList()
@@ -538,6 +558,8 @@ object InnerTubeFallback {
                 idx++
             }
             map.values.sortedByDescending { it.height }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: Throwable) {
             emptyList()
         }

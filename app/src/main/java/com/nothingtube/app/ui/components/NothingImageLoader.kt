@@ -25,6 +25,9 @@ object NothingImageLoader {
                 }
                 val imgClient = NetworkClient.okHttpClient.newBuilder()
                     .dispatcher(imgDispatcher)
+                    .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+                    .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+                    .callTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
                     .build()
                 val loader = ImageLoader.Builder(appCtx)
                     .okHttpClient(imgClient)

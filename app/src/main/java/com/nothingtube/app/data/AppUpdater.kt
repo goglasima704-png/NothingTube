@@ -401,55 +401,163 @@ object AppUpdater {
     }
 
     private fun fetchLatestRelease(): UpdateReleaseInfo? {
+        var apiError: Throwable? = null
+        try {
+            val req = Request.Builder()
+                .url(LATEST_API_URL)
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "NothingTube-Android")
+                .get()
+                .build()
+            NetworkClient.okHttpClient.newCall(req).execute().use { resp ->
+                if (resp.code == 404) return null
+                val raw = resp.body?.string().orEmpty()
+                if (resp.isSuccessful && raw.startsWith("{")) {
+                    val json = JSONObject(raw)
+                    if (json.optBoolean("draft", false)) return null
+                    val tag = json.optString("tag_name", "").trim()
+                    if (tag.isBlank()) return null
+                    val name = json.optString("name", "").trim().ifBlank { "NothingTube $tag" }
+                    val body = json.optString("body", "").trim()
+                    val htmlUrl = json.optString("html_url", "https://github.com/$REPO_OWNER/$REPO_NAME/releases").trim()
+                    val publishedAt = json.optString("published_at", "").take(10)
+
+                    var apkUrl: String? = null
+                    var apkName: String? = null
+                    var apkSize = 0L
+                    val assets = json.optJSONArray("assets")
+                    if (assets != null) {
+                        for (i in 0 until assets.length()) {
+                            val a = assets.optJSONObject(i) ?: continue
+                            val aName = a.optString("name", "").trim()
+                            val dlUrl = a.optString("browser_download_url", "").trim()
+                            if (aName.endsWith(".apk", ignoreCase = true) && dlUrl.startsWith("http")) {
+                                apkUrl = dlUrl
+                                apkName = aName
+                                apkSize = a.optLong("size", 0L)
+                                break
+                            }
+                        }
+                    }
+                    return UpdateReleaseInfo(
+                        tagName = tag,
+                        title = name,
+                        changelog = body,
+                        apkUrl = apkUrl,
+                        apkName = apkName,
+                        apkSizeBytes = apkSize,
+                        htmlUrl = htmlUrl,
+                        publishedAt = publishedAt
+                    )
+                }
+                apiError = IllegalStateException("GitHub API HTTP ${resp.code}")
+                NetworkClient.log("Обновления: GitHub API HTTP ${resp.code} -> веб-фолбэк")
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            apiError = t
+            NetworkClient.log("Обновления: GitHub API сбой (${t.javaClass.simpleName}) -> веб-фолбэк")
+        }
+
+        return try {
+            fetchLatestReleaseViaWeb()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (webErr: Throwable) {
+            throw (apiError ?: webErr)
+        }
+    }
+
+    private fun fetchLatestReleaseViaWeb(): UpdateReleaseInfo? {
+        val latestWebUrl = "https://github.com/$REPO_OWNER/$REPO_NAME/releases/latest"
         val req = Request.Builder()
-            .url(LATEST_API_URL)
-            .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "NothingTube-Android")
+            .url(latestWebUrl)
+            .header("User-Agent", NetworkClient.USER_AGENT)
+            .header("Accept", "text/html,application/xhtml+xml")
             .get()
             .build()
+
+        var tag = ""
+        var finalUrl = latestWebUrl
+        var pageHtml = ""
         NetworkClient.okHttpClient.newCall(req).execute().use { resp ->
             if (resp.code == 404) return null
-            val raw = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful || !raw.startsWith("{")) {
-                throw IllegalStateException("GitHub API HTTP ${resp.code}")
+            if (!resp.isSuccessful) {
+                throw IllegalStateException("GitHub Web HTTP ${resp.code}")
             }
-            val json = JSONObject(raw)
-            if (json.optBoolean("draft", false)) return null
-            val tag = json.optString("tag_name", "").trim()
-            if (tag.isBlank()) return null
-            val name = json.optString("name", "").trim().ifBlank { "NothingTube $tag" }
-            val body = json.optString("body", "").trim()
-            val htmlUrl = json.optString("html_url", "https://github.com/$REPO_OWNER/$REPO_NAME/releases").trim()
-            val publishedAt = json.optString("published_at", "").take(10)
+            finalUrl = resp.request.url.toString()
+            pageHtml = resp.body?.string().orEmpty()
+            val rawTag = Regex("/releases/tag/([^/?#]+)").find(finalUrl)?.groupValues?.get(1).orEmpty()
+            tag = if (rawTag.isNotBlank()) {
+                try {
+                    java.net.URLDecoder.decode(rawTag, "UTF-8").trim()
+                } catch (_: Throwable) {
+                    rawTag.trim()
+                }
+            } else {
+                ""
+            }
+        }
+        if (tag.isBlank()) return null
 
-            var apkUrl: String? = null
-            var apkName: String? = null
-            var apkSize = 0L
-            val assets = json.optJSONArray("assets")
-            if (assets != null) {
-                for (i in 0 until assets.length()) {
-                    val a = assets.optJSONObject(i) ?: continue
-                    val aName = a.optString("name", "").trim()
-                    val dlUrl = a.optString("browser_download_url", "").trim()
-                    if (aName.endsWith(".apk", ignoreCase = true) && dlUrl.startsWith("http")) {
-                        apkUrl = dlUrl
-                        apkName = aName
-                        apkSize = a.optLong("size", 0L)
-                        break
+        val publishedAt = Regex("datetime=\"(\\d{4}-\\d{2}-\\d{2})").find(pageHtml)?.groupValues?.get(1).orEmpty()
+        val rawBody = Regex("<div[^>]*class=\"[^\"]*markdown-body[^\"]*\"[^>]*>([\\s\\S]*?)</div>", RegexOption.IGNORE_CASE)
+            .find(pageHtml)?.groupValues?.get(1).orEmpty()
+        val changelog = rawBody
+            .replace(Regex("(?i)<br\\s*/?>"), "\n")
+            .replace(Regex("(?i)</p>|</li>|</h[1-6]>"), "\n")
+            .replace(Regex("<[^>]+>"), "")
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&nbsp;", " ")
+            .replace(Regex("\\n{3,}"), "\n\n")
+            .trim()
+
+        val apkRegex = Regex("href=\"(/[^\"]+/releases/download/[^\"]+\\.apk)\"", RegexOption.IGNORE_CASE)
+        var apkPath = apkRegex.find(pageHtml)?.groupValues?.get(1)
+
+        if (apkPath.isNullOrBlank()) {
+            val encTag = try {
+                java.net.URLEncoder.encode(tag, "UTF-8").replace("+", "%20")
+            } catch (_: Throwable) {
+                tag
+            }
+            val assetsUrl = "https://github.com/$REPO_OWNER/$REPO_NAME/releases/expanded_assets/$encTag"
+            val aReq = Request.Builder()
+                .url(assetsUrl)
+                .header("User-Agent", NetworkClient.USER_AGENT)
+                .header("Accept", "text/html")
+                .header("X-Requested-With", "XMLHttpRequest")
+                .get()
+                .build()
+            try {
+                NetworkClient.okHttpClient.newCall(aReq).execute().use { aResp ->
+                    if (aResp.isSuccessful) {
+                        val aHtml = aResp.body?.string().orEmpty()
+                        apkPath = apkRegex.find(aHtml)?.groupValues?.get(1)
                     }
                 }
+            } catch (_: Throwable) {
             }
-            return UpdateReleaseInfo(
-                tagName = tag,
-                title = name,
-                changelog = body,
-                apkUrl = apkUrl,
-                apkName = apkName,
-                apkSizeBytes = apkSize,
-                htmlUrl = htmlUrl,
-                publishedAt = publishedAt
-            )
         }
+
+        val apkUrl = apkPath?.let { "https://github.com$it" }
+        val apkName = apkPath?.substringAfterLast('/')
+        NetworkClient.log("Обновления (веб): $tag${if (apkUrl != null) " • APK найден" else ""}")
+        return UpdateReleaseInfo(
+            tagName = tag,
+            title = "NothingTube $tag",
+            changelog = changelog,
+            apkUrl = apkUrl,
+            apkName = apkName,
+            apkSizeBytes = 0L,
+            htmlUrl = finalUrl,
+            publishedAt = publishedAt
+        )
     }
 
     fun compareVersions(remoteTag: String, currentVersion: String): Int {
@@ -487,6 +595,9 @@ object AppUpdater {
 
             NetworkClient.okHttpClient.newCall(relReq).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
+                if (resp.code == 403 || resp.code == 429) {
+                    throw IllegalStateException("Лимит GitHub API (60/час на IP VPN) — повтори позже или смени сервер")
+                }
                 if (!resp.isSuccessful || !raw.startsWith("[")) {
                     throw IllegalStateException("GitHub API HTTP ${resp.code}")
                 }

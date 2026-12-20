@@ -131,10 +131,69 @@ object NetworkClient {
     }
 
     @Volatile private var prewarmStarted = false
+    @Volatile private var lastPrewarmMs = 0L
+
+    fun evictAllConnections(prewarm: Boolean = true) {
+        try {
+            okHttpClient.connectionPool.evictAll()
+        } catch (_: Throwable) {
+        }
+        try {
+            probeHttpClient.connectionPool.evictAll()
+        } catch (_: Throwable) {
+        }
+        try {
+            streamingHttpClient.connectionPool.evictAll()
+        } catch (_: Throwable) {
+        }
+        if (prewarm) {
+            prewarmStarted = false
+            prewarmConnectionsAsync()
+        }
+    }
+
+    suspend fun executeCancellable(client: OkHttpClient, request: Request): okhttp3.Response =
+        kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+            val call = client.newCall(request)
+            cont.invokeOnCancellation {
+                try {
+                    call.cancel()
+                } catch (_: Throwable) {
+                }
+            }
+            call.enqueue(object : okhttp3.Callback {
+                override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
+                    if (cont.isActive) {
+                        cont.resumeWith(Result.failure(e))
+                    }
+                }
+
+                override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                    if (cont.isActive) {
+                        try {
+                            cont.resumeWith(Result.success(response))
+                        } catch (_: Throwable) {
+                            try {
+                                response.close()
+                            } catch (_: Throwable) {
+                            }
+                        }
+                    } else {
+                        try {
+                            response.close()
+                        } catch (_: Throwable) {
+                        }
+                    }
+                }
+            })
+        }
 
     fun prewarmConnectionsAsync() {
-        if (prewarmStarted) return
+        val now = System.currentTimeMillis()
+        if (prewarmStarted && now - lastPrewarmMs < 15_000L) return
+        if (now - lastPrewarmMs < 1_500L) return
         prewarmStarted = true
+        lastPrewarmMs = now
         val targets = listOf(
             "https://www.youtube.com/generate_204",
             "https://m.youtube.com/generate_204",
