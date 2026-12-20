@@ -234,6 +234,330 @@ private data class SettingsQualityEntry(
     val label: String
 )
 
+private data class PlayerHudConfig(
+    val swipeGesturesEnabled: Boolean,
+    val brightnessOnLeft: Boolean,
+    val brightnessZonePercent: Int,
+    val volumeZonePercent: Int,
+    val gestureHudScale: Float,
+    val hudButtonScale: Float,
+    val hudShowCaptions: Boolean,
+    val hudShowPrevNext: Boolean,
+    val hudShowZoomBtn: Boolean,
+    val hudShowMuteBtn: Boolean,
+    val hudShowChapter: Boolean,
+    val hudShowActionsRow: Boolean,
+    val hudActionsAlign: String,
+    val doubleTapSeekEnabled: Boolean,
+    val doubleTapSeekSec: Int,
+    val safeDoubleTapZone: Boolean,
+    val holdSpeedEnabled: Boolean,
+    val holdSpeedRate: Float,
+    val pinchZoomEnabled: Boolean,
+    val defaultZoomFill: Boolean
+)
+
+@Composable
+private fun rememberPlayerHudConfig(): PlayerHudConfig {
+    val hudCfg = rememberPlayerHudConfig()
+    val hudButtonScale by AppSettings.hudButtonScale.collectAsState()
+    val hudShowCaptions by AppSettings.hudShowCaptions.collectAsState()
+    val hudShowPrevNext by AppSettings.hudShowPrevNext.collectAsState()
+    val hudShowZoomBtn by AppSettings.hudShowZoomBtn.collectAsState()
+    val hudShowMuteBtn by AppSettings.hudShowMuteBtn.collectAsState()
+    val hudShowChapter by AppSettings.hudShowChapter.collectAsState()
+    val hudShowActionsRow by AppSettings.hudShowActionsRow.collectAsState()
+    val hudActionsAlign by AppSettings.hudActionsAlign.collectAsState()
+    val doubleTapSeekEnabled by AppSettings.doubleTapSeekEnabled.collectAsState()
+    val doubleTapSeekSec by AppSettings.doubleTapSeekSec.collectAsState()
+    val safeDoubleTapZone by AppSettings.safeDoubleTapZone.collectAsState()
+    val holdSpeedEnabled by AppSettings.holdSpeedEnabled.collectAsState()
+    val holdSpeedRate by AppSettings.holdSpeedRate.collectAsState()
+    val pinchZoomEnabled by AppSettings.pinchZoomEnabled.collectAsState()
+    val defaultZoomFill by AppSettings.defaultZoomFill.collectAsState()
+    return PlayerHudConfig(
+        swipeGesturesEnabled = swipeGesturesEnabled,
+        brightnessOnLeft = brightnessOnLeft,
+        brightnessZonePercent = brightnessZonePercent,
+        volumeZonePercent = volumeZonePercent,
+        gestureHudScale = gestureHudScale,
+        hudButtonScale = hudButtonScale,
+        hudShowCaptions = hudShowCaptions,
+        hudShowPrevNext = hudShowPrevNext,
+        hudShowZoomBtn = hudShowZoomBtn,
+        hudShowMuteBtn = hudShowMuteBtn,
+        hudShowChapter = hudShowChapter,
+        hudShowActionsRow = hudShowActionsRow,
+        hudActionsAlign = hudActionsAlign,
+        doubleTapSeekEnabled = doubleTapSeekEnabled,
+        doubleTapSeekSec = doubleTapSeekSec,
+        safeDoubleTapZone = safeDoubleTapZone,
+        holdSpeedEnabled = holdSpeedEnabled,
+        holdSpeedRate = holdSpeedRate,
+        pinchZoomEnabled = pinchZoomEnabled,
+        defaultZoomFill = defaultZoomFill
+    )
+}
+
+private fun buildExactQualityOptions(
+    ruHeights: List<Int>?,
+    directQualities: List<VideoQualityOption>?,
+    webRealHeights: List<Int>,
+    webAvailableQualities: List<String>,
+    useMasterHls: Boolean,
+    usingExo: Boolean,
+    settingsQualityEntries: List<SettingsQualityEntry>
+): List<Pair<String, String>> {
+    val set = LinkedHashSet<Int>()
+    ruHeights?.forEach { if (it >= 144) set.add(it) }
+    webRealHeights.forEach { if (it >= 144) set.add(it) }
+    directQualities?.forEach { if (it.height >= 144) set.add(it.height) }
+    if (set.isEmpty()) {
+        webAvailableQualities.forEach { code ->
+            val h = when (code.lowercase(java.util.Locale.US)) {
+                "highres", "hd2160" -> 2160
+                "hd1440" -> 1440
+                "hd1080" -> 1080
+                "hd720" -> 720
+                "large" -> 480
+                "medium" -> 360
+                "small" -> 240
+                "tiny" -> 144
+                else -> 0
+            }
+            if (h >= 144) set.add(h)
+        }
+    }
+    val realHeights = set.sortedDescending()
+    val realMaxH = realHeights.firstOrNull() ?: 0
+    if (realHeights.isEmpty()) {
+        return settingsQualityEntries.map { it.id to it.label }
+    }
+    fun fmtH(h: Int): String = when {
+        h >= 2160 -> "4K (2160p)"
+        h >= 1440 -> "2K (1440p)"
+        else -> "${h}p"
+    }
+    fun codeForH(h: Int): String = when {
+        h >= 2160 -> "hd2160"
+        h >= 1440 -> "hd1440"
+        h >= 1080 -> "hd1080"
+        h >= 720 -> "hd720"
+        h >= 480 -> "large"
+        h >= 360 -> "medium"
+        h >= 240 -> "small"
+        else -> "tiny"
+    }
+    return when {
+        useMasterHls -> buildList {
+            add("0" to "Авто")
+            realHeights.forEach { h -> add(h.toString() to fmtH(h)) }
+        }
+        usingExo -> settingsQualityEntries
+            .filter { entry ->
+                val eh = entry.id.replace("4K", "2160").replace("2K", "1440").filter { it.isDigit() }.toIntOrNull() ?: 0
+                eh == 0 || eh <= realMaxH
+            }
+            .map { entry ->
+                val lbl = when (entry.label) {
+                    "2160P", "4K" -> "4K (2160p)"
+                    "1440P", "2K" -> "2K (1440p)"
+                    else -> entry.label
+                }
+                entry.id to lbl
+            }
+        else -> buildList {
+            add("auto" to "Авто")
+            val seenCodes = HashSet<String>()
+            realHeights.forEach { h ->
+                val c = codeForH(h)
+                if (seenCodes.add(c)) add(c to fmtH(h))
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactMiniPlayerOverlay(
+    curSec: Float,
+    durSec: Float,
+    miniControlsVisible: Boolean,
+    currentlyPlaying: Boolean,
+    isMutedNow: Boolean,
+    onTapOverlay: () -> Unit,
+    onCycleSize: () -> Unit,
+    onClose: () -> Unit,
+    onSeekBy: (Float) -> Unit,
+    onTogglePlay: () -> Unit,
+    onToggleMute: () -> Unit,
+    onExpand: () -> Unit
+) {
+    val miniFrac = if (durSec > 1f) (curSec / durSec).coerceIn(0f, 1f) else 0f
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onTapOverlay
+            )
+    ) {
+        androidx.compose.animation.AnimatedVisibility(
+            visible = miniControlsVisible || !currentlyPlaying,
+            enter = fadeIn(tween(160)),
+            exit = fadeOut(tween(220)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x55000000))
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xAA000000))
+                        .clickable(onClick = onCycleSize)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AspectRatio,
+                        contentDescription = "Размер окна",
+                        tint = Color.White,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xAA000000))
+                        .clickable {
+                            NothingHaptics.tick()
+                            onClose()
+                        }
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Закрыть мини-видео",
+                        tint = Color.White,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.align(Alignment.Center)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xAA000000))
+                            .clickable { onSeekBy(-10f) }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Replay10,
+                            contentDescription = "-10 сек",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xCC0A0A0D))
+                            .border(1.dp, NothingColors.Red, CircleShape)
+                            .clickable(onClick = onTogglePlay)
+                    ) {
+                        Icon(
+                            imageVector = if (currentlyPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (currentlyPlaying) "Пауза" else "Пуск",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xAA000000))
+                            .clickable { onSeekBy(10f) }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Forward10,
+                            contentDescription = "+10 сек",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 6.dp, bottom = 7.dp)
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xAA000000))
+                        .clickable(onClick = onToggleMute)
+                ) {
+                    Icon(
+                        imageVector = if (isMutedNow) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                        contentDescription = "Звук",
+                        tint = if (isMutedNow) NothingColors.Red else Color.White,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 6.dp, bottom = 7.dp)
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xAA000000))
+                        .clickable {
+                            NothingHaptics.tick()
+                            onExpand()
+                        }
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Fullscreen,
+                        contentDescription = "Развернуть",
+                        tint = Color.White,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+        }
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .height(2.5.dp)
+                .background(Color(0x44FFFFFF))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(miniFrac)
+                    .height(2.5.dp)
+                    .background(NothingColors.Red)
+            )
+        }
+    }
+}
+
 @OptIn(UnstableApi::class)
 @Composable
 fun NothingPlayerScreen(
@@ -280,22 +604,7 @@ fun NothingPlayerScreen(
     val sbCategories by AppSettings.sbCategories.collectAsState()
     val miniPlayerCorner by AppSettings.miniPlayerCorner.collectAsState()
     val nightAudioEnabled by AppSettings.nightAudioEnabled.collectAsState()
-    val hudButtonScale by AppSettings.hudButtonScale.collectAsState()
-    val hudShowCaptions by AppSettings.hudShowCaptions.collectAsState()
-    val hudShowPrevNext by AppSettings.hudShowPrevNext.collectAsState()
-    val hudShowZoomBtn by AppSettings.hudShowZoomBtn.collectAsState()
-    val hudShowMuteBtn by AppSettings.hudShowMuteBtn.collectAsState()
-    val hudShowChapter by AppSettings.hudShowChapter.collectAsState()
-    val hudShowActionsRow by AppSettings.hudShowActionsRow.collectAsState()
-    val hudActionsAlign by AppSettings.hudActionsAlign.collectAsState()
-    val doubleTapSeekEnabled by AppSettings.doubleTapSeekEnabled.collectAsState()
-    val doubleTapSeekSec by AppSettings.doubleTapSeekSec.collectAsState()
-    val safeDoubleTapZone by AppSettings.safeDoubleTapZone.collectAsState()
     val targetFps by AppSettings.targetFps.collectAsState()
-    val holdSpeedEnabled by AppSettings.holdSpeedEnabled.collectAsState()
-    val holdSpeedRate by AppSettings.holdSpeedRate.collectAsState()
-    val pinchZoomEnabled by AppSettings.pinchZoomEnabled.collectAsState()
-    val defaultZoomFill by AppSettings.defaultZoomFill.collectAsState()
     var showPlayerGestureDialog by remember { mutableStateOf(false) }
     var showPlayerCustomizerDialog by remember { mutableStateOf(false) }
     var miniOffsetX by remember { mutableStateOf(0f) }
@@ -468,7 +777,7 @@ fun NothingPlayerScreen(
         if (usingWeb) webController.protectRotation()
         val shouldResumeExo = usingExo && exoPlayer.playWhenReady
         if (isFullscreen) {
-            if (defaultZoomFill) isZoomFill = true
+            if (hudCfg.defaultZoomFill) isZoomFill = true
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             activity?.window?.let { win ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -1510,12 +1819,9 @@ fun NothingPlayerScreen(
                         modifier = Modifier.fillMaxSize()
                     )
                 } else if (usingWeb) {
-                    val webStartSec = remember(initialVideo.url, usingWeb) {
-                        if (exoPositionSec > 1f) exoPositionSec else initialStartSec
-                    }
                     NothingVideoSurface(
                         videoId = videoId!!,
-                        initialStartSec = webStartSec,
+                        initialStartSec = if (exoPositionSec > 1f) exoPositionSec else initialStartSec,
                         zoomScale = zoomScale,
                         autoSkipAds = autoSkipAds,
                         subtitleSizeSp = subtitleSizeSp,
@@ -1590,10 +1896,10 @@ fun NothingPlayerScreen(
                 if (!compactMini && !isInPipMode) {
                 NothingPlayerHud(
                     visible = controlsVisible && isVideoReady,
-                    swipeGesturesEnabled = swipeGesturesEnabled,
-                    brightnessOnLeft = brightnessOnLeft,
-                    brightnessZonePercent = brightnessZonePercent,
-                    volumeZonePercent = volumeZonePercent,
+                    swipeGesturesEnabled = hudCfg.swipeGesturesEnabled,
+                    brightnessOnLeft = hudCfg.brightnessOnLeft,
+                    brightnessZonePercent = hudCfg.brightnessZonePercent,
+                    volumeZonePercent = hudCfg.volumeZonePercent,
                     isSpeedBoost = isSpeedBoost,
                     chapters = videoChapters,
                     onOpenChapters = { showChaptersSheet = true },
@@ -1602,26 +1908,26 @@ fun NothingPlayerScreen(
                         scrubSec = sec
                         scrubFraction = frac
                     },
-                    hudButtonScale = hudButtonScale,
-                    hudShowCaptions = hudShowCaptions,
-                    hudShowPrevNext = hudShowPrevNext,
-                    hudShowZoomBtn = hudShowZoomBtn,
-                    hudShowMuteBtn = hudShowMuteBtn,
-                    hudShowChapter = hudShowChapter,
-                    hudShowActionsRow = hudShowActionsRow,
-                    hudActionsAlign = hudActionsAlign,
-                    doubleTapSeekEnabled = doubleTapSeekEnabled,
-                    doubleTapSeekSec = doubleTapSeekSec,
-                    safeDoubleTapZone = safeDoubleTapZone,
-                    holdSpeedEnabled = holdSpeedEnabled,
-                    pinchZoomEnabled = pinchZoomEnabled,
+                    hudButtonScale = hudCfg.hudButtonScale,
+                    hudShowCaptions = hudCfg.hudShowCaptions,
+                    hudShowPrevNext = hudCfg.hudShowPrevNext,
+                    hudShowZoomBtn = hudCfg.hudShowZoomBtn,
+                    hudShowMuteBtn = hudCfg.hudShowMuteBtn,
+                    hudShowChapter = hudCfg.hudShowChapter,
+                    hudShowActionsRow = hudCfg.hudShowActionsRow,
+                    hudActionsAlign = hudCfg.hudActionsAlign,
+                    doubleTapSeekEnabled = hudCfg.doubleTapSeekEnabled,
+                    doubleTapSeekSec = hudCfg.doubleTapSeekSec,
+                    safeDoubleTapZone = hudCfg.safeDoubleTapZone,
+                    holdSpeedEnabled = hudCfg.holdSpeedEnabled,
+                    pinchZoomEnabled = hudCfg.pinchZoomEnabled,
                     onSetZoomFill = { fill ->
                         hudTouchNonce++
                         isZoomFill = fill
                     },
                     onSpeedBoostChange = { boosted ->
                         isSpeedBoost = boosted
-                        val targetRate = if (boosted) holdSpeedRate else playbackRate
+                        val targetRate = if (boosted) hudCfg.holdSpeedRate else playbackRate
                         if (usingExo) exoPlayer.setPlaybackSpeed(targetRate) else webController.setPlaybackRate(targetRate)
                     },
                     onGestureOverlay = { lbl, frac, isBr ->
@@ -1816,7 +2122,7 @@ fun NothingPlayerScreen(
                             .padding(horizontal = 12.dp, vertical = 6.dp)
                     ) {
                         Text(
-                            text = "${if (holdSpeedRate % 1f == 0f) holdSpeedRate.toInt() else holdSpeedRate}X УСКОРЕНИЕ",
+                            text = "${if (hudCfg.holdSpeedRate % 1f == 0f) hudCfg.holdSpeedRate.toInt() else hudCfg.holdSpeedRate}X УСКОРЕНИЕ",
                             color = Color.White,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
@@ -1826,7 +2132,7 @@ fun NothingPlayerScreen(
                     }
                 }
                 if (!compactMini && !isInPipMode && gestureLabel != null) {
-                    val sc = gestureHudScale.coerceIn(0.75f, 1.8f)
+                    val sc = hudCfg.gestureHudScale.coerceIn(0.75f, 1.8f)
                     val barColor = if (gestureIsBrightness) Color(0xFFFFB300) else NothingColors.Red
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1881,225 +2187,61 @@ fun NothingPlayerScreen(
                         modifier = Modifier.align(Alignment.BottomStart)
                     )
                 }
-                // Чистое мини-видео как в YouTube: компактные угловые кнопки автоскрываются через 2.4с
                 if (compactMini) {
-                    val miniFrac = if (durSec > 1f) (curSec / durSec).coerceIn(0f, 1f) else 0f
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) {
-                                if (miniControlsVisible) {
-                                    onExpand()
-                                } else {
-                                    miniControlsVisible = true
-                                    miniTouchNonce++
-                                }
+                    CompactMiniPlayerOverlay(
+                        curSec = curSec,
+                        durSec = durSec,
+                        miniControlsVisible = miniControlsVisible,
+                        currentlyPlaying = currentlyPlaying,
+                        isMutedNow = isMutedNow,
+                        onTapOverlay = {
+                            if (miniControlsVisible) {
+                                onExpand()
+                            } else {
+                                miniControlsVisible = true
+                                miniTouchNonce++
                             }
-                    ) {
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = miniControlsVisible || !currentlyPlaying,
-                            enter = fadeIn(tween(160)),
-                            exit = fadeOut(tween(220)),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(Color(0x55000000))
-                            ) {
-                                // Размер мини-окна (слева сверху)
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .align(Alignment.TopStart)
-                                        .padding(6.dp)
-                                        .size(28.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xAA000000))
-                                        .clickable {
-                                            miniTouchNonce++
-                                            NothingHaptics.tick()
-                                            miniWidthDp = when {
-                                                miniWidthDp < 200f -> 236f
-                                                miniWidthDp < 265f -> maxMiniW.coerceAtMost(300f)
-                                                else -> 178f
-                                            }
-                                        }
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AspectRatio,
-                                        contentDescription = "Размер окна",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                }
-                                // Закрыть мини-видео (справа сверху)
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(6.dp)
-                                        .size(28.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xAA000000))
-                                        .clickable {
-                                            NothingHaptics.tick()
-                                            onClose()
-                                        }
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Закрыть мини-видео",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                }
-                                // Центр: -10с / Пауза-Пуск / +10с
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier.align(Alignment.Center)
-                                ) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xAA000000))
-                                            .clickable {
-                                                miniTouchNonce++
-                                                NothingHaptics.tick()
-                                                if (usingExo) {
-                                                    exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
-                                                } else {
-                                                    webController.seekBy(-10f)
-                                                }
-                                            }
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Replay10,
-                                            contentDescription = "-10 сек",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xCC0A0A0D))
-                                            .border(1.dp, NothingColors.Red, CircleShape)
-                                            .clickable {
-                                                miniTouchNonce++
-                                                NothingHaptics.tap()
-                                                if (usingExo) {
-                                                    if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-                                                } else {
-                                                    webController.togglePlayPause()
-                                                }
-                                            }
-                                    ) {
-                                        Icon(
-                                            imageVector = if (currentlyPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                            contentDescription = if (currentlyPlaying) "Пауза" else "Пуск",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xAA000000))
-                                            .clickable {
-                                                miniTouchNonce++
-                                                NothingHaptics.tick()
-                                                if (usingExo) {
-                                                    exoPlayer.seekTo((exoPlayer.currentPosition + 10_000L).coerceAtLeast(0L))
-                                                } else {
-                                                    webController.seekBy(10f)
-                                                }
-                                            }
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Forward10,
-                                            contentDescription = "+10 сек",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                }
-                                // Звук (слева снизу)
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .align(Alignment.BottomStart)
-                                        .padding(start = 6.dp, bottom = 7.dp)
-                                        .size(26.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xAA000000))
-                                        .clickable {
-                                            miniTouchNonce++
-                                            NothingHaptics.tick()
-                                            if (usingExo) {
-                                                exoMuted = !exoMuted
-                                                exoPlayer.volume = if (exoMuted) 0f else 1f
-                                            } else {
-                                                webController.toggleMute()
-                                            }
-                                        }
-                                ) {
-                                    Icon(
-                                        imageVector = if (isMutedNow) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
-                                        contentDescription = "Звук",
-                                        tint = if (isMutedNow) NothingColors.Red else Color.White,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                                // Развернуть обратно в полный плеер (справа снизу)
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .padding(end = 6.dp, bottom = 7.dp)
-                                        .size(26.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xAA000000))
-                                        .clickable {
-                                            NothingHaptics.tick()
-                                            onExpand()
-                                        }
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Fullscreen,
-                                        contentDescription = "Развернуть",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                }
+                        },
+                        onCycleSize = {
+                            miniTouchNonce++
+                            NothingHaptics.tick()
+                            miniWidthDp = when {
+                                miniWidthDp < 200f -> 236f
+                                miniWidthDp < 265f -> maxMiniW.coerceAtMost(300f)
+                                else -> 178f
                             }
-                        }
-                        // Тонкая полоска прогресса в самом низу мини-видео
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .fillMaxWidth()
-                                .height(2.5.dp)
-                                .background(Color(0x44FFFFFF))
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(miniFrac)
-                                    .height(2.5.dp)
-                                    .background(NothingColors.Red)
-                            )
-                        }
-                    }
+                        },
+                        onClose = onClose,
+                        onSeekBy = { delta ->
+                            miniTouchNonce++
+                            NothingHaptics.tick()
+                            if (usingExo) {
+                                exoPlayer.seekTo((exoPlayer.currentPosition + (delta * 1000f).toLong()).coerceAtLeast(0L))
+                            } else {
+                                webController.seekBy(delta)
+                            }
+                        },
+                        onTogglePlay = {
+                            miniTouchNonce++
+                            NothingHaptics.tap()
+                            if (usingExo) {
+                                if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                            } else {
+                                webController.togglePlayPause()
+                            }
+                        },
+                        onToggleMute = {
+                            miniTouchNonce++
+                            NothingHaptics.tick()
+                            if (usingExo) {
+                                exoMuted = !exoMuted
+                                exoPlayer.volume = if (exoMuted) 0f else 1f
+                            } else {
+                                webController.toggleMute()
+                            }
+                        },
+                        onExpand = onExpand
+                    )
                 }
             }
 
@@ -2606,75 +2748,24 @@ fun NothingPlayerScreen(
             exit = slideOutVertically(targetOffsetY = { it / 3 }, animationSpec = tween(200)) + fadeOut(tween(180)),
             modifier = Modifier.fillMaxSize()
         ) {
-            val realHeights = remember(ruMeta?.availableHeights, directDetails?.qualities, webState.realHeights, webState.availableQualities) {
-                val set = LinkedHashSet<Int>()
-                ruMeta?.availableHeights?.forEach { if (it >= 144) set.add(it) }
-                webState.realHeights.forEach { if (it >= 144) set.add(it) }
-                directDetails?.qualities?.forEach { if (it.height >= 144) set.add(it.height) }
-                if (set.isEmpty()) {
-                    webState.availableQualities.forEach { code ->
-                        val h = when (code.lowercase(java.util.Locale.US)) {
-                            "highres", "hd2160" -> 2160
-                            "hd1440" -> 1440
-                            "hd1080" -> 1080
-                            "hd720" -> 720
-                            "large" -> 480
-                            "medium" -> 360
-                            "small" -> 240
-                            "tiny" -> 144
-                            else -> 0
-                        }
-                        if (h >= 144) set.add(h)
-                    }
-                }
-                set.sortedDescending()
-            }
-            val realMaxH = realHeights.firstOrNull() ?: 0
-            val exactQualityOptions = remember(realHeights, realMaxH, useMasterHls, usingExo, settingsQualityEntries) {
-                fun fmtH(h: Int): String = when {
-                    h >= 2160 -> "4K (2160p)"
-                    h >= 1440 -> "2K (1440p)"
-                    else -> "${h}p"
-                }
-                fun codeForH(h: Int): String = when {
-                    h >= 2160 -> "hd2160"
-                    h >= 1440 -> "hd1440"
-                    h >= 1080 -> "hd1080"
-                    h >= 720 -> "hd720"
-                    h >= 480 -> "large"
-                    h >= 360 -> "medium"
-                    h >= 240 -> "small"
-                    else -> "tiny"
-                }
-                if (realHeights.isEmpty()) {
-                    settingsQualityEntries.map { it.id to it.label }
-                } else when {
-                    useMasterHls -> buildList {
-                        add("0" to "Авто")
-                        realHeights.forEach { h -> add(h.toString() to fmtH(h)) }
-                    }
-                    usingExo -> settingsQualityEntries
-                        .filter { entry ->
-                            val eh = entry.id.replace("4K", "2160").replace("2K", "1440").filter { it.isDigit() }.toIntOrNull() ?: 0
-                            eh == 0 || eh <= realMaxH
-                        }
-                        .map { entry ->
-                            val lbl = when (entry.label) {
-                                "2160P", "4K" -> "4K (2160p)"
-                                "1440P", "2K" -> "2K (1440p)"
-                                else -> entry.label
-                            }
-                            entry.id to lbl
-                        }
-                    else -> buildList {
-                        add("auto" to "Авто")
-                        val seenCodes = HashSet<String>()
-                        realHeights.forEach { h ->
-                            val c = codeForH(h)
-                            if (seenCodes.add(c)) add(c to fmtH(h))
-                        }
-                    }
-                }
+            val exactQualityOptions = remember(
+                ruMeta?.availableHeights,
+                directDetails?.qualities,
+                webState.realHeights,
+                webState.availableQualities,
+                useMasterHls,
+                usingExo,
+                settingsQualityEntries
+            ) {
+                buildExactQualityOptions(
+                    ruHeights = ruMeta?.availableHeights,
+                    directQualities = directDetails?.qualities,
+                    webRealHeights = webState.realHeights,
+                    webAvailableQualities = webState.availableQualities,
+                    useMasterHls = useMasterHls,
+                    usingExo = usingExo,
+                    settingsQualityEntries = settingsQualityEntries
+                )
             }
             YouTubePlayerSettingsSheet(
                 isFullscreen = isFullscreen,
