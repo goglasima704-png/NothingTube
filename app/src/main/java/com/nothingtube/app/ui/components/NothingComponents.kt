@@ -29,7 +29,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -137,6 +139,17 @@ fun NothingVideoCard(
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
+    val turboScroll by com.nothingtube.app.data.DevModeManager.turboScrollEnabled.collectAsState()
+    val thumbReq = remember(thumbnailUrl, turboScroll) {
+        if (thumbnailUrl.isNullOrBlank()) null
+        else ImageRequest.Builder(context)
+            .data(thumbnailUrl)
+            .size(720, 405)
+            .precision(coil.size.Precision.INEXACT)
+            .crossfade(if (turboScroll) 0 else 70)
+            .allowHardware(true)
+            .build()
+    }
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = NothingColors.Surface,
@@ -150,24 +163,17 @@ fun NothingVideoCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f)
-                    .background(
-                        Brush.linearGradient(
-                            listOf(Color(0xFF141418), Color(0xFF0A0A0D))
-                        )
-                    )
-                    .nothingDotGrid(spacing = 14.dp, dotRadius = 0.9.dp)
+                    .background(NothingColors.SurfaceElevated)
             ) {
-                DotMatrixPlayEmblem(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .align(Alignment.Center)
-                )
-                if (!thumbnailUrl.isNullOrBlank()) {
+                if (thumbReq == null) {
+                    DotMatrixPlayEmblem(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .align(Alignment.Center)
+                    )
+                } else {
                     AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(thumbnailUrl)
-                            .crossfade(true)
-                            .build(),
+                        model = thumbReq,
                         contentDescription = title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

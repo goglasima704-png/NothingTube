@@ -22,6 +22,23 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
 
+data class ReleaseDownloadStat(
+    val tagName: String,
+    val downloads: Long,
+    val publishedAt: String
+)
+
+data class ClientAudienceStats(
+    val totalDownloads: Long = 0L,
+    val latestTag: String = "",
+    val latestDownloads: Long = 0L,
+    val releasesCount: Int = 0,
+    val stars: Int = 0,
+    val forks: Int = 0,
+    val recentReleases: List<ReleaseDownloadStat> = emptyList(),
+    val fetchedAtMs: Long = 0L
+)
+
 data class UpdateReleaseInfo(
     val tagName: String,
     val title: String,
@@ -451,6 +468,93 @@ object AppUpdater {
         val clean = raw.trim().removePrefix("v").removePrefix("V").substringBefore("-")
         return clean.split(".").mapNotNull { seg ->
             seg.takeWhile { it.isDigit() }.toIntOrNull()
+        }
+    }
+
+    suspend fun fetchAudienceStats(): Result<ClientAudienceStats> = withContext(Dispatchers.IO) {
+        try {
+            val relReq = Request.Builder()
+                .url("https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases?per_page=30")
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "NothingTube-Android")
+                .get()
+                .build()
+            var totalDl = 0L
+            var latestTag = ""
+            var latestDl = 0L
+            var relCount = 0
+            val recent = ArrayList<ReleaseDownloadStat>()
+
+            NetworkClient.okHttpClient.newCall(relReq).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful || !raw.startsWith("[")) {
+                    throw IllegalStateException("GitHub API HTTP ${resp.code}")
+                }
+                val arr = org.json.JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    if (obj.optBoolean("draft", false)) continue
+                    val tag = obj.optString("tag_name", "").trim()
+                    val pub = obj.optString("published_at", "").take(10)
+                    var relDl = 0L
+                    val assets = obj.optJSONArray("assets")
+                    if (assets != null) {
+                        for (j in 0 until assets.length()) {
+                            val a = assets.optJSONObject(j) ?: continue
+                            val aName = a.optString("name", "")
+                            if (aName.endsWith(".apk", ignoreCase = true)) {
+                                relDl += a.optLong("download_count", 0L)
+                            }
+                        }
+                    }
+                    totalDl += relDl
+                    relCount++
+                    if (relCount == 1) {
+                        latestTag = tag
+                        latestDl = relDl
+                    }
+                    if (recent.size < 8) {
+                        recent.add(ReleaseDownloadStat(tag.ifBlank { "release" }, relDl, pub))
+                    }
+                }
+            }
+
+            var stars = 0
+            var forks = 0
+            try {
+                val repoReq = Request.Builder()
+                    .url("https://api.github.com/repos/$REPO_OWNER/$REPO_NAME")
+                    .header("Accept", "application/vnd.github+json")
+                    .header("User-Agent", "NothingTube-Android")
+                    .get()
+                    .build()
+                NetworkClient.okHttpClient.newCall(repoReq).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    if (resp.isSuccessful && raw.startsWith("{")) {
+                        val j = JSONObject(raw)
+                        stars = j.optInt("stargazers_count", 0)
+                        forks = j.optInt("forks_count", 0)
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+
+            Result.success(
+                ClientAudienceStats(
+                    totalDownloads = totalDl,
+                    latestTag = latestTag,
+                    latestDownloads = latestDl,
+                    releasesCount = relCount,
+                    stars = stars,
+                    forks = forks,
+                    recentReleases = recent,
+                    fetchedAtMs = System.currentTimeMillis()
+                )
+            )
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Result.failure(t)
         }
     }
 

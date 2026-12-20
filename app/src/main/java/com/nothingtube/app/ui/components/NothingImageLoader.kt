@@ -41,13 +41,36 @@ object NothingImageLoader {
                     }
                     .allowHardware(true)
                     .allowRgb565(true)
-                    .crossfade(120)
+                    .crossfade(60)
                     .respectCacheHeaders(false)
                     .build()
                 Coil.setImageLoader(loader)
                 initialized = true
             } catch (_: Throwable) {
             }
+        }
+    }
+
+    fun getDiskCacheSizeBytes(context: Context): Long {
+        return try {
+            val dir = File(context.applicationContext.cacheDir, "nothing_thumb_cache")
+            if (!dir.exists()) 0L else dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        } catch (_: Throwable) {
+            0L
+        }
+    }
+
+    fun clearAllCaches(context: Context) {
+        try {
+            val appCtx = context.applicationContext
+            val loader = Coil.imageLoader(appCtx)
+            loader.memoryCache?.clear()
+            val dir = File(appCtx.cacheDir, "nothing_thumb_cache")
+            if (dir.exists()) {
+                dir.listFiles()?.forEach { it.deleteRecursively() }
+            }
+            NetworkClient.log("Кэш обложек (RAM + диск) очищен")
+        } catch (_: Throwable) {
         }
     }
 }

@@ -121,6 +121,17 @@ object YouTubeRepository {
     private val streamCache = LruCache<String, Pair<Long, StreamDetails>>(24)
     private val shortsQueries = listOf("#shorts", "#shorts приколы", "#shorts майнкрафт", "#shorts игры", "#shorts топ")
 
+    @Volatile var lastStreamSource: String = "—"
+    @Volatile var lastStreamLoadMs: Long = 0L
+
+    fun clearStreamCache() {
+        synchronized(streamCache) { streamCache.evictAll() }
+        lastDirectFailureAt = 0L
+        NetworkClient.log("Кэш потоков очищен")
+    }
+
+    fun getStreamCacheSize(): Int = synchronized(streamCache) { streamCache.size() }
+
     fun shouldStartWebImmediately(): Boolean {
         val ts = lastDirectFailureAt
         return ts > 0L && (System.currentTimeMillis() - ts) < 5 * 60_000L
@@ -417,10 +428,15 @@ object YouTubeRepository {
     }
 
     suspend fun loadStreamDetails(videoUrl: String, forceRefresh: Boolean = false): StreamDetails {
+        val startedMs = System.currentTimeMillis()
         if (forceRefresh) {
             resetDirectFailureHint()
         } else {
-            getCachedStream(videoUrl)?.let { return it }
+            getCachedStream(videoUrl)?.let {
+                lastStreamSource = "Кэш"
+                lastStreamLoadMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L)
+                return it
+            }
         }
         ensureInitialized()
         var stage1Err: String? = null
@@ -433,6 +449,8 @@ object YouTubeRepository {
             stage1Result = fast
             if (fast.qualities.any { it.height >= 720 }) {
                 lastDirectFailureAt = 0L
+                lastStreamSource = "InnerTube (${InnerTubeFallback.lastWorkingProfileLabel ?: "Direct"})"
+                lastStreamLoadMs = System.currentTimeMillis() - startedMs
                 synchronized(streamCache) { streamCache.put(videoUrl, Pair(System.currentTimeMillis(), fast)) }
                 return fast
             }
@@ -455,6 +473,8 @@ object YouTubeRepository {
         val merged = mergeDetails(stage2, stage1Result)
         if (merged != null && (merged.qualities.isNotEmpty() || !merged.hlsUrl.isNullOrBlank())) {
             lastDirectFailureAt = 0L
+            lastStreamSource = if (stage2 != null) "Резерв (Invidious/NewPipe)" else "InnerTube (SD)"
+            lastStreamLoadMs = System.currentTimeMillis() - startedMs
             synchronized(streamCache) { streamCache.put(videoUrl, Pair(System.currentTimeMillis(), merged)) }
             return merged
         }

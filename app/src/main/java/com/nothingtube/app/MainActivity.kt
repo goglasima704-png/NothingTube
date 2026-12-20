@@ -457,6 +457,7 @@ private fun NothingTubeApp() {
     var devTapCount by remember { mutableStateOf(0) }
     var devLastTapMs by remember { mutableStateOf(0L) }
     val devOverlayEnabled by com.nothingtube.app.data.DevModeManager.devOverlayEnabled.collectAsState()
+    val turboScrollEnabled by com.nothingtube.app.data.DevModeManager.turboScrollEnabled.collectAsState()
     val updaterState by AppUpdater.state.collectAsState()
     LaunchedEffect(Unit) {
         delay(2_200L)
@@ -1165,7 +1166,7 @@ private fun NothingTubeApp() {
         modifier = Modifier
             .fillMaxSize()
             .background(NothingColors.Black)
-            .nothingDotGrid(spacing = 24.dp, dotRadius = 0.8.dp)
+            .then(if (turboScrollEnabled) Modifier else Modifier.nothingDotGrid(spacing = 24.dp, dotRadius = 0.8.dp))
     ) {
         if (activeVideo != null && isPlayerMinimized && !isInPipMode) {
             Box(modifier = Modifier.align(miniPlayerAlignment).zIndex(50f)) {
@@ -1200,40 +1201,22 @@ private fun NothingTubeApp() {
             UpdateDialog(onDismiss = { AppUpdater.dismissDialog() })
         }
         if (showDevModeDialog) {
-            com.nothingtube.app.ui.components.DeveloperModeDialog(
+            com.nothingtube.app.ui.components.DevConsoleDialog(
                 appVersion = appVersion,
                 onDismiss = { showDevModeDialog = false }
             )
         }
         if (devOverlayEnabled) {
-            val devEffDpi by NothingDpiProxy.effectiveMode.collectAsState()
-            val devVpn by NothingDpiProxy.isVpnActive.collectAsState()
-            val netTag = when {
-                devVpn -> "VPN"
-                devEffDpi != "off" -> devEffDpi.uppercase()
-                else -> "DIRECT"
-            }
-            Box(
+            com.nothingtube.app.ui.components.DevLiveOverlayBadge(
+                appVersion = appVersion,
+                targetFps = targetFps,
+                onClick = { showDevModeDialog = true },
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
                     .padding(top = 2.dp)
                     .zIndex(150f)
-                    .clip(CircleShape)
-                    .background(Color(0xCC0A0A0D))
-                    .border(1.dp, NothingColors.Red, CircleShape)
-                    .clickable { showDevModeDialog = true }
-                    .padding(horizontal = 8.dp, vertical = 2.dp)
-            ) {
-                Text(
-                    text = "DEV • v$appVersion • $netTag • ${AppSettings.fpsLabel(targetFps)}",
-                    color = NothingColors.Red,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 8.sp,
-                    letterSpacing = 0.8.sp
-                )
-            }
+            )
         }
         if (showLaunchSplash) {
             YouTubeSplashOverlay(
@@ -1492,7 +1475,7 @@ private fun NothingTubeApp() {
                             )
                         }
                     } else if (searchItems.isNotEmpty()) {
-                        items(searchItems, key = { it.id }) { item ->
+                        items(searchItems, key = { it.id }, contentType = { "video_card" }) { item ->
                             val key = WatchHistoryManager.canonicalKey(item.url)
                             NothingWatchedVideoCard(
                                 title = item.title,
@@ -1844,7 +1827,7 @@ private fun NothingTubeApp() {
                                 } else {
                                     feedItems.filter { (InnerTubeFallback.extractVideoId(it.url) ?: it.url) !in localHistoryKeys }
                                 }
-                                items(displayFeed, key = { it.id }) { item ->
+                                items(displayFeed, key = { it.id }, contentType = { "video_card" }) { item ->
                                     val key = WatchHistoryManager.canonicalKey(item.url)
                                     NothingWatchedVideoCard(
                                         title = item.title,
@@ -1864,7 +1847,7 @@ private fun NothingTubeApp() {
                                         }
                                     )
                                 }
-                                items(extraFeedItems, key = { "inf_${it.id}" }) { item ->
+                                items(extraFeedItems, key = { "inf_${it.id}" }, contentType = { "video_card" }) { item ->
                                     val key = WatchHistoryManager.canonicalKey(item.url)
                                     NothingWatchedVideoCard(
                                         title = item.title,

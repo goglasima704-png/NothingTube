@@ -71,12 +71,20 @@ object NothingDpiProxy {
     private val dnsCache = LruCache<String, Pair<InetAddress, Long>>(300)
     private const val DNS_TTL_MS = 600_000L
 
-    private val pool = Executors.newCachedThreadPool { r ->
-        Thread(r, "NothingDpiProxy").apply {
-            isDaemon = true
-            priority = Thread.NORM_PRIORITY + 1
-        }
-    }
+    private val pool = java.util.concurrent.ThreadPoolExecutor(
+        0,
+        128,
+        20L,
+        java.util.concurrent.TimeUnit.SECONDS,
+        java.util.concurrent.SynchronousQueue<Runnable>(),
+        java.util.concurrent.ThreadFactory { r ->
+            Thread(r, "NothingDpiProxy").apply {
+                isDaemon = true
+                priority = Thread.NORM_PRIORITY - 1
+            }
+        },
+        java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy()
+    )
 
     private val sniTargets = listOf(
         "googlevideo.com",
@@ -144,6 +152,13 @@ object NothingDpiProxy {
         _isLoginDpiPaused.value = paused
         recomputeEffectiveMode()
     }
+
+    fun clearDnsCache() {
+        dnsCache.evictAll()
+        NetworkClient.log("DPI: DNS-кэш очищен")
+    }
+
+    fun getDnsCacheSize(): Int = dnsCache.size()
 
     fun refreshNetworkState() {
         val ctx = appContext

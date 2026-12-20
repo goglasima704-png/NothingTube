@@ -3,8 +3,10 @@ package com.nothingtube.app.data
 import androidx.media3.common.MimeTypes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -17,6 +19,7 @@ import java.util.Locale
 
 object InnerTubeFallback {
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+    @Volatile var lastWorkingProfileLabel: String? = null
     private const val SAFARI_UA =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15"
     private const val TIZEN_UA =
@@ -129,14 +132,24 @@ object InnerTubeFallback {
         val videoId = extractVideoId(videoUrl)
             ?: throw IllegalStateException("Не удалось определить ID видео")
 
-        val activeProfiles = profiles.filter { !it.supportsWebAuth || YouTubeAuthManager.isLoggedIn() }
+        val rawProfiles = profiles.filter { !it.supportsWebAuth || YouTubeAuthManager.isLoggedIn() }
+        val preferred = lastWorkingProfileLabel
+        val activeProfiles = if (!preferred.isNullOrBlank()) {
+            rawProfiles.sortedByDescending { it.label == preferred }
+        } else {
+            rawProfiles
+        }
         val resultChannel = Channel<StreamDetails?>(activeProfiles.size)
         val errors = Collections.synchronizedList(ArrayList<String>())
 
-        val jobs = activeProfiles.map { profile ->
+        val jobs = activeProfiles.mapIndexed { idx, profile ->
             launch(Dispatchers.IO) {
                 try {
+                    if (idx > 0 && !preferred.isNullOrBlank()) {
+                        delay(140L)
+                    }
                     val res = fetchSingleProfile(videoUrl, videoId, profile)
+                    lastWorkingProfileLabel = profile.label
                     resultChannel.trySend(res)
                 } catch (ce: CancellationException) {
                     throw ce
@@ -165,7 +178,7 @@ object InnerTubeFallback {
         throw IllegalStateException(errors.firstOrNull() ?: "YouTube отклонил прямые потоки")
     }
 
-    private fun fetchSingleProfile(videoUrl: String, videoId: String, profile: ClientProfile): StreamDetails {
+    private suspend fun fetchSingleProfile(videoUrl: String, videoId: String, profile: ClientProfile): StreamDetails {
         val useAuth = profile.supportsWebAuth && YouTubeAuthManager.isLoggedIn()
         val root = requestPlayer(videoId, profile, useAuth)
         val playability = root.optJSONObject("playabilityStatus")
@@ -185,12 +198,18 @@ object InnerTubeFallback {
             throw IllegalStateException("Потоки защищены SABR/cipher")
         }
 
-        val sample = parsed.qualities.firstOrNull { it.height in 360..1080 } ?: parsed.qualities.first()
-        val videoOk = isStreamReachable(sample.videoUrl, sample.userAgent, sample.isHls)
-        val audioOk = sample.audioUrl.isNullOrBlank() ||
-            isStreamReachable(sample.audioUrl, sample.userAgent, sample.isHls)
-        if (!videoOk || !audioOk) {
-            throw IllegalStateException("HTTP 403")
+        if (!DevModeManager.skipStreamProbe.value) {
+            val sample = parsed.qualities.firstOrNull { it.height in 360..1080 } ?: parsed.qualities.first()
+            val (videoOk, audioOk) = coroutineScope {
+                val vDef = async(Dispatchers.IO) { isStreamReachable(sample.videoUrl, sample.userAgent, sample.isHls) }
+                val aDef = async(Dispatchers.IO) {
+                    sample.audioUrl.isNullOrBlank() || isStreamReachable(sample.audioUrl, sample.userAgent, sample.isHls)
+                }
+                vDef.await() to aDef.await()
+            }
+            if (!videoOk || !audioOk) {
+                throw IllegalStateException("HTTP 403")
+            }
         }
         NetworkClient.log("${profile.label}: MP4 OK (${parsed.qualities.size} кач.)")
         return parsed

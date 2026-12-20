@@ -245,6 +245,8 @@ object DevModeManager {
     private const val KEY_PIN_HASH = "pin_hash"
     private const val KEY_DEV_OVERLAY = "dev_overlay"
     private const val KEY_FORCE_WEB = "force_web_player"
+    private const val KEY_TURBO_SCROLL = "turbo_scroll"
+    private const val KEY_SKIP_PROBE = "skip_stream_probe"
     private const val DEFAULT_PASS = "2026"
 
     @Volatile private var prefs: SharedPreferences? = null
@@ -254,6 +256,12 @@ object DevModeManager {
 
     private val _forceWebPlayer = MutableStateFlow(false)
     val forceWebPlayer: StateFlow<Boolean> = _forceWebPlayer.asStateFlow()
+
+    private val _turboScrollEnabled = MutableStateFlow(false)
+    val turboScrollEnabled: StateFlow<Boolean> = _turboScrollEnabled.asStateFlow()
+
+    private val _skipStreamProbe = MutableStateFlow(false)
+    val skipStreamProbe: StateFlow<Boolean> = _skipStreamProbe.asStateFlow()
 
     fun init(context: Context) {
         if (prefs != null) return
@@ -266,6 +274,8 @@ object DevModeManager {
             }
             _devOverlayEnabled.value = sp.getBoolean(KEY_DEV_OVERLAY, false)
             _forceWebPlayer.value = sp.getBoolean(KEY_FORCE_WEB, false)
+            _turboScrollEnabled.value = sp.getBoolean(KEY_TURBO_SCROLL, false)
+            _skipStreamProbe.value = sp.getBoolean(KEY_SKIP_PROBE, false)
         }
     }
 
@@ -291,6 +301,18 @@ object DevModeManager {
         _forceWebPlayer.value = enabled
         prefs?.edit()?.putBoolean(KEY_FORCE_WEB, enabled)?.apply()
         NetworkClient.log("Dev: принудительный WebView = ${if (enabled) "ВКЛ" else "ВЫКЛ"}")
+    }
+
+    fun setTurboScrollEnabled(enabled: Boolean) {
+        _turboScrollEnabled.value = enabled
+        prefs?.edit()?.putBoolean(KEY_TURBO_SCROLL, enabled)?.apply()
+        NetworkClient.log("Dev: турбо-прокрутка = ${if (enabled) "ВКЛ" else "ВЫКЛ"}")
+    }
+
+    fun setSkipStreamProbe(enabled: Boolean) {
+        _skipStreamProbe.value = enabled
+        prefs?.edit()?.putBoolean(KEY_SKIP_PROBE, enabled)?.apply()
+        NetworkClient.log("Dev: пропуск проверки потоков = ${if (enabled) "ВКЛ" else "ВЫКЛ"}")
     }
 
     private fun hashPass(raw: String): String {

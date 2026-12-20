@@ -60,6 +60,7 @@ fun NothingWatchedVideoCard(
     val context = LocalContext.current
     val compactCards by AppSettings.compactFeedCards.collectAsState()
     val antiClickbaitEnabled by AppSettings.antiClickbaitEnabled.collectAsState()
+    val turboScroll by com.nothingtube.app.data.DevModeManager.turboScrollEnabled.collectAsState()
 
     var displayTitle = title
     var effectiveThumbUrl = thumbnailUrl
@@ -95,11 +96,13 @@ fun NothingWatchedVideoCard(
 
     val hasProgress = watchProgress > 0.005f
     val clampedProgress = if (hasProgress) watchProgress.coerceIn(0.03f, 1f) else 0f
-    val thumbRequest = remember(effectiveThumbUrl) {
+    val thumbRequest = remember(effectiveThumbUrl, compactCards, turboScroll) {
         if (effectiveThumbUrl.isNullOrBlank()) null
         else ImageRequest.Builder(context)
             .data(effectiveThumbUrl)
-            .crossfade(100)
+            .size(if (compactCards) 360 else 720, if (compactCards) 202 else 405)
+            .precision(coil.size.Precision.INEXACT)
+            .crossfade(if (turboScroll) 0 else 70)
             .allowHardware(true)
             .build()
     }

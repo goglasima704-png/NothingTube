@@ -16,6 +16,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 object NetworkClient {
     const val USER_AGENT =
@@ -23,6 +24,10 @@ object NetworkClient {
 
     private val logBuffer = ArrayDeque<String>()
     private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+    private val totalRequests = AtomicLong(0L)
+    private val failedRequests = AtomicLong(0L)
+    private val totalLatencyMs = AtomicLong(0L)
+    private val timedRequests = AtomicLong(0L)
 
     private val ipv4FirstDns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
@@ -57,7 +62,21 @@ object NetworkClient {
                 } else {
                     original
                 }
-                chain.proceed(req)
+                totalRequests.incrementAndGet()
+                val started = System.nanoTime()
+                try {
+                    val resp = chain.proceed(req)
+                    val ms = (System.nanoTime() - started) / 1_000_000L
+                    totalLatencyMs.addAndGet(ms)
+                    timedRequests.incrementAndGet()
+                    if (!resp.isSuccessful && resp.code != 404) {
+                        failedRequests.incrementAndGet()
+                    }
+                    resp
+                } catch (t: Throwable) {
+                    failedRequests.incrementAndGet()
+                    throw t
+                }
             }
             .build()
     }
@@ -82,13 +101,34 @@ object NetworkClient {
         synchronized(logBuffer) {
             val ts = timeFmt.format(Date())
             logBuffer.addFirst("[$ts] $message")
-            while (logBuffer.size > 30) {
+            while (logBuffer.size > 150) {
                 logBuffer.removeLast()
             }
         }
     }
 
     fun getLogs(): List<String> = synchronized(logBuffer) { logBuffer.toList() }
+
+    fun clearLogs() {
+        synchronized(logBuffer) { logBuffer.clear() }
+    }
+
+    fun getNetStats(): Triple<Long, Long, Long> {
+        val tot = totalRequests.get()
+        val err = failedRequests.get()
+        val cnt = timedRequests.get()
+        val avg = if (cnt > 0L) totalLatencyMs.get() / cnt else 0L
+        return Triple(tot, err, avg)
+    }
+
+    fun getPoolStats(): Pair<Int, Int> {
+        return try {
+            val p = okHttpClient.connectionPool
+            p.connectionCount() to p.idleConnectionCount()
+        } catch (_: Throwable) {
+            0 to 0
+        }
+    }
 
     suspend fun runDiagnostics(): List<String> = withContext(Dispatchers.IO) {
         val targets = listOf(
