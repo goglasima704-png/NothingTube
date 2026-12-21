@@ -94,6 +94,9 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
     val dpiMode by AppSettings.dpiBypassMode.collectAsState()
     val autoVpn by AppSettings.dpiAutoVpn.collectAsState()
     val nativePresetId by AppSettings.nativeDpiPreset.collectAsState()
+    val savedCustomArgs by AppSettings.nativeDpiCustomArgs.collectAsState()
+    var customArgsInput by remember(savedCustomArgs) { mutableStateOf(savedCustomArgs) }
+    var showCustomInput by remember { mutableStateOf(nativePresetId == "custom") }
     val vpnActive by NothingDpiProxy.isVpnActive.collectAsState()
     val effMode by NothingDpiProxy.effectiveMode.collectAsState()
     val nativeReady = remember { NativeByeDpiEngine.isBinaryAvailable(context) }
@@ -341,6 +344,7 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                                         .background(if (sel) NothingColors.Red else NothingColors.Surface)
                                         .border(1.dp, if (sel) NothingColors.Red else NothingColors.Border, CircleShape)
                                         .clickable(enabled = !autoPicking) {
+                                            showCustomInput = false
                                             AppSettings.setNativeDpiPreset(preset.id)
                                             testResult = null
                                         }
@@ -353,6 +357,64 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 9.sp
                                     )
+                                }
+                            }
+                            val customSel = nativePresetId == "custom" || showCustomInput
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (customSel) NothingColors.Red else NothingColors.Surface)
+                                    .border(1.dp, if (customSel) NothingColors.Red else NothingColors.Border, CircleShape)
+                                    .clickable(enabled = !autoPicking) {
+                                        showCustomInput = !showCustomInput
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = "Своя...",
+                                    color = Color.White,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 9.sp
+                                )
+                            }
+                        }
+                        if (showCustomInput) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                androidx.compose.material3.OutlinedTextField(
+                                    value = customArgsInput,
+                                    onValueChange = { customArgsInput = it },
+                                    placeholder = { Text("-o1 -r1+s -f-1 -t6", color = NothingColors.TextMuted, fontSize = 11.sp) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                                        focusedContainerColor = NothingColors.Surface,
+                                        unfocusedContainerColor = NothingColors.Surface,
+                                        focusedBorderColor = NothingColors.Red,
+                                        unfocusedBorderColor = NothingColors.Border,
+                                        focusedTextColor = NothingColors.White,
+                                        unfocusedTextColor = NothingColors.White,
+                                        cursorColor = NothingColors.Red
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(NothingColors.Red)
+                                        .clickable(enabled = customArgsInput.isNotBlank()) {
+                                            AppSettings.setNativeDpiCustomArgs(customArgsInput)
+                                            testResult = null
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 14.dp)
+                                ) {
+                                    Text("OK", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
                                 }
                             }
                         }

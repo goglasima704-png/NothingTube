@@ -239,18 +239,12 @@ object NothingDpiProxy {
         var desiredWebViewRule = "off"
         when (target) {
             "native_byedpi" -> {
-                if (serverSocket != null) stopServer()
                 val ctx = appContext
-                val nPort = if (ctx != null) NativeByeDpiEngine.start(ctx, AppSettings.nativeDpiPreset.value) else 0
-                if (nPort > 0) {
-                    localPort = nPort
-                    desiredWebViewRule = "socks5://127.0.0.1:$nPort"
-                } else {
-                    val fbPort = ensureServerStarted()
-                    if (fbPort > 0) {
-                        desiredWebViewRule = "http://127.0.0.1:$fbPort"
-                    }
+                if (ctx != null) {
+                    NativeByeDpiEngine.start(ctx, AppSettings.nativeDpiPreset.value)
                 }
+                val httpPort = ensureServerStarted()
+                if (httpPort > 0) desiredWebViewRule = "http://127.0.0.1:$httpPort"
             }
             "tls_split", "tls_multi" -> {
                 NativeByeDpiEngine.stop()
@@ -259,14 +253,12 @@ object NothingDpiProxy {
             }
             "external_byedpi" -> {
                 NativeByeDpiEngine.stop()
-                if (serverSocket != null) stopServer()
-                localPort = 0
-                desiredWebViewRule = "socks5://127.0.0.1:1080"
+                val httpPort = ensureServerStarted()
+                if (httpPort > 0) desiredWebViewRule = "http://127.0.0.1:$httpPort"
             }
             else -> {
                 NativeByeDpiEngine.stop()
                 if (serverSocket != null) stopServer()
-                localPort = 0
                 desiredWebViewRule = "off"
             }
         }
@@ -340,27 +332,7 @@ object NothingDpiProxy {
                 return mutableListOf(Proxy.NO_PROXY)
             }
             return when (activeMode) {
-                "native_byedpi" -> {
-                    if (!isSniTargetHost(host)) {
-                        return mutableListOf(Proxy.NO_PROXY)
-                    }
-                    var nPort = NativeByeDpiEngine.activePort
-                    if (nPort <= 0) {
-                        val ctx = appContext
-                        if (ctx != null) {
-                            nPort = NativeByeDpiEngine.start(ctx, AppSettings.nativeDpiPreset.value)
-                            if (nPort > 0) localPort = nPort
-                        }
-                    }
-                    if (nPort > 0) {
-                        mutableListOf(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", nPort)))
-                    } else {
-                        val fbPort = ensureServerStarted()
-                        if (fbPort > 0) mutableListOf(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", fbPort)))
-                        else mutableListOf(Proxy.NO_PROXY)
-                    }
-                }
-                "tls_split", "tls_multi" -> {
+                "native_byedpi", "tls_split", "tls_multi", "external_byedpi" -> {
                     if (!isSniTargetHost(host)) {
                         return mutableListOf(Proxy.NO_PROXY)
                     }
@@ -370,12 +342,6 @@ object NothingDpiProxy {
                     } else {
                         mutableListOf(Proxy.NO_PROXY)
                     }
-                }
-                "external_byedpi" -> {
-                    if (!isSniTargetHost(host)) {
-                        return mutableListOf(Proxy.NO_PROXY)
-                    }
-                    mutableListOf(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", 1080)))
                 }
                 else -> mutableListOf(Proxy.NO_PROXY)
             }
@@ -507,8 +473,10 @@ object NothingDpiProxy {
 
                     val rOut = remote.getOutputStream()
                     val rIn = remote.getInputStream()
-                    if (isSniTargetHost(host)) {
-                        forwardFirstTlsPacketWithSplitV2(cIn, rOut, activeMode == "tls_multi", isMediaHost)
+                    val useKotlinTlsSplit = isSniTargetHost(host) &&
+                        (activeMode == "tls_split" || activeMode == "tls_multi" || (activeMode == "native_byedpi" && NativeByeDpiEngine.activePort <= 0))
+                    if (useKotlinTlsSplit) {
+                        forwardFirstTlsPacketWithSplitV2(cIn, rOut, activeMode != "tls_split", isMediaHost)
                     }
 
                     val pipeBufSize = if (isMediaHost) 131_072 else 65_536
@@ -569,14 +537,40 @@ object NothingDpiProxy {
     }
 
     private fun connectUpstream(host: String, port: Int, isMediaHost: Boolean): Socket? {
+        val addr = resolveHostFast(host)
+        val sockBuf = if (isMediaHost) 524_288 else 262_144
+        if (isSniTargetHost(host)) {
+            val socksPort = when (activeMode) {
+                "native_byedpi" -> {
+                    var p = NativeByeDpiEngine.activePort
+                    if (p <= 0) {
+                        val ctx = appContext
+                        if (ctx != null) p = NativeByeDpiEngine.start(ctx, AppSettings.nativeDpiPreset.value)
+                    }
+                    p
+                }
+                "external_byedpi" -> 1080
+                else -> 0
+            }
+            if (socksPort > 0) {
+                return try {
+                    NativeByeDpiEngine.openSocks5Tunnel(socksPort, host, port, addr, 6_000).apply {
+                        receiveBufferSize = sockBuf
+                        sendBufferSize = sockBuf
+                    }
+                } catch (_: Throwable) {
+                    dnsCache.remove(host)
+                    null
+                }
+            }
+        }
         return try {
-            val addr = resolveHostFast(host) ?: return null
-            val sockBuf = if (isMediaHost) 524_288 else 262_144
+            val resolved = addr ?: return null
             Socket().apply {
                 tcpNoDelay = true
                 receiveBufferSize = sockBuf
                 sendBufferSize = sockBuf
-                connect(InetSocketAddress(addr, port), 5_500)
+                connect(InetSocketAddress(resolved, port), 5_500)
             }
         } catch (_: Throwable) {
             dnsCache.remove(host)

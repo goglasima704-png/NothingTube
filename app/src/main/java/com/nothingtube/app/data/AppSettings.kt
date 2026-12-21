@@ -43,6 +43,7 @@ object AppSettings {
     private const val KEY_DPI_MODE = "net_dpi_bypass_mode"
     private const val KEY_DPI_AUTO_VPN = "net_dpi_auto_vpn"
     private const val KEY_NATIVE_DPI_PRESET = "net_native_dpi_preset"
+    private const val KEY_NATIVE_DPI_CUSTOM_ARGS = "net_native_dpi_custom_args"
     private const val KEY_PL_SHOW_AI = "pl_show_ai"
     private const val KEY_PL_SHOW_NET_Q = "pl_show_net_q"
     private const val KEY_PL_SHOW_SB = "pl_show_sb"
@@ -183,8 +184,11 @@ object AppSettings {
     private val _dpiAutoVpn = MutableStateFlow(true)
     val dpiAutoVpn: StateFlow<Boolean> = _dpiAutoVpn.asStateFlow()
 
-    private val _nativeDpiPreset = MutableStateFlow("auto_smart")
+    private val _nativeDpiPreset = MutableStateFlow("tls_multi")
     val nativeDpiPreset: StateFlow<String> = _nativeDpiPreset.asStateFlow()
+
+    private val _nativeDpiCustomArgs = MutableStateFlow("")
+    val nativeDpiCustomArgs: StateFlow<String> = _nativeDpiCustomArgs.asStateFlow()
 
     private val _playerShowAi = MutableStateFlow(true)
     val playerShowAi: StateFlow<Boolean> = _playerShowAi.asStateFlow()
@@ -335,7 +339,8 @@ object AppSettings {
             val savedDpi = sp.getString(KEY_DPI_MODE, "native_byedpi") ?: "native_byedpi"
             _dpiBypassMode.value = if (savedDpi in listOf("off", "native_byedpi", "tls_split", "tls_multi", "external_byedpi")) savedDpi else "native_byedpi"
             _dpiAutoVpn.value = sp.getBoolean(KEY_DPI_AUTO_VPN, true)
-            val savedPreset = sp.getString(KEY_NATIVE_DPI_PRESET, "auto_smart") ?: "auto_smart"
+            _nativeDpiCustomArgs.value = sp.getString(KEY_NATIVE_DPI_CUSTOM_ARGS, "") ?: ""
+            val savedPreset = sp.getString(KEY_NATIVE_DPI_PRESET, "tls_multi") ?: "tls_multi"
             _nativeDpiPreset.value = NativeByeDpiEngine.findPreset(savedPreset).id
             _playerShowAi.value = sp.getBoolean(KEY_PL_SHOW_AI, true)
             _playerShowNetQuality.value = sp.getBoolean(KEY_PL_SHOW_NET_Q, true)
@@ -650,6 +655,18 @@ object AppSettings {
         NetworkClient.log("Стратегия ByeDPI: ${NativeByeDpiEngine.findPreset(safe).title}")
     }
 
+    fun setNativeDpiCustomArgs(rawArgs: String) {
+        val clean = rawArgs.trim()
+        _nativeDpiCustomArgs.value = clean
+        prefs?.edit()?.putString(KEY_NATIVE_DPI_CUSTOM_ARGS, clean)?.apply()
+        if (clean.isNotBlank()) {
+            _nativeDpiPreset.value = "custom"
+            prefs?.edit()?.putString(KEY_NATIVE_DPI_PRESET, "custom")?.apply()
+            NothingDpiProxy.onNativePresetChanged("custom")
+            NetworkClient.log("Своя стратегия ByeDPI: $clean")
+        }
+    }
+
     fun setPlayerShowAi(show: Boolean) {
         _playerShowAi.value = show
         prefs?.edit()?.putBoolean(KEY_PL_SHOW_AI, show)?.apply()
@@ -808,6 +825,7 @@ object AppSettings {
             put(KEY_DPI_MODE, _dpiBypassMode.value)
             put(KEY_DPI_AUTO_VPN, _dpiAutoVpn.value)
             put(KEY_NATIVE_DPI_PRESET, _nativeDpiPreset.value)
+            put(KEY_NATIVE_DPI_CUSTOM_ARGS, _nativeDpiCustomArgs.value)
             put(KEY_PL_SHOW_AI, _playerShowAi.value)
             put(KEY_PL_SHOW_NET_Q, _playerShowNetQuality.value)
             put(KEY_PL_SHOW_SB, _playerShowSponsorBlock.value)
@@ -915,7 +933,8 @@ object AppSettings {
             if (s.has(KEY_STARTUP_ANIM)) { setStartupAnimationEnabled(s.optBoolean(KEY_STARTUP_ANIM, true)); count++ }
             if (s.has(KEY_TAB_TRANSITIONS)) { setTabTransitionsEnabled(s.optBoolean(KEY_TAB_TRANSITIONS, true)); count++ }
             if (s.has(KEY_DPI_AUTO_VPN)) { setDpiAutoVpn(s.optBoolean(KEY_DPI_AUTO_VPN, true)); count++ }
-            if (s.has(KEY_NATIVE_DPI_PRESET)) { setNativeDpiPreset(s.optString(KEY_NATIVE_DPI_PRESET, "auto_smart")); count++ }
+            if (s.has(KEY_NATIVE_DPI_CUSTOM_ARGS)) { setNativeDpiCustomArgs(s.optString(KEY_NATIVE_DPI_CUSTOM_ARGS, "")); count++ }
+            if (s.has(KEY_NATIVE_DPI_PRESET)) { setNativeDpiPreset(s.optString(KEY_NATIVE_DPI_PRESET, "tls_multi")); count++ }
             if (s.has(KEY_DPI_MODE)) { setDpiBypassMode(s.optString(KEY_DPI_MODE, "native_byedpi")); count++ }
             if (s.has(KEY_PL_SHOW_AI)) { setPlayerShowAi(s.optBoolean(KEY_PL_SHOW_AI, true)); count++ }
             if (s.has(KEY_PL_SHOW_NET_Q)) { setPlayerShowNetQuality(s.optBoolean(KEY_PL_SHOW_NET_Q, true)); count++ }
