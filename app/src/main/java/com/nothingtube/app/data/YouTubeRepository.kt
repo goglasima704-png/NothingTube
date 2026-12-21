@@ -469,11 +469,15 @@ object YouTubeRepository {
             NetworkClient.log("Этап 1 ($vid): ${t.message ?: t.javaClass.simpleName}")
         }
 
+        val stage2Start = System.currentTimeMillis()
         val stage2 = try {
             withTimeoutOrNull(8_000L) {
                 raceBackupProviders(videoUrl)
             }.also {
-                if (it == null) NetworkClient.log("Этап 2 ($vid): резерв не ответил (8с)")
+                if (it == null) {
+                    val s2Ms = System.currentTimeMillis() - stage2Start
+                    NetworkClient.log("Этап 2 ($vid): резерв не дал поток (${s2Ms} мс)")
+                }
             }
         } catch (ce: CancellationException) {
             throw ce

@@ -11,8 +11,8 @@ android {
         applicationId = "com.nothingtube.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 68
-        versionName = "1.68"
+        versionCode = 69
+        versionName = "1.69"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -62,11 +62,35 @@ android {
         kotlinCompilerExtensionVersion = "1.5.14"
     }
 
+    sourceSets {
+        getByName("main") {
+            jniLibs.srcDir(layout.buildDirectory.dir("generated/byedpiJniLibs").get().asFile)
+        }
+    }
+
     packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+}
+
+val buildByeDpiNative by tasks.registering(Exec::class) {
+    val outDir = layout.buildDirectory.dir("generated/byedpiJniLibs").get().asFile
+    val scriptFile = rootProject.file("scripts/build_byedpi.sh")
+    workingDir = rootProject.projectDir
+    commandLine("bash", scriptFile.absolutePath, outDir.absolutePath)
+    outputs.dir(outDir)
+    onlyIf { scriptFile.exists() }
+}
+
+tasks.matching {
+    it.name == "preBuild" || it.name.contains("JniLibFolders", ignoreCase = true)
+}.configureEach {
+    dependsOn(buildByeDpiNative)
 }
 
 dependencies {

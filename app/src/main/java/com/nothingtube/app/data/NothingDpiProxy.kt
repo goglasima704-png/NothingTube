@@ -63,7 +63,7 @@ object NothingDpiProxy {
     private var lastNetworkSignature: String = ""
 
     @Volatile
-    private var lastAppliedWebViewMode: String? = null
+    private var lastAppliedWebViewRule: String? = null
 
     @Volatile
     private var lastNetResetLogMs: Long = 0L
@@ -218,6 +218,12 @@ object NothingDpiProxy {
         recomputeEffectiveMode(networkChanged = netChanged)
     }
 
+    fun onNativePresetChanged(presetId: String) {
+        if (activeMode == "native_byedpi") {
+            recomputeEffectiveMode(networkChanged = true)
+        }
+    }
+
     private fun recomputeEffectiveMode(networkChanged: Boolean = false) {
         val vpn = _isVpnActive.value
         val target = when {
@@ -230,11 +236,41 @@ object NothingDpiProxy {
         activeMode = target
         _effectiveMode.value = target
 
-        if (target == "tls_split" || target == "tls_multi") {
-            ensureServerStarted()
-        } else {
-            stopServer()
+        var desiredWebViewRule = "off"
+        when (target) {
+            "native_byedpi" -> {
+                if (serverSocket != null) stopServer()
+                val ctx = appContext
+                val nPort = if (ctx != null) NativeByeDpiEngine.start(ctx, AppSettings.nativeDpiPreset.value) else 0
+                if (nPort > 0) {
+                    localPort = nPort
+                    desiredWebViewRule = "socks5://127.0.0.1:$nPort"
+                } else {
+                    val fbPort = ensureServerStarted()
+                    if (fbPort > 0) {
+                        desiredWebViewRule = "http://127.0.0.1:$fbPort"
+                    }
+                }
+            }
+            "tls_split", "tls_multi" -> {
+                NativeByeDpiEngine.stop()
+                val p = ensureServerStarted()
+                if (p > 0) desiredWebViewRule = "http://127.0.0.1:$p"
+            }
+            "external_byedpi" -> {
+                NativeByeDpiEngine.stop()
+                if (serverSocket != null) stopServer()
+                localPort = 0
+                desiredWebViewRule = "socks5://127.0.0.1:1080"
+            }
+            else -> {
+                NativeByeDpiEngine.stop()
+                if (serverSocket != null) stopServer()
+                localPort = 0
+                desiredWebViewRule = "off"
+            }
         }
+
         if (changed || networkChanged) {
             dnsCache.evictAll()
             NetworkClient.evictAllConnections(prewarm = true)
@@ -253,9 +289,9 @@ object NothingDpiProxy {
                 }
             }
         }
-        if (lastAppliedWebViewMode != target) {
-            lastAppliedWebViewMode = target
-            applyWebViewProxy(target)
+        if (lastAppliedWebViewRule != desiredWebViewRule) {
+            lastAppliedWebViewRule = desiredWebViewRule
+            applyWebViewProxyRule(desiredWebViewRule)
         }
     }
 
@@ -304,6 +340,26 @@ object NothingDpiProxy {
                 return mutableListOf(Proxy.NO_PROXY)
             }
             return when (activeMode) {
+                "native_byedpi" -> {
+                    if (!isSniTargetHost(host)) {
+                        return mutableListOf(Proxy.NO_PROXY)
+                    }
+                    var nPort = NativeByeDpiEngine.activePort
+                    if (nPort <= 0) {
+                        val ctx = appContext
+                        if (ctx != null) {
+                            nPort = NativeByeDpiEngine.start(ctx, AppSettings.nativeDpiPreset.value)
+                            if (nPort > 0) localPort = nPort
+                        }
+                    }
+                    if (nPort > 0) {
+                        mutableListOf(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", nPort)))
+                    } else {
+                        val fbPort = ensureServerStarted()
+                        if (fbPort > 0) mutableListOf(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", fbPort)))
+                        else mutableListOf(Proxy.NO_PROXY)
+                    }
+                }
                 "tls_split", "tls_multi" -> {
                     if (!isSniTargetHost(host)) {
                         return mutableListOf(Proxy.NO_PROXY)
@@ -338,6 +394,14 @@ object NothingDpiProxy {
             return "VPN активен • DPI автоматически на паузе"
         }
         return when (mode) {
+            "native_byedpi" -> {
+                val presetTitle = NativeByeDpiEngine.findPreset(AppSettings.nativeDpiPreset.value).title
+                when {
+                    NativeByeDpiEngine.activePort > 0 -> "Без VPN • ByeDPI ($presetTitle :${NativeByeDpiEngine.activePort})"
+                    localPort > 0 -> "Без VPN • Резерв TLS Split (:$localPort)"
+                    else -> "Запускается ByeDPI Ядро..."
+                }
+            }
             "tls_split" -> if (localPort > 0) "Без VPN • TLS Split (127.0.0.1:$localPort)" else "Запускается TLS Split..."
             "tls_multi" -> if (localPort > 0) "Без VPN • Multi-Record (127.0.0.1:$localPort)" else "Запускается Multi-Record..."
             "external_byedpi" -> "Без VPN • Мост ByeDPI (:1080)"
@@ -345,21 +409,13 @@ object NothingDpiProxy {
         }
     }
 
-    private fun applyWebViewProxy(mode: String) {
+    private fun applyWebViewProxyRule(rule: String) {
         try {
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) return
             val controller = ProxyController.getInstance()
-            if (mode == "off") {
+            if (rule == "off" || rule.isBlank()) {
                 controller.clearProxyOverride({ it.run() }, {})
                 return
-            }
-            val rule = when (mode) {
-                "external_byedpi" -> "socks5://127.0.0.1:1080"
-                else -> {
-                    val p = ensureServerStarted()
-                    if (p <= 0) return
-                    "http://127.0.0.1:$p"
-                }
             }
             val cfg = ProxyConfig.Builder()
                 .addProxyRule(rule)
@@ -368,6 +424,7 @@ object NothingDpiProxy {
                 .addBypassRule("<local>")
                 .addBypassRule("accounts.google.com")
                 .addBypassRule("accounts.youtube.com")
+                .addBypassRule("myaccount.google.com")
                 .build()
             controller.setProxyOverride(cfg, { it.run() }, {})
         } catch (_: Throwable) {
@@ -757,7 +814,11 @@ object NothingDpiProxy {
             NetworkClient.okHttpClient.newCall(req).execute().use { resp ->
                 val ms = System.currentTimeMillis() - start
                 if (resp.code in 200..399) {
-                    val tag = if (_isVpnActive.value && autoVpnEnabled) "через VPN" else AppSettings.dpiModeLabel(activeMode)
+                    val tag = when {
+                        _isVpnActive.value && autoVpnEnabled -> "через VPN"
+                        activeMode == "native_byedpi" && NativeByeDpiEngine.activePort > 0 -> "ByeDPI: ${NativeByeDpiEngine.findPreset(AppSettings.nativeDpiPreset.value).title}"
+                        else -> AppSettings.dpiModeLabel(activeMode)
+                    }
                     val vStart = System.currentTimeMillis()
                     val videoStatus = try {
                         val vReq = Request.Builder()
