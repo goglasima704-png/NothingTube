@@ -8,6 +8,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -165,6 +166,70 @@ object InnerTubeFallback {
 
     fun isStreamReachable(url: String, userAgent: String, isHls: Boolean): Boolean {
         return probeStreamError(url, userAgent, isHls) == null
+    }
+
+    internal fun isExplicitRussianTrack(trackId: String, trackName: String, xtags: String): Boolean {
+        val id = trackId.lowercase(Locale.US)
+        val name = trackName.lowercase(Locale.US)
+        val xt = xtags.lowercase(Locale.US)
+        return id == "ru" || id.startsWith("ru.") || id.startsWith("ru-") || id.startsWith("ru_") ||
+            name.contains("рус") || name.contains("russian") ||
+            xt.contains("lang=ru")
+    }
+
+    internal fun isAudioDescriptionTrack(trackName: String, xtags: String): Boolean {
+        val name = trackName.lowercase(Locale.US)
+        val xt = xtags.lowercase(Locale.US)
+        return name.contains("descriptive") || name.contains("описан") || name.contains("тифло") ||
+            xt.contains("acont=descriptive")
+    }
+
+    suspend fun fetchRussianAudioStream(videoId: String): Pair<String, String>? {
+        val safeId = videoId.trim()
+        if (safeId.length != 11) return null
+        val audioProfiles = listOfNotNull(
+            profiles.firstOrNull { it.label == "ANDROID_VR" },
+            profiles.firstOrNull { it.label == "TV_AUTH" && YouTubeAuthManager.isLoggedIn() },
+            profiles.firstOrNull { it.label == "IOS" }
+        )
+        return withTimeoutOrNull(4_500L) {
+            for (profile in audioProfiles) {
+                try {
+                    val useAuth = profile.supportsWebAuth && YouTubeAuthManager.isLoggedIn()
+                    val root = requestPlayer(safeId, profile, useAuth)
+                    val adaptive = root.optJSONObject("streamingData")?.optJSONArray("adaptiveFormats") ?: continue
+                    var bestUrl: String? = null
+                    var bestScore = -1L
+                    for (i in 0 until adaptive.length()) {
+                        val item = adaptive.optJSONObject(i) ?: continue
+                        val url = item.optString("url", "")
+                        if (url.isBlank()) continue
+                        val mime = item.optString("mimeType", "").lowercase(Locale.US)
+                        if (!mime.startsWith("audio/")) continue
+                        if (!mime.contains("mp4") && !mime.contains("mp4a")) continue
+                        val audioTrack = item.optJSONObject("audioTrack")
+                        val trackId = audioTrack?.optString("id", "").orEmpty()
+                        val trackName = audioTrack?.optString("displayName", "").orEmpty()
+                        val xtags = item.optString("xtags", "")
+                        if (!isExplicitRussianTrack(trackId, trackName, xtags)) continue
+                        var score = item.optLong("bitrate", 0L) + 1_000_000_000L
+                        if (isAudioDescriptionTrack(trackName, xtags)) score -= 800_000_000L
+                        if (score > bestScore) {
+                            bestScore = score
+                            bestUrl = url
+                        }
+                    }
+                    if (!bestUrl.isNullOrBlank()) {
+                        NetworkClient.log("Русская озвучка найдена (${profile.label})")
+                        return@withTimeoutOrNull bestUrl to profile.userAgent
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                }
+            }
+            null
+        }
     }
 
     suspend fun fetchStreamDetailsFast(videoUrl: String): StreamDetails = coroutineScope {
@@ -348,16 +413,20 @@ object InnerTubeFallback {
                 if (mime.startsWith("audio/")) {
                     val bitrate = item.optLong("bitrate", 0L)
                     val audioTrack = item.optJSONObject("audioTrack")
-                    val trackId = audioTrack?.optString("id", "").orEmpty().lowercase(Locale.US)
-                    val trackName = audioTrack?.optString("displayName", "").orEmpty().lowercase(Locale.US)
+                    val trackId = audioTrack?.optString("id", "").orEmpty()
+                    val trackName = audioTrack?.optString("displayName", "").orEmpty()
+                    val xtags = item.optString("xtags", "")
                     val isDefault = audioTrack?.optBoolean("audioIsDefault", false) == true
-                    val isRussian = trackId.startsWith("ru") || trackName.contains("рус") || trackName.contains("russian")
-                    val isOriginal = trackName.contains("оригинал") || trackName.contains("original")
+                    val isRussian = isExplicitRussianTrack(trackId, trackName, xtags)
+                    val isDesc = isAudioDescriptionTrack(trackName, xtags)
+                    val lowName = trackName.lowercase(Locale.US)
+                    val isOriginal = lowName.contains("оригинал") || lowName.contains("original")
                     var score = bitrate
-                    if (mime.contains("mp4") || mime.contains("mp4a")) score += 100_000_000L
+                    if (mime.contains("mp4") || mime.contains("mp4a")) score += 400_000_000L
                     if (isDefault) score += 500_000_000L
                     if (isOriginal) score += 1_000_000_000L
                     if (isRussian) score += 5_000_000_000L
+                    if (isDesc) score -= 2_500_000_000L
                     if (score > bestAudioScore) {
                         bestAudioScore = score
                         bestAudioUrl = url
@@ -510,7 +579,9 @@ object InnerTubeFallback {
                     if (!u.isNullOrBlank()) {
                         val low = line.lowercase(Locale.US)
                         var score = 0
-                        if (low.contains("language=\"ru") || low.contains("рус") || low.contains("russian")) score += 1000
+                        if (low.contains("language=\"ru") || low.contains("рус") || low.contains("russian")) score += 2000
+                        if (low.contains("descriptive") || low.contains("describes-video") || low.contains("описан")) score -= 1200
+                        if (low.contains("group-id=\"234\"") || low.contains("group-id=\"140\"")) score += 40
                         if (low.contains("оригинал") || low.contains("original")) score += 200
                         if (low.contains("default=yes")) score += 100
                         if (score > bestAudioScore) {

@@ -197,16 +197,20 @@ object InvidiousFallback {
             if (type.startsWith("audio/")) {
                 val br = item.optString("bitrate", "0").toLongOrNull() ?: 0L
                 val track = item.optJSONObject("audioTrack")
-                val trackId = track?.optString("id", "").orEmpty().lowercase(Locale.US)
-                val trackName = track?.optString("displayName", "").orEmpty().lowercase(Locale.US)
+                val trackId = track?.optString("id", "").orEmpty()
+                val trackName = track?.optString("displayName", "").orEmpty()
+                val xtags = item.optString("xtags", "")
                 val isDefault = track?.optBoolean("audioIsDefault", false) == true
-                val isRussian = trackId.startsWith("ru") || trackName.contains("рус") || trackName.contains("russian")
-                val isOriginal = trackName.contains("оригинал") || trackName.contains("original")
+                val isRussian = InnerTubeFallback.isExplicitRussianTrack(trackId, trackName, xtags)
+                val isDesc = InnerTubeFallback.isAudioDescriptionTrack(trackName, xtags)
+                val lowName = trackName.lowercase(Locale.US)
+                val isOriginal = lowName.contains("оригинал") || lowName.contains("original")
                 var score = br
-                if (type.contains("mp4") || type.contains("mp4a")) score += 100_000_000L
+                if (type.contains("mp4") || type.contains("mp4a")) score += 400_000_000L
                 if (isDefault) score += 500_000_000L
                 if (isOriginal) score += 1_000_000_000L
                 if (isRussian) score += 5_000_000_000L
+                if (isDesc) score -= 2_500_000_000L
                 if (score > bestAudioScore) {
                     bestAudioScore = score
                     bestAudioDirect = url.ifBlank { null }

@@ -82,9 +82,16 @@ object PipedFallback {
             if (url.isBlank()) continue
             val mime = a.optString("mimeType", "").lowercase(Locale.US)
             val bitrate = a.optLong("bitrate", 0L)
-            val bonus = if (mime.contains("mp4") || mime.contains("m4a")) 10_000_000L else 0L
-            if (bitrate + bonus > bestAudioScore) {
-                bestAudioScore = bitrate + bonus
+            val tId = a.optString("audioTrackId", "").ifBlank { a.optString("audioTrackLocale", "") }
+            val tName = a.optString("audioTrackName", "")
+            val isRu = InnerTubeFallback.isExplicitRussianTrack(tId, tName, "")
+            val isDesc = InnerTubeFallback.isAudioDescriptionTrack(tName, "")
+            var score = bitrate
+            if (mime.contains("mp4") || mime.contains("m4a")) score += 400_000_000L
+            if (isRu) score += 5_000_000_000L
+            if (isDesc) score -= 2_500_000_000L
+            if (score > bestAudioScore) {
+                bestAudioScore = score
                 bestAudioUrl = url
             }
         }
