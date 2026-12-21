@@ -204,6 +204,22 @@ object NothingDpiProxy {
         }
     }
 
+    fun onAppResumed() {
+        autoScope.launch {
+            refreshNetworkState(forceReset = false)
+            if (activeMode == "native_byedpi" && !_isVpnActive.value && NativeByeDpiEngine.getRunningPort() <= 0) {
+                val ctx = appContext
+                if (ctx != null) {
+                    val preset = AppSettings.getPresetForNetwork(_networkType.value)
+                    NativeByeDpiEngine.hotSwap(ctx, preset)
+                    NetworkClient.evictAllConnections(prewarm = true)
+                    YouTubeRepository.clearStreamCache()
+                    NetworkClient.log("Ядро ByeDPI восстановлено после возврата из фона")
+                }
+            }
+        }
+    }
+
     fun clearDnsCache() {
         dnsCache.evictAll()
         NetworkClient.log("DPI: DNS-кэш очищен")
@@ -334,10 +350,10 @@ object NothingDpiProxy {
             desiredWebViewRule = "off"
         }
 
-        if (modeChanged || networkChanged) {
+        if (modeChanged || networkChanged || netTypeChanged) {
             dnsCache.evictAll()
             NetworkClient.evictAllConnections(prewarm = true)
-            YouTubeRepository.resetDirectFailureHint()
+            YouTubeRepository.clearStreamCache()
             InnerTubeFallback.lastWorkingProfileLabel = null
             if (modeChanged && configuredMode != "off") {
                 NetworkClient.log(
@@ -367,7 +383,7 @@ object NothingDpiProxy {
         verifyJob = autoScope.launch {
             delay(750L)
             if (_isVpnActive.value || activeMode != "native_byedpi") return@launch
-            if (NativeByeDpiEngine.activePort > 0 && NativeByeDpiEngine.checkActiveHealth()) {
+            if (NativeByeDpiEngine.getRunningPort() > 0 && NativeByeDpiEngine.checkActiveHealth()) {
                 consecutiveFailures.set(0)
                 val title = NativeByeDpiEngine.activePresetTitle.value
                 NetworkClient.log("$reason: стратегия «$title» работает OK")
@@ -493,7 +509,7 @@ object NothingDpiProxy {
         }
         val presetTitle = NativeByeDpiEngine.activePresetTitle.value
         return when {
-            NativeByeDpiEngine.activePort > 0 -> "$netLbl • Автопилот ($presetTitle)"
+            NativeByeDpiEngine.getRunningPort() > 0 -> "$netLbl • Автопилот ($presetTitle)"
             localPort > 0 -> "$netLbl • Резерв TLS Split"
             else -> "$netLbl • Запуск автопилота..."
         }
@@ -599,7 +615,7 @@ object NothingDpiProxy {
 
                     val rOut = remote.getOutputStream()
                     val rIn = remote.getInputStream()
-                    val useKotlinTlsSplit = isTarget && activeMode == "native_byedpi" && NativeByeDpiEngine.activePort <= 0
+                    val useKotlinTlsSplit = isTarget && activeMode == "native_byedpi" && NativeByeDpiEngine.getRunningPort() <= 0
                     if (useKotlinTlsSplit) {
                         forwardFirstTlsPacketWithSplitV2(cIn, rOut, multi = true, isMediaHost = isMediaHost)
                     }
@@ -717,7 +733,7 @@ object NothingDpiProxy {
         val addr = resolveHostFast(host)
         val sockBuf = if (isMediaHost) 524_288 else 262_144
         if (isSniTargetHost(host) && activeMode == "native_byedpi") {
-            var socksPort = NativeByeDpiEngine.activePort
+            var socksPort = NativeByeDpiEngine.getRunningPort()
             if (socksPort <= 0) {
                 val ctx = appContext
                 if (ctx != null) {
@@ -725,12 +741,29 @@ object NothingDpiProxy {
                 }
             }
             if (socksPort > 0) {
-                return try {
-                    NativeByeDpiEngine.openSocks5Tunnel(socksPort, host, port, addr, 6_000).apply {
+                try {
+                    return NativeByeDpiEngine.openSocks5Tunnel(socksPort, host, port, addr, 6_000).apply {
                         receiveBufferSize = sockBuf
                         sendBufferSize = sockBuf
                     }
                 } catch (_: Throwable) {
+                    if (NativeByeDpiEngine.getRunningPort() <= 0) {
+                        val ctx = appContext
+                        if (ctx != null) {
+                            val restarted = NativeByeDpiEngine.hotSwap(ctx, AppSettings.getPresetForNetwork(_networkType.value))
+                            if (restarted > 0) {
+                                return try {
+                                    NativeByeDpiEngine.openSocks5Tunnel(restarted, host, port, addr, 6_000).apply {
+                                        receiveBufferSize = sockBuf
+                                        sendBufferSize = sockBuf
+                                    }
+                                } catch (_: Throwable) {
+                                    dnsCache.remove(host)
+                                    null
+                                }
+                            }
+                        }
+                    }
                     dnsCache.remove(host)
                     null
                 }
@@ -933,7 +966,7 @@ object NothingDpiProxy {
                 if (resp.code in 200..399) {
                     val tag = when {
                         _isVpnActive.value -> "через VPN"
-                        activeMode == "native_byedpi" && NativeByeDpiEngine.activePort > 0 ->
+                        activeMode == "native_byedpi" && NativeByeDpiEngine.getRunningPort() > 0 ->
                             "${networkLabel(_networkType.value)} • ${NativeByeDpiEngine.activePresetTitle.value}"
                         else -> networkLabel(_networkType.value)
                     }

@@ -275,6 +275,11 @@ object NativeByeDpiEngine {
 
     fun start(context: Context, presetId: String): Int = hotSwap(context, presetId)
 
+    fun getRunningPort(): Int {
+        val cur = process
+        return if (cur != null && cur.isAlive) activePort else 0
+    }
+
     @Synchronized
     fun stop() {
         val cur = process

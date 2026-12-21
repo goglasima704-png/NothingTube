@@ -288,6 +288,7 @@ class MainActivity : ComponentActivity() {
             isEnteringPipFlow.value = false
         }
         DisplayRefreshManager.applyToActivity(this, AppSettings.targetFps.value)
+        NothingDpiProxy.onAppResumed()
         AppUpdater.onAppResumed(this)
         com.nothingtube.app.data.UsageStatsManager.onAppForeground()
     }
