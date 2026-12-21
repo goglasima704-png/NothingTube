@@ -1461,7 +1461,7 @@ fun NothingPlayerScreen(
         curSec = curSec,
         durSec = durSec,
         playbackRate = playbackRate,
-        isMutedNow = isMutedNow,
+        isMutedNow = if (usingExo) exoMuted else webState.isMuted,
         usingExo = usingExo,
         usingWeb = usingWeb,
         onSetExoVolume = { vol -> exoPlayer.volume = vol },
