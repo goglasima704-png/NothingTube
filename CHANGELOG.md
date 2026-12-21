@@ -1,5 +1,9 @@
 # История изменений NothingTube
 
+## [v1.76] - 2026-12-21
+### Исправлено
+- Устранён `VerifyError` в `NothingPlayerScreen` за счёт снижения числа локальных регистров `State`/`MutableState`: 14 подписок `AppSettings` вынесены в `PlayerAppSettings`, а 10 состояний комментариев, лайков, тепловой карты и метаданных вместе с их загрузкой — в `PlayerMetaAndCommentsState` (`PlayerSectionHelpers.kt`).
+
 ## [v1.75] - 2026-12-21
 ### Исправлено
 - Устранён вылет `VerifyError` в `NothingPlayerScreen` при открытии видео: функция плеера разгружена более чем на 500 строк — лента под видео (`PlayerPortraitFeedSection`) и модальные шторки (`PlayerSecondaryModalsHost`, включая окно «Смотреть вместе», комментарии, описание, главы и режим «В дороге») вынесены в отдельный файл `PlayerSectionHelpers.kt`.

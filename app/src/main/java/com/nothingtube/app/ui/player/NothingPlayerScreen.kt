@@ -768,21 +768,8 @@ fun NothingPlayerScreen(
     val listState = rememberLazyListState()
     val isLocalFile = remember(initialVideo.url) { initialVideo.url.startsWith("file://") }
     val videoId = remember(initialVideo.url) { InnerTubeFallback.extractVideoId(initialVideo.url) }
-    val autoSkipAds by AppSettings.autoSkipAds.collectAsState()
-    val subtitleSizeSp by AppSettings.subtitleSizeSp.collectAsState()
-    val subtitleAlign by AppSettings.subtitleAlign.collectAsState()
-    val miniPlayerEnabled by AppSettings.miniPlayerEnabled.collectAsState()
-    val pipEnabled by AppSettings.pipEnabled.collectAsState()
+    val appCfg = rememberPlayerAppSettings()
     val hudCfg = rememberPlayerHudConfig()
-    val aiEnhanceMode by AppSettings.aiEnhanceMode.collectAsState()
-    val aiEnhanceStrength by AppSettings.aiEnhanceStrength.collectAsState()
-    val wifiQualityHeight by AppSettings.wifiQualityHeight.collectAsState()
-    val mobileQualityHeight by AppSettings.mobileQualityHeight.collectAsState()
-    val sbEnabled by AppSettings.sbEnabled.collectAsState()
-    val sbCategories by AppSettings.sbCategories.collectAsState()
-    val miniPlayerCorner by AppSettings.miniPlayerCorner.collectAsState()
-    val nightAudioEnabled by AppSettings.nightAudioEnabled.collectAsState()
-    val targetFps by AppSettings.targetFps.collectAsState()
     var showPlayerGestureDialog by remember { mutableStateOf(false) }
     var showPlayerCustomizerDialog by remember { mutableStateOf(false) }
     var miniOffsetX by remember { mutableStateOf(0f) }
@@ -800,7 +787,7 @@ fun NothingPlayerScreen(
     var gestureFraction by remember(initialVideo.url) { mutableStateOf(0f) }
     var gestureIsBrightness by remember(initialVideo.url) { mutableStateOf(true) }
     val handleCollapse: () -> Unit = {
-        if (miniPlayerEnabled && !isLocalFile) {
+        if (appCfg.miniPlayerEnabled && !isLocalFile) {
             onMinimize()
         } else {
             onClose()
@@ -828,7 +815,7 @@ fun NothingPlayerScreen(
         val vids = cached?.qualities?.filter { it.height >= 144 }.orEmpty()
         val targetH = when {
             initialNetPrefHeight > 0 -> initialNetPrefHeight
-            aiEnhanceMode != "off" -> Int.MAX_VALUE
+            appCfg.aiEnhanceMode != "off" -> Int.MAX_VALUE
             else -> 720
         }
         mutableStateOf(vids.firstOrNull { it.height <= targetH } ?: vids.lastOrNull() ?: vids.firstOrNull())
@@ -870,18 +857,8 @@ fun NothingPlayerScreen(
     val videoReactionKey = videoId ?: initialVideo.url
     val allVideoReactions by WatchHistoryManager.videoReactions.collectAsState()
     val videoReaction = allVideoReactions[videoReactionKey] ?: 0
-    var fetchedVotes by remember(initialVideo.url) { mutableStateOf(com.nothingtube.app.data.VideoVotes()) }
-    var heatmapPoints by remember(initialVideo.url) { mutableStateOf<List<Float>>(emptyList()) }
-    var ruMeta by remember(initialVideo.url) { mutableStateOf<VideoRuMeta?>(null) }
+    val metaState = rememberPlayerMetaAndCommentsState(initialVideo.url, videoId, isLocalFile)
     var dismissDragPx by remember(initialVideo.url) { mutableStateOf(0f) }
-
-    var comments by remember(initialVideo.url) { mutableStateOf<List<CommentItem>>(emptyList()) }
-    var commentsNextPage by remember(initialVideo.url) { mutableStateOf<Page?>(null) }
-    var commentsTotalCount by remember(initialVideo.url) { mutableStateOf(-1) }
-    var commentsDisabled by remember(initialVideo.url) { mutableStateOf(false) }
-    var commentsLoading by remember(initialVideo.url) { mutableStateOf(!isLocalFile) }
-    var commentsLoadingMore by remember(initialVideo.url) { mutableStateOf(false) }
-    var commentsError by remember(initialVideo.url) { mutableStateOf<String?>(null) }
     var streamReloadNonce by remember(initialVideo.url) { mutableStateOf(0) }
 
     var relatedItems by remember(initialVideo.url) { mutableStateOf<List<VideoCardItem>>(emptyList()) }
@@ -944,8 +921,8 @@ fun NothingPlayerScreen(
         }
     }
 
-    LaunchedEffect(targetFps, isFullscreen, exoFirstFrame, webHadReady) {
-        activity?.let { DisplayRefreshManager.applyToActivity(it, targetFps) }
+    LaunchedEffect(appCfg.targetFps, isFullscreen, exoFirstFrame, webHadReady) {
+        activity?.let { DisplayRefreshManager.applyToActivity(it, appCfg.targetFps) }
     }
 
     LaunchedEffect(isFullscreen) {
@@ -1076,9 +1053,9 @@ fun NothingPlayerScreen(
         }
     }
 
-    LaunchedEffect(videoId, sbEnabled, sbCategories) {
+    LaunchedEffect(videoId, appCfg.sbEnabled, appCfg.sbCategories) {
         skippedSponsorIds = emptySet()
-        if (!isLocalFile && !videoId.isNullOrBlank() && sbEnabled && sbCategories.isNotEmpty()) {
+        if (!isLocalFile && !videoId.isNullOrBlank() && appCfg.sbEnabled && appCfg.sbCategories.isNotEmpty()) {
             sponsorSegments = SponsorBlockApi.fetchSegments(videoId)
         } else {
             sponsorSegments = emptyList()
@@ -1156,7 +1133,7 @@ fun NothingPlayerScreen(
             val prefH = AppSettings.getPreferredQualityHeight(context)
             val targetH = when {
                 prefH > 0 -> prefH
-                aiEnhanceMode != "off" -> Int.MAX_VALUE
+                appCfg.aiEnhanceMode != "off" -> Int.MAX_VALUE
                 else -> 720
             }
             selectedDirectQuality = vids.firstOrNull { it.height <= targetH } ?: vids.lastOrNull() ?: vids.firstOrNull()
@@ -1373,13 +1350,13 @@ fun NothingPlayerScreen(
     }
     val canGoNext = !isLocalFile && (hasForwardHistory || nextCandidate != null)
 
-    val resolvedTitle = ruMeta?.title?.takeIf { it.isNotBlank() }
+    val resolvedTitle = metaState.ruMeta?.title?.takeIf { it.isNotBlank() }
         ?: directDetails?.title?.takeIf { it.isNotBlank() && it != "Без названия" }
         ?: initialVideo.title
-    val resolvedChannel = ruMeta?.author?.takeIf { it.isNotBlank() }
+    val resolvedChannel = metaState.ruMeta?.author?.takeIf { it.isNotBlank() }
         ?: directDetails?.channel?.takeIf { it.isNotBlank() && it != "YouTube" }
         ?: initialVideo.channel
-    val resolvedDescription = ruMeta?.description?.takeIf { it.isNotBlank() }
+    val resolvedDescription = metaState.ruMeta?.description?.takeIf { it.isNotBlank() }
         ?: directDetails?.description?.takeIf { it.isNotBlank() }
         ?: webDescription
     val resolvedChannelUrl = directDetails?.channelUrl
@@ -1472,8 +1449,8 @@ fun NothingPlayerScreen(
         }
     )
 
-    LaunchedEffect(currentlyPlaying, isRoadMode, isMinimized, isInPipMode, pipEnabled, pipBoundsRect) {
-        val canPip = pipEnabled && currentlyPlaying && !isRoadMode && !isMinimized
+    LaunchedEffect(currentlyPlaying, isRoadMode, isMinimized, isInPipMode, appCfg.pipEnabled, pipBoundsRect) {
+        val canPip = appCfg.pipEnabled && currentlyPlaying && !isRoadMode && !isMinimized
         (activity as? MainActivity)?.syncPipState(
             canAutoEnter = canPip,
             isPlaying = currentlyPlaying,
@@ -1524,15 +1501,15 @@ fun NothingPlayerScreen(
         }
     }
 
-    LaunchedEffect(usingWeb, usingExo, aiEnhanceMode, aiEnhanceStrength, wifiQualityHeight, mobileQualityHeight) {
+    LaunchedEffect(usingWeb, usingExo, appCfg.aiEnhanceMode, appCfg.aiEnhanceStrength, appCfg.wifiQualityHeight, appCfg.mobileQualityHeight) {
         val prefH = AppSettings.getPreferredQualityHeight(context)
         if (usingWeb) {
             webController.setPreferredQualityHeight(prefH)
-            webController.setAiEnhance(aiEnhanceMode, aiEnhanceStrength)
+            webController.setAiEnhance(appCfg.aiEnhanceMode, appCfg.aiEnhanceStrength)
         }
         if (usingExo) {
             try {
-                val forceMax = aiEnhanceMode != "off" || prefH > 0
+                val forceMax = appCfg.aiEnhanceMode != "off" || prefH > 0
                 val builder = exoPlayer.trackSelectionParameters
                     .buildUpon()
                     .setForceHighestSupportedBitrate(forceMax)
@@ -1547,15 +1524,15 @@ fun NothingPlayerScreen(
         }
     }
 
-    LaunchedEffect(usingWeb, nightAudioEnabled) {
+    LaunchedEffect(usingWeb, appCfg.nightAudioEnabled) {
         if (usingWeb) {
-            webController.setNightAudioMode(nightAudioEnabled)
+            webController.setNightAudioMode(appCfg.nightAudioEnabled)
         }
     }
 
-    DisposableEffect(usingExo, nightAudioEnabled) {
+    DisposableEffect(usingExo, appCfg.nightAudioEnabled) {
         var nightProcessor: com.nothingtube.app.data.NightAudioProcessor? = null
-        if (usingExo && nightAudioEnabled) {
+        if (usingExo && appCfg.nightAudioEnabled) {
             try {
                 val sid = exoPlayer.audioSessionId
                 if (sid != androidx.media3.common.C.AUDIO_SESSION_ID_UNSET && sid > 0) {
@@ -1569,14 +1546,14 @@ fun NothingPlayerScreen(
         }
     }
 
-    DisposableEffect(usingExo, aiEnhanceMode, aiEnhanceStrength) {
+    DisposableEffect(usingExo, appCfg.aiEnhanceMode, appCfg.aiEnhanceStrength) {
         var enhancer: android.media.audiofx.LoudnessEnhancer? = null
-        if (usingExo && aiEnhanceMode == "sharp") {
+        if (usingExo && appCfg.aiEnhanceMode == "sharp") {
             try {
                 val sid = exoPlayer.audioSessionId
                 if (sid != androidx.media3.common.C.AUDIO_SESSION_ID_UNSET && sid > 0) {
                     enhancer = android.media.audiofx.LoudnessEnhancer(sid).apply {
-                        setTargetGain((aiEnhanceStrength * 450f).toInt().coerceIn(100, 500))
+                        setTargetGain((appCfg.aiEnhanceStrength * 450f).toInt().coerceIn(100, 500))
                         enabled = true
                     }
                 }
@@ -1702,39 +1679,7 @@ fun NothingPlayerScreen(
         }
     }
 
-    // Подгрузка счётчика лайков и реальных комментариев в фоне
-    LaunchedEffect(initialVideo.url, videoId) {
-        if (isLocalFile) return@LaunchedEffect
-        if (!videoId.isNullOrBlank()) {
-            launch {
-                val v = YouTubeInteractionsApi.fetchVideoVotes(videoId)
-                if (v.likes >= 0L || v.dislikes >= 0L) fetchedVotes = v
-            }
-            launch {
-                val hm = YouTubeInteractionsApi.fetchVideoHeatmap(videoId)
-                if (hm.isNotEmpty()) heatmapPoints = hm
-            }
-            launch {
-                val m = YouTubeInteractionsApi.fetchVideoRuMeta(videoId)
-                if (m != null) ruMeta = m
-            }
-        }
-        commentsLoading = true
-        commentsError = null
-        try {
-            val res = YouTubeInteractionsApi.loadComments(initialVideo.url)
-            comments = res.items
-            commentsNextPage = res.nextPage
-            commentsTotalCount = res.totalCount
-            commentsDisabled = res.isDisabled
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (t: Throwable) {
-            commentsError = t.message ?: "Не удалось загрузить комментарии"
-        } finally {
-            commentsLoading = false
-        }
-    }
+
     val isMutedNow = if (usingExo) exoMuted else webState.isMuted
 
     val settingsQualityEntries: List<SettingsQualityEntry> = remember(
@@ -1821,10 +1766,10 @@ fun NothingPlayerScreen(
     val activeSponsor = remember(curSec, sponsorSegments) {
         sponsorSegments.firstOrNull { curSec >= it.startSec - 0.25f && curSec < it.endSec - 0.4f }
     }
-    LaunchedEffect(activeSponsor?.uuid, autoSkipAds, sbEnabled, isVideoReady, currentlyPlaying) {
+    LaunchedEffect(activeSponsor?.uuid, appCfg.autoSkipAds, appCfg.sbEnabled, isVideoReady, currentlyPlaying) {
         val seg = activeSponsor ?: return@LaunchedEffect
-        if (!sbEnabled || !isVideoReady || !currentlyPlaying) return@LaunchedEffect
-        if (autoSkipAds && !skippedSponsorIds.contains(seg.uuid)) {
+        if (!appCfg.sbEnabled || !isVideoReady || !currentlyPlaying) return@LaunchedEffect
+        if (appCfg.autoSkipAds && !skippedSponsorIds.contains(seg.uuid)) {
             skippedSponsorIds = skippedSponsorIds + seg.uuid
             val targetSec = (seg.endSec + 0.15f).let { t ->
                 if (durSec > 1f) t.coerceAtMost(durSec - 0.2f).coerceAtLeast(seg.endSec) else t
@@ -1879,13 +1824,13 @@ fun NothingPlayerScreen(
     val densityPx = androidx.compose.ui.platform.LocalDensity.current.density
     val maxHorizDrag = (configuration.screenWidthDp - animMiniWidth.value - 20f).coerceAtLeast(16f) * densityPx
     val maxVertDrag = (configuration.screenHeightDp - (animMiniWidth.value * 9f / 16f) - 180f).coerceAtLeast(60f) * densityPx
-    val isMiniLeft = miniPlayerCorner == "bottom_start" || miniPlayerCorner == "top_start"
-    val isMiniTop = miniPlayerCorner == "top_start" || miniPlayerCorner == "top_end"
+    val isMiniLeft = appCfg.miniPlayerCorner == "bottom_start" || appCfg.miniPlayerCorner == "top_start"
+    val isMiniTop = appCfg.miniPlayerCorner == "top_start" || appCfg.miniPlayerCorner == "top_end"
     val minXBound = if (isMiniLeft) 0f else -maxHorizDrag
     val maxXBound = if (isMiniLeft) maxHorizDrag else 0f
     val minYBound = if (isMiniTop) 0f else -maxVertDrag
     val maxYBound = if (isMiniTop) maxVertDrag else 0f
-    LaunchedEffect(miniPlayerCorner) {
+    LaunchedEffect(appCfg.miniPlayerCorner) {
         miniOffsetX = 0f
         miniOffsetY = 0f
     }
@@ -2030,10 +1975,10 @@ fun NothingPlayerScreen(
                                 sv.visibility = if (isInPipMode || compactMini) android.view.View.GONE else android.view.View.VISIBLE
                                 sv.setFixedTextSize(
                                     TypedValue.COMPLEX_UNIT_SP,
-                                    subtitleSizeSp.toFloat()
+                                    appCfg.subtitleSizeSp.toFloat()
                                 )
                                 val shift = (view.width * 0.28f).toInt().coerceAtLeast(0)
-                                when (subtitleAlign) {
+                                when (appCfg.subtitleAlign) {
                                     "left" -> sv.setPadding(16, 0, shift, 0)
                                     "right" -> sv.setPadding(shift, 0, 16, 0)
                                     else -> sv.setPadding(16, 0, 16, 0)
@@ -2047,9 +1992,9 @@ fun NothingPlayerScreen(
                         videoId = videoId!!,
                         initialStartSec = if (exoPositionSec > 1f) exoPositionSec else initialStartSec,
                         zoomScale = zoomScale,
-                        autoSkipAds = autoSkipAds,
-                        subtitleSizeSp = subtitleSizeSp,
-                        subtitleAlign = subtitleAlign,
+                        autoSkipAds = appCfg.autoSkipAds,
+                        subtitleSizeSp = appCfg.subtitleSizeSp,
+                        subtitleAlign = appCfg.subtitleAlign,
                         controller = webController,
                         onStateUpdate = { webState = it },
                         onDescription = { if (it.isNotBlank()) webDescription = it },
@@ -2114,8 +2059,8 @@ fun NothingPlayerScreen(
                 val videoChapters = remember(resolvedDescription, durSec) {
                     parseChaptersFromDescription(resolvedDescription, durSec)
                 }
-                val storyboardLevel = remember(ruMeta?.storyboardSpec, durSec) {
-                    parseStoryboardSpec(ruMeta?.storyboardSpec.orEmpty(), durSec)
+                val storyboardLevel = remember(metaState.ruMeta?.storyboardSpec, durSec) {
+                    parseStoryboardSpec(metaState.ruMeta?.storyboardSpec.orEmpty(), durSec)
                 }
                 if (!compactMini && !isInPipMode) {
                 NothingPlayerHud(
@@ -2126,7 +2071,7 @@ fun NothingPlayerScreen(
                     volumeZonePercent = hudCfg.volumeZonePercent,
                     isSpeedBoost = isSpeedBoost,
                     chapters = videoChapters,
-                    heatmapPoints = heatmapPoints,
+                    heatmapPoints = metaState.heatmapPoints,
                     onOpenChapters = { showChaptersSheet = true },
                     onScrubChange = { dragging, sec, frac ->
                         scrubDragging = dragging
@@ -2216,7 +2161,7 @@ fun NothingPlayerScreen(
                         } catch (_: Throwable) {
                         }
                     },
-                    qualityBadge = if (aiEnhanceMode != "off") "$topQualityBadge • MAX" else topQualityBadge,
+                    qualityBadge = if (appCfg.aiEnhanceMode != "off") "$topQualityBadge • MAX" else topQualityBadge,
                     onCollapse = handleCollapse,
                     title = resolvedTitle,
                     channel = resolvedChannel,
@@ -2224,7 +2169,7 @@ fun NothingPlayerScreen(
                     durationSec = durSec,
                     sponsorSegments = sponsorSegments,
                     sponsorToast = sponsorToast,
-                    manualSkipSponsor = if (!autoSkipAds && sbEnabled && isVideoReady) activeSponsor else null,
+                    manualSkipSponsor = if (!appCfg.autoSkipAds && appCfg.sbEnabled && isVideoReady) activeSponsor else null,
                     onManualSkipSponsor = { seg ->
                         skippedSponsorIds = skippedSponsorIds + seg.uuid
                         val targetSec = (seg.endSec + 0.15f)
@@ -2493,18 +2438,18 @@ fun NothingPlayerScreen(
                         videoReactionKey = videoReactionKey,
                         videoReaction = videoReaction,
                         directDetails = directDetails,
-                        fetchedVotes = fetchedVotes,
-                        ruMeta = ruMeta,
+                        fetchedVotes = metaState.fetchedVotes,
+                        ruMeta = metaState.ruMeta,
                         resolvedTitle = resolvedTitle,
                         resolvedChannel = resolvedChannel,
                         resolvedDescription = resolvedDescription,
                         resolvedChannelUrl = resolvedChannelUrl,
                         descriptionExpanded = descriptionExpanded,
                         downloadBanner = downloadBanner,
-                        comments = comments,
-                        commentsTotalCount = commentsTotalCount,
-                        commentsDisabled = commentsDisabled,
-                        commentsLoading = commentsLoading,
+                        comments = metaState.comments,
+                        commentsTotalCount = metaState.commentsTotalCount,
+                        commentsDisabled = metaState.commentsDisabled,
+                        commentsLoading = metaState.commentsLoading,
                         relatedItems = relatedItems,
                         relatedLoading = relatedLoading,
                         relatedLoadingMore = relatedLoadingMore
@@ -2587,7 +2532,7 @@ fun NothingPlayerScreen(
             modifier = Modifier.fillMaxSize()
         ) {
             val exactQualityOptions = remember(
-                ruMeta?.availableHeights,
+                metaState.ruMeta?.availableHeights,
                 directDetails?.qualities,
                 webState.realHeights,
                 webState.availableQualities,
@@ -2596,7 +2541,7 @@ fun NothingPlayerScreen(
                 settingsQualityEntries
             ) {
                 buildExactQualityOptions(
-                    ruHeights = ruMeta?.availableHeights,
+                    ruHeights = metaState.ruMeta?.availableHeights,
                     directQualities = directDetails?.qualities,
                     webRealHeights = webState.realHeights,
                     webAvailableQualities = webState.availableQualities,
@@ -2645,10 +2590,10 @@ fun NothingPlayerScreen(
                     selectedDirectSubtitle = sub
                     showSettingsSheet = false
                 },
-                autoSkipAds = autoSkipAds,
+                autoSkipAds = appCfg.autoSkipAds,
                 onToggleAutoSkipAds = { AppSettings.setAutoSkipAds(it) },
-                aiEnhanceMode = aiEnhanceMode,
-                aiEnhanceStrength = aiEnhanceStrength,
+                aiEnhanceMode = appCfg.aiEnhanceMode,
+                aiEnhanceStrength = appCfg.aiEnhanceStrength,
                 onSelectAiMode = { AppSettings.setAiEnhanceMode(it) },
                 onChangeAiStrength = { AppSettings.setAiEnhanceStrength(it) },
                 onOpenGestureZones = {
@@ -2729,8 +2674,8 @@ fun NothingPlayerScreen(
                 initialVideo = initialVideo,
                 latestHistoryVideo = latestHistoryVideo,
                 directDetails = directDetails,
-                fetchedVotes = fetchedVotes,
-                ruMeta = ruMeta,
+                fetchedVotes = metaState.fetchedVotes,
+                ruMeta = metaState.ruMeta,
                 videoReaction = videoReaction,
                 resolvedTitle = resolvedTitle,
                 resolvedChannel = resolvedChannel,
@@ -2745,13 +2690,13 @@ fun NothingPlayerScreen(
                 sleepMinutes = sleepMinutes,
                 canGoPrevious = canGoPrevious,
                 canGoNext = canGoNext,
-                comments = comments,
-                commentsTotalCount = commentsTotalCount,
-                commentsDisabled = commentsDisabled,
-                commentsLoading = commentsLoading,
-                commentsLoadingMore = commentsLoadingMore,
-                hasMoreComments = commentsNextPage != null,
-                commentsError = commentsError
+                comments = metaState.comments,
+                commentsTotalCount = metaState.commentsTotalCount,
+                commentsDisabled = metaState.commentsDisabled,
+                commentsLoading = metaState.commentsLoading,
+                commentsLoadingMore = metaState.commentsLoadingMore,
+                hasMoreComments = metaState.commentsNextPage != null,
+                commentsError = metaState.commentsError
             ),
             actions = SecondaryModalsActions(
                 onDismissWatchParty = { showWatchPartySheet = false },
@@ -2803,45 +2748,8 @@ fun NothingPlayerScreen(
                 },
                 onOpenChannel = { chUrl, chName, chAvatar -> onOpenChannel(chUrl, chName, chAvatar, initialVideo.url) },
                 onSelectVideo = { nextCard -> onSelectVideo(nextCard, curSec) },
-                onLoadMoreComments = {
-                    val np = commentsNextPage
-                    if (np != null && !commentsLoadingMore) {
-                        scope.launch {
-                            commentsLoadingMore = true
-                            try {
-                                val more = YouTubeInteractionsApi.loadMoreComments(initialVideo.url, np)
-                                val seen = comments.map { it.id }.toHashSet()
-                                comments = comments + more.items.filter { seen.add(it.id) }
-                                commentsNextPage = more.nextPage
-                            } catch (ce: CancellationException) {
-                                throw ce
-                            } catch (_: Throwable) {
-                                commentsNextPage = null
-                            } finally {
-                                commentsLoadingMore = false
-                            }
-                        }
-                    }
-                },
-                onRetryComments = {
-                    scope.launch {
-                        commentsLoading = true
-                        commentsError = null
-                        try {
-                            val res = YouTubeInteractionsApi.loadComments(initialVideo.url)
-                            comments = res.items
-                            commentsNextPage = res.nextPage
-                            commentsTotalCount = res.totalCount
-                            commentsDisabled = res.isDisabled
-                        } catch (ce: CancellationException) {
-                            throw ce
-                        } catch (t: Throwable) {
-                            commentsError = t.message ?: "Не удалось загрузить комментарии"
-                        } finally {
-                            commentsLoading = false
-                        }
-                    }
-                }
+                onLoadMoreComments = { metaState.loadMore(scope, initialVideo.url) },
+                onRetryComments = { metaState.retry(scope, initialVideo.url) }
             )
         )
 

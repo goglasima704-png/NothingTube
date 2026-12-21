@@ -44,10 +44,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import com.nothingtube.app.data.AppSettings
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import org.schabi.newpipe.extractor.Page
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,6 +80,152 @@ import com.nothingtube.app.ui.components.NothingWatchedVideoCard
 import com.nothingtube.app.ui.components.YouTubeAvatar
 import com.nothingtube.app.ui.theme.NothingColors
 import kotlinx.coroutines.launch
+
+internal data class PlayerAppSettings(
+    val autoSkipAds: Boolean,
+    val subtitleSizeSp: Int,
+    val subtitleAlign: String,
+    val miniPlayerEnabled: Boolean,
+    val pipEnabled: Boolean,
+    val aiEnhanceMode: String,
+    val aiEnhanceStrength: Float,
+    val wifiQualityHeight: Int,
+    val mobileQualityHeight: Int,
+    val sbEnabled: Boolean,
+    val sbCategories: Set<String>,
+    val miniPlayerCorner: String,
+    val nightAudioEnabled: Boolean,
+    val targetFps: Int
+)
+
+@Composable
+internal fun rememberPlayerAppSettings(): PlayerAppSettings {
+    val autoSkipAds by AppSettings.autoSkipAds.collectAsState()
+    val subtitleSizeSp by AppSettings.subtitleSizeSp.collectAsState()
+    val subtitleAlign by AppSettings.subtitleAlign.collectAsState()
+    val miniPlayerEnabled by AppSettings.miniPlayerEnabled.collectAsState()
+    val pipEnabled by AppSettings.pipEnabled.collectAsState()
+    val aiEnhanceMode by AppSettings.aiEnhanceMode.collectAsState()
+    val aiEnhanceStrength by AppSettings.aiEnhanceStrength.collectAsState()
+    val wifiQualityHeight by AppSettings.wifiQualityHeight.collectAsState()
+    val mobileQualityHeight by AppSettings.mobileQualityHeight.collectAsState()
+    val sbEnabled by AppSettings.sbEnabled.collectAsState()
+    val sbCategories by AppSettings.sbCategories.collectAsState()
+    val miniPlayerCorner by AppSettings.miniPlayerCorner.collectAsState()
+    val nightAudioEnabled by AppSettings.nightAudioEnabled.collectAsState()
+    val targetFps by AppSettings.targetFps.collectAsState()
+    return PlayerAppSettings(
+        autoSkipAds = autoSkipAds,
+        subtitleSizeSp = subtitleSizeSp,
+        subtitleAlign = subtitleAlign,
+        miniPlayerEnabled = miniPlayerEnabled,
+        pipEnabled = pipEnabled,
+        aiEnhanceMode = aiEnhanceMode,
+        aiEnhanceStrength = aiEnhanceStrength,
+        wifiQualityHeight = wifiQualityHeight,
+        mobileQualityHeight = mobileQualityHeight,
+        sbEnabled = sbEnabled,
+        sbCategories = sbCategories,
+        miniPlayerCorner = miniPlayerCorner,
+        nightAudioEnabled = nightAudioEnabled,
+        targetFps = targetFps
+    )
+}
+
+internal class PlayerMetaAndCommentsState(isLocalFile: Boolean) {
+    var fetchedVotes by mutableStateOf(VideoVotes())
+    var heatmapPoints by mutableStateOf<List<Float>>(emptyList())
+    var ruMeta by mutableStateOf<VideoRuMeta?>(null)
+    var comments by mutableStateOf<List<CommentItem>>(emptyList())
+    var commentsNextPage by mutableStateOf<Page?>(null)
+    var commentsTotalCount by mutableStateOf(-1)
+    var commentsDisabled by mutableStateOf(false)
+    var commentsLoading by mutableStateOf(!isLocalFile)
+    var commentsLoadingMore by mutableStateOf(false)
+    var commentsError by mutableStateOf<String?>(null)
+
+    fun loadMore(scope: CoroutineScope, videoUrl: String) {
+        val np = commentsNextPage ?: return
+        if (commentsLoadingMore) return
+        scope.launch {
+            commentsLoadingMore = true
+            try {
+                val more = YouTubeInteractionsApi.loadMoreComments(videoUrl, np)
+                val seen = comments.map { it.id }.toHashSet()
+                comments = comments + more.items.filter { seen.add(it.id) }
+                commentsNextPage = more.nextPage
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                commentsNextPage = null
+            } finally {
+                commentsLoadingMore = false
+            }
+        }
+    }
+
+    fun retry(scope: CoroutineScope, videoUrl: String) {
+        scope.launch {
+            commentsLoading = true
+            commentsError = null
+            try {
+                val res = YouTubeInteractionsApi.loadComments(videoUrl)
+                comments = res.items
+                commentsNextPage = res.nextPage
+                commentsTotalCount = res.totalCount
+                commentsDisabled = res.isDisabled
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                commentsError = t.message ?: "Не удалось загрузить комментарии"
+            } finally {
+                commentsLoading = false
+            }
+        }
+    }
+}
+
+@Composable
+internal fun rememberPlayerMetaAndCommentsState(
+    videoUrl: String,
+    videoId: String?,
+    isLocalFile: Boolean
+): PlayerMetaAndCommentsState {
+    val holder = remember(videoUrl) { PlayerMetaAndCommentsState(isLocalFile) }
+    LaunchedEffect(videoUrl, videoId) {
+        if (isLocalFile) return@LaunchedEffect
+        if (!videoId.isNullOrBlank()) {
+            launch {
+                val v = YouTubeInteractionsApi.fetchVideoVotes(videoId)
+                if (v.likes >= 0L || v.dislikes >= 0L) holder.fetchedVotes = v
+            }
+            launch {
+                val hm = YouTubeInteractionsApi.fetchVideoHeatmap(videoId)
+                if (hm.isNotEmpty()) holder.heatmapPoints = hm
+            }
+            launch {
+                val m = YouTubeInteractionsApi.fetchVideoRuMeta(videoId)
+                if (m != null) holder.ruMeta = m
+            }
+        }
+        holder.commentsLoading = true
+        holder.commentsError = null
+        try {
+            val res = YouTubeInteractionsApi.loadComments(videoUrl)
+            holder.comments = res.items
+            holder.commentsNextPage = res.nextPage
+            holder.commentsTotalCount = res.totalCount
+            holder.commentsDisabled = res.isDisabled
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            holder.commentsError = t.message ?: "Не удалось загрузить комментарии"
+        } finally {
+            holder.commentsLoading = false
+        }
+    }
+    return holder
+}
 
 internal data class PortraitFeedUiData(
     val isLocalFile: Boolean,
