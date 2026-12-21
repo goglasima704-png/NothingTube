@@ -66,6 +66,13 @@ object NativeByeDpiEngine {
             mobilePriority = 3
         ),
         ByeDpiPreset(
+            id = "mobile_pq_sni_end",
+            title = "4G PQ SNI-End",
+            desc = "OOB + TLSRec от конца SNI (для большого TLS 1.3 в WebView 159)",
+            args = listOf("-o1", "-r-5+se", "-s-1+se", "-a1", "-At,r,s", "-d1", "-r1+s", "-a1"),
+            mobilePriority = 2
+        ),
+        ByeDpiPreset(
             id = "mobile_oob_fake",
             title = "4G OOB + Fake",
             desc = "TCP OOB + TLSRec + фейк TTL 5 с подменой SNI (мобильный ТСПУ)",
@@ -237,7 +244,7 @@ object NativeByeDpiEngine {
         }
         val outLog = StringBuilder()
         val newProc = launchProcess(bin, newPort, preset.args, outLog) ?: return activePort
-        if (!waitForPortReady(newProc, newPort, 1_100L)) {
+        if (!waitForPortReady(newProc, newPort, 1_800L)) {
             val codeStr = try {
                 if (!newProc.isAlive) "exit=${newProc.exitValue()}" else "порт не открылся"
             } catch (_: Throwable) {
@@ -497,7 +504,7 @@ object NativeByeDpiEngine {
             var partialWinner: CandidateEval? = null
             val doneCounter = AtomicInteger(0)
 
-            for (batch in candidates.chunked(3)) {
+            for (batch in candidates.chunked(2)) {
                 if (NothingDpiProxy.isVpnActive.value || AppSettings.dpiBypassMode.value == "off") {
                     return@withContext AutoPickResult(null, "Отменено (активен VPN или обход выключен)", false)
                 }
@@ -514,7 +521,7 @@ object NativeByeDpiEngine {
                                 return@async CandidateEval(preset, lastLaunchError ?: "exec error", null, null)
                             }
                             try {
-                                if (!waitForPortReady(testProc, testPort, 1_000L)) {
+                                if (!waitForPortReady(testProc, testPort, 1_800L)) {
                                     val code = try {
                                         if (!testProc.isAlive) "exit=${testProc.exitValue()}" else "timeout port"
                                     } catch (_: Throwable) {
@@ -664,12 +671,12 @@ object NativeByeDpiEngine {
             } catch (_: Throwable) {
             }
             try {
-                Thread.sleep(30L)
+                Thread.sleep(35L)
             } catch (_: InterruptedException) {
                 return false
             }
         }
-        return proc.isAlive
+        return false
     }
 
     private fun killProcess(proc: Process) {

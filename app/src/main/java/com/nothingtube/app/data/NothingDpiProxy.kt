@@ -409,10 +409,10 @@ object NothingDpiProxy {
     private fun onProxyConnectionFailure(host: String) {
         if (activeMode != "native_byedpi" || _isVpnActive.value || loginBypassPaused) return
         val fails = consecutiveFailures.incrementAndGet()
-        if (fails < 2) return
+        if (fails < 4) return
         val now = System.currentTimeMillis()
         val prev = lastAutoHealAtMs.get()
-        if (now - prev < 25_000L) return
+        if (now - prev < 35_000L) return
         if (!lastAutoHealAtMs.compareAndSet(prev, now)) return
         consecutiveFailures.set(0)
 
@@ -421,6 +421,10 @@ object NothingDpiProxy {
         val curPreset = NativeByeDpiEngine.activePresetId
         autoScope.launch {
             if (_isVpnActive.value || activeMode != "native_byedpi") return@launch
+            if (NativeByeDpiEngine.getRunningPort() > 0 && NativeByeDpiEngine.checkActiveHealth()) {
+                NetworkClient.log("Сбой на $host, но текущая стратегия жива — оставляем")
+                return@launch
+            }
             NetworkClient.log("Сбой на $host -> бесшовная смена стратегии (${networkLabel(curNet)})")
             NativeByeDpiEngine.autoPickBestPreset(
                 context = ctx,
@@ -619,7 +623,11 @@ object NothingDpiProxy {
                     }
 
                     val pipeBufSize = if (isMediaHost) 131_072 else 65_536
-                    val firstByteTimeout = if (isTarget) 7_500 else 0
+                    val firstByteTimeout = when {
+                        !isTarget -> 0
+                        isMediaHost -> 12_000
+                        else -> 8_500
+                    }
                     val tDown = pool.submit<Long> {
                         val down = pipeStreams(rIn, cOut, pipeBufSize, remote, firstByteTimeout)
                         try { client.shutdownOutput() } catch (_: Throwable) {}
