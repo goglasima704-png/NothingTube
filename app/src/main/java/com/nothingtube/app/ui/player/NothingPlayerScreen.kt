@@ -1886,6 +1886,9 @@ fun NothingPlayerScreen(
             PlayerAmbientGlowBackdrop(
                 thumbnailUrl = initialVideo.thumbnailUrl,
                 isPlaying = currentlyPlaying,
+                isVideoReady = isVideoReady,
+                usingExo = usingExo,
+                videoBoundsRect = pipBoundsRect,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
@@ -1986,6 +1989,7 @@ fun NothingPlayerScreen(
                         },
                         update = { view ->
                             if (view.player !== exoPlayer) view.player = exoPlayer
+                            PlayerAmbientBridge.setExoSurface(view.videoSurfaceView)
                             val targetResize = if (isFullscreen && isZoomFill) {
                                 AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                             } else {

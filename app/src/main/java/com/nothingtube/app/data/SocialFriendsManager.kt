@@ -330,7 +330,7 @@ object SocialFriendsManager {
                     lastFriendsStatusMs = now
                     try { refreshFriendsPresence() } catch (_: Throwable) {}
                 }
-                delay(6_000L)
+                delay(if (WatchPartyManager.state.value.isActive) 5_000L else 10_000L)
             }
         }
     }

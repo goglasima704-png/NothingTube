@@ -170,11 +170,19 @@ object NothingDpiProxy {
         "myaccount.google.com"
     )
 
+    private val sniTargetCache = LruCache<String, Boolean>(256)
+
     private fun isSniTargetHost(host: String): Boolean {
         if (host.isBlank()) return false
+        sniTargetCache.get(host)?.let { return it }
         val low = host.lowercase(Locale.US)
-        if (sniBypassHosts.any { target -> low == target || low.endsWith(".$target") }) return false
-        return sniTargets.any { target -> low == target || low.endsWith(".$target") }
+        val res = if (sniBypassHosts.any { target -> low == target || low.endsWith(".$target") }) {
+            false
+        } else {
+            sniTargets.any { target -> low == target || low.endsWith(".$target") }
+        }
+        sniTargetCache.put(host, res)
+        return res
     }
 
     fun currentNetType(): String = _networkType.value
@@ -197,10 +205,8 @@ object NothingDpiProxy {
     }
 
     private fun prewarmDnsAsync() {
-        pool.execute {
-            for (h in prewarmHosts) {
-                resolveHostFast(h)
-            }
+        for (h in prewarmHosts) {
+            pool.execute { resolveHostFast(h) }
         }
     }
 

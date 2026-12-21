@@ -51,21 +51,21 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import com.nothingtube.app.data.AppSettings
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import org.schabi.newpipe.extractor.Page
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.nothingtube.app.data.AppSettings
 import com.nothingtube.app.data.CommentItem
 import com.nothingtube.app.data.GoogleSyncApi
+import com.nothingtube.app.data.NothingHaptics
 import com.nothingtube.app.data.StreamDetails
 import com.nothingtube.app.data.UserLibraryManager
 import com.nothingtube.app.data.VideoCardItem
@@ -74,12 +74,22 @@ import com.nothingtube.app.data.VideoVotes
 import com.nothingtube.app.data.WatchHistoryManager
 import com.nothingtube.app.data.WatchPartyManager
 import com.nothingtube.app.data.YouTubeInteractionsApi
+import com.nothingtube.app.data.YouTubeRepository
 import com.nothingtube.app.data.parseChaptersFromDescription
 import com.nothingtube.app.ui.components.NothingSkeletonCard
 import com.nothingtube.app.ui.components.NothingWatchedVideoCard
 import com.nothingtube.app.ui.components.YouTubeAvatar
 import com.nothingtube.app.ui.theme.NothingColors
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.schabi.newpipe.extractor.Page
+
+private val GlassCardFill = Color(0xA6121216)
+private val GlassBorderBrush = Brush.verticalGradient(
+    colors = listOf(Color(0x36FFFFFF), Color(0x12FFFFFF))
+)
 
 internal data class PlayerAppSettings(
     val autoSkipAds: Boolean,
@@ -277,26 +287,33 @@ internal fun PlayerPortraitFeedSection(
     val watchLaterList by UserLibraryManager.watchLater.collectAsState()
     val watchPartyState by WatchPartyManager.state.collectAsState()
     val progressMap = remember(watchHistory) { WatchHistoryManager.buildProgressMap(watchHistory) }
-    val nextPrefetchUrl = data.relatedItems.firstOrNull()?.url
-    LaunchedEffect(nextPrefetchUrl, data.isLocalFile) {
-        if (!data.isLocalFile && !nextPrefetchUrl.isNullOrBlank()) {
-            kotlinx.coroutines.delay(2_200L)
-            com.nothingtube.app.data.YouTubeRepository.prefetchStreamAsync(nextPrefetchUrl)
+
+    val firstPrefetchUrl = data.relatedItems.getOrNull(0)?.url
+    val secondPrefetchUrl = data.relatedItems.getOrNull(1)?.url
+    LaunchedEffect(firstPrefetchUrl, secondPrefetchUrl, data.isLocalFile) {
+        if (data.isLocalFile) return@LaunchedEffect
+        if (!firstPrefetchUrl.isNullOrBlank()) {
+            delay(1_600L)
+            YouTubeRepository.prefetchStreamAsync(firstPrefetchUrl)
+        }
+        if (!secondPrefetchUrl.isNullOrBlank()) {
+            delay(1_800L)
+            YouTubeRepository.prefetchStreamAsync(secondPrefetchUrl)
         }
     }
 
     LazyColumn(
         state = listState,
         contentPadding = PaddingValues(
-            start = 14.dp,
-            end = 14.dp,
-            top = 14.dp,
-            bottom = if (data.hasBottomNav) 104.dp else 14.dp
+            start = 12.dp,
+            end = 12.dp,
+            top = 12.dp,
+            bottom = if (data.hasBottomNav) 104.dp else 16.dp
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
-        item {
+        item(key = "header_card", contentType = "header") {
             val baseLikeCount = data.directDetails?.likeCount?.takeIf { it >= 0L } ?: data.fetchedVotes.likes
             val displayedLikeCount = if (baseLikeCount >= 0L) {
                 (baseLikeCount + if (data.videoReaction == 1) 1L else 0L).coerceAtLeast(0L)
@@ -322,51 +339,85 @@ internal fun PlayerPortraitFeedSection(
                 ?: data.initialVideo.metaText.substringAfter(" • ", "").ifBlank { "—" }
             val resolvedAvatar = data.directDetails?.avatarUrl ?: data.initialVideo.avatarUrl
 
-            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(GlassCardFill)
+                    .border(1.dp, GlassBorderBrush, RoundedCornerShape(22.dp))
+                    .padding(14.dp)
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(enabled = data.resolvedDescription.isNotBlank(), onClick = actions.onToggleDescription)
+                        .clickable(enabled = data.resolvedDescription.isNotBlank()) {
+                            NothingHaptics.tick()
+                            actions.onToggleDescription()
+                        }
                 ) {
                     Text(
                         text = data.resolvedTitle,
-                        color = NothingColors.White,
+                        color = Color.White,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp,
-                        lineHeight = 23.sp,
+                        fontSize = 17.sp,
+                        lineHeight = 22.sp,
                         maxLines = if (data.descriptionExpanded) 4 else 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.height(5.dp))
-                    val ytMetaLine = buildString {
-                        if (descViewsStr != "—") {
-                            if (descViewsStr.contains("просм", ignoreCase = true)) {
-                                append(descViewsStr)
-                            } else {
-                                append("$descViewsStr просм.")
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        val metaStr = buildString {
+                            if (descViewsStr != "—") {
+                                if (descViewsStr.contains("просм", ignoreCase = true)) append(descViewsStr)
+                                else append("$descViewsStr просм.")
+                            }
+                            if (descDateStr != "—") {
+                                if (isNotEmpty()) append(" • ")
+                                append(descDateStr)
                             }
                         }
-                        if (descDateStr != "—") {
-                            if (isNotEmpty()) append("  •  ")
-                            append(descDateStr)
+                        if (metaStr.isNotBlank()) {
+                            Text(
+                                text = metaStr,
+                                color = Color(0xFFB8B8C4),
+                                fontSize = 11.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
                         }
                         if (data.resolvedDescription.isNotBlank()) {
-                            if (isNotEmpty()) append("  ")
-                            append(if (data.descriptionExpanded) "Свернуть" else "...ещё")
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color(0x26FFFFFF))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = if (data.descriptionExpanded) "СВЕРНУТЬ" else "ОПИСАНИЕ",
+                                    color = Color.White,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 8.5.sp,
+                                    letterSpacing = 0.7.sp
+                                )
+                            }
                         }
-                    }
-                    if (ytMetaLine.isNotBlank()) {
-                        Text(
-                            text = ytMetaLine,
-                            color = NothingColors.TextSecondary,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(Color(0x18FFFFFF))
+                )
+                Spacer(modifier = Modifier.height(11.dp))
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -376,27 +427,44 @@ internal fun PlayerPortraitFeedSection(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .clickable(enabled = !data.isLocalFile) {
+                                NothingHaptics.tick()
                                 actions.onOpenChannel(data.resolvedChannelUrl, data.resolvedChannel, resolvedAvatar)
                             }
                             .padding(vertical = 2.dp)
                     ) {
-                        YouTubeAvatar(
-                            name = data.resolvedChannel,
-                            avatarUrl = resolvedAvatar,
-                            size = 36.dp,
-                            fontSize = 15.sp
-                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .border(1.dp, Color(0x38FFFFFF), CircleShape)
+                        ) {
+                            YouTubeAvatar(
+                                name = data.resolvedChannel,
+                                avatarUrl = resolvedAvatar,
+                                size = 38.dp,
+                                fontSize = 15.sp
+                            )
+                        }
                         Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = data.resolvedChannel,
-                            color = NothingColors.White,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = data.resolvedChannel,
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (!data.isLocalFile) {
+                                Text(
+                                    text = "Перейти на канал",
+                                    color = Color(0xFF8E8E9A),
+                                    fontSize = 10.sp,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
                     if (!data.isLocalFile) {
                         val isSubNow = remember(subscriptions, data.resolvedChannelUrl, data.resolvedChannel) {
@@ -407,13 +475,14 @@ internal fun PlayerPortraitFeedSection(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(if (isSubNow) NothingColors.SurfaceElevated else NothingColors.White)
+                                .background(if (isSubNow) Color(0x26FFFFFF) else Color.White)
                                 .border(
                                     1.dp,
-                                    if (isSubNow) NothingColors.Border else NothingColors.White,
+                                    if (isSubNow) Color(0x40FFFFFF) else Color.White,
                                     CircleShape
                                 )
                                 .clickable {
+                                    NothingHaptics.tick()
                                     val nowSub = WatchHistoryManager.toggleSubscription(
                                         channelUrl = data.resolvedChannelUrl,
                                         channelName = data.resolvedChannel,
@@ -427,9 +496,9 @@ internal fun PlayerPortraitFeedSection(
                         ) {
                             Text(
                                 text = if (isSubNow) "Вы подписаны" else "Подписаться",
-                                color = if (isSubNow) NothingColors.White else NothingColors.Black,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.sp
+                                color = if (isSubNow) Color.White else Color.Black,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.5.sp
                             )
                         }
                     }
@@ -450,6 +519,7 @@ internal fun PlayerPortraitFeedSection(
                                 dislikesCount = displayedDislikeCount,
                                 videoReaction = data.videoReaction,
                                 onLike = {
+                                    NothingHaptics.tick()
                                     val next = if (data.videoReaction == 1) 0 else 1
                                     WatchHistoryManager.setVideoReaction(data.videoReactionKey, next)
                                     UserLibraryManager.setLikedVideo(
@@ -466,6 +536,7 @@ internal fun PlayerPortraitFeedSection(
                                     }
                                 },
                                 onDislike = {
+                                    NothingHaptics.tick()
                                     val next = if (data.videoReaction == -1) 0 else -1
                                     WatchHistoryManager.setVideoReaction(data.videoReactionKey, next)
                                     if (next == -1) {
@@ -478,6 +549,17 @@ internal fun PlayerPortraitFeedSection(
                             )
                         }
                         item {
+                            ActionChip(
+                                icon = Icons.Rounded.Groups,
+                                label = if (watchPartyState.isActive) "ВМЕСТЕ (${watchPartyState.memberCount})" else "ВМЕСТЕ",
+                                accent = watchPartyState.isActive,
+                                onClick = {
+                                    NothingHaptics.tick()
+                                    actions.onOpenWatchParty()
+                                }
+                            )
+                        }
+                        item {
                             val inWatchLater = remember(watchLaterList, data.initialVideo.url) {
                                 UserLibraryManager.isInWatchLater(data.initialVideo.url)
                             }
@@ -486,6 +568,7 @@ internal fun PlayerPortraitFeedSection(
                                 label = if (inWatchLater) "В СПИСКЕ" else "ПОЗЖЕ",
                                 accent = inWatchLater,
                                 onClick = {
+                                    NothingHaptics.tick()
                                     val added = UserLibraryManager.toggleWatchLater(
                                         data.initialVideo.copy(
                                             title = data.resolvedTitle,
@@ -500,10 +583,22 @@ internal fun PlayerPortraitFeedSection(
                         }
                         item {
                             ActionChip(
+                                icon = Icons.Rounded.Download,
+                                label = "СКАЧАТЬ",
+                                accent = false,
+                                onClick = {
+                                    NothingHaptics.tick()
+                                    actions.onOpenDownload()
+                                }
+                            )
+                        }
+                        item {
+                            ActionChip(
                                 icon = Icons.Rounded.Share,
                                 label = "ПОДЕЛИТЬСЯ",
                                 accent = false,
                                 onClick = {
+                                    NothingHaptics.tick()
                                     try {
                                         val shareUrl = data.videoId?.let { "https://youtu.be/$it" } ?: data.initialVideo.url
                                         val shareIntent = Intent(Intent.ACTION_SEND).apply {
@@ -518,26 +613,13 @@ internal fun PlayerPortraitFeedSection(
                         }
                         item {
                             ActionChip(
-                                icon = Icons.Rounded.Groups,
-                                label = if (watchPartyState.isActive) "ВМЕСТЕ (${watchPartyState.memberCount})" else "ВМЕСТЕ",
-                                accent = watchPartyState.isActive,
-                                onClick = actions.onOpenWatchParty
-                            )
-                        }
-                        item {
-                            ActionChip(
-                                icon = Icons.Rounded.Download,
-                                label = "СКАЧАТЬ",
-                                accent = false,
-                                onClick = actions.onOpenDownload
-                            )
-                        }
-                        item {
-                            ActionChip(
                                 icon = Icons.Rounded.Refresh,
                                 label = "ОБНОВИТЬ",
                                 accent = false,
-                                onClick = actions.onReloadStream
+                                onClick = {
+                                    NothingHaptics.tick()
+                                    actions.onReloadStream()
+                                }
                             )
                         }
                     }
@@ -556,115 +638,152 @@ internal fun PlayerPortraitFeedSection(
         }
 
         if (!data.isLocalFile) {
-            item {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = NothingColors.Surface,
-                    border = BorderStroke(1.dp, NothingColors.Border),
+            item(key = "comments_preview", contentType = "comments") {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(onClick = actions.onOpenComments)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(GlassCardFill)
+                        .border(1.dp, GlassBorderBrush, RoundedCornerShape(20.dp))
+                        .clickable {
+                            NothingHaptics.tick()
+                            actions.onOpenComments()
+                        }
+                        .padding(14.dp)
                 ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ChatBubbleOutline,
-                                    contentDescription = null,
-                                    tint = NothingColors.White,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                val countLabel = when {
-                                    data.commentsTotalCount > 0 -> "КОММЕНТАРИИ  •  ${YouTubeInteractionsApi.formatShortCount(data.commentsTotalCount.toLong())}"
-                                    data.comments.isNotEmpty() -> "КОММЕНТАРИИ  •  ${data.comments.size}+"
-                                    else -> "КОММЕНТАРИИ"
-                                }
-                                Text(
-                                    text = countLabel,
-                                    color = NothingColors.White,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp,
-                                    letterSpacing = 1.2.sp
-                                )
-                            }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                imageVector = Icons.Rounded.ChevronRight,
-                                contentDescription = "Открыть комментарии",
-                                tint = NothingColors.TextSecondary,
-                                modifier = Modifier.size(18.dp)
+                                imageVector = Icons.Rounded.ChatBubbleOutline,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "КОММЕНТАРИИ",
+                                color = Color.White,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                letterSpacing = 1.2.sp
+                            )
+                            val countStr = when {
+                                data.commentsTotalCount > 0 -> YouTubeInteractionsApi.formatShortCount(data.commentsTotalCount.toLong())
+                                data.comments.isNotEmpty() -> "${data.comments.size}+"
+                                else -> ""
+                            }
+                            if (countStr.isNotBlank()) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(Color(0x22FFFFFF))
+                                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = countStr,
+                                        color = Color(0xFFDCDCE6),
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 9.sp
+                                    )
+                                }
+                            }
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = "Открыть комментарии",
+                            tint = Color(0xFFA0A0AE),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(9.dp))
+                    when {
+                        data.commentsDisabled -> {
+                            Text(
+                                text = "Комментарии отключены автором",
+                                color = NothingColors.TextMuted,
+                                fontSize = 12.sp
                             )
                         }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        when {
-                            data.commentsDisabled -> {
-                                Text(
-                                    text = "Комментарии отключены автором",
-                                    color = NothingColors.TextMuted,
-                                    fontSize = 12.sp
-                                )
-                            }
-                            data.commentsLoading && data.comments.isEmpty() -> {
-                                Text(
-                                    text = "Загрузка комментариев...",
-                                    color = NothingColors.TextMuted,
-                                    fontFamily = FontFamily.Monospace,
+                        data.commentsLoading && data.comments.isEmpty() -> {
+                            Text(
+                                text = "Загрузка комментариев...",
+                                color = NothingColors.TextMuted,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp
+                            )
+                        }
+                        data.comments.isNotEmpty() -> {
+                            val first = data.comments.first()
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                YouTubeAvatar(
+                                    name = first.author,
+                                    avatarUrl = first.avatarUrl,
+                                    size = 26.dp,
                                     fontSize = 11.sp
                                 )
-                            }
-                            data.comments.isNotEmpty() -> {
-                                val first = data.comments.first()
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    YouTubeAvatar(
-                                        name = first.author,
-                                        avatarUrl = first.avatarUrl,
-                                        size = 24.dp,
-                                        fontSize = 11.sp
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = first.text,
-                                        color = NothingColors.TextSecondary,
-                                        fontSize = 12.sp,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                            }
-                            else -> {
+                                Spacer(modifier = Modifier.width(9.dp))
                                 Text(
-                                    text = "Нажми, чтобы открыть комментарии",
-                                    color = NothingColors.TextMuted,
-                                    fontSize = 12.sp
+                                    text = first.text,
+                                    color = Color(0xFFD0D0DC),
+                                    fontSize = 12.sp,
+                                    lineHeight = 16.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
+                        }
+                        else -> {
+                            Text(
+                                text = "Нажми, чтобы открыть комментарии",
+                                color = NothingColors.TextMuted,
+                                fontSize = 12.sp
+                            )
                         }
                     }
                 }
             }
 
-            item {
-                Text(
-                    text = "ДАЛЕЕ",
-                    color = NothingColors.TextSecondary,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp,
-                    letterSpacing = 2.sp,
-                    modifier = Modifier.padding(top = 4.dp, start = 4.dp)
-                )
+            item(key = "related_header", contentType = "section_title") {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp, start = 4.dp, end = 4.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(NothingColors.Red)
+                    )
+                    Text(
+                        text = "ДАЛЕЕ",
+                        color = Color(0xFFC8C8D4),
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        letterSpacing = 2.sp
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(1.dp)
+                            .background(Color(0x1FFFFFFF))
+                    )
+                }
             }
 
             if (data.relatedLoading && data.relatedItems.isEmpty()) {
-                items(3) { NothingSkeletonCard() }
+                items(3, contentType = { "skeleton" }) { NothingSkeletonCard() }
             } else {
-                items(data.relatedItems, key = { it.id }) { rel ->
+                items(data.relatedItems, key = { it.id }, contentType = { "video_card" }) { rel ->
                     val relKey = WatchHistoryManager.canonicalKey(rel.url)
                     NothingWatchedVideoCard(
                         title = rel.title,
@@ -680,7 +799,7 @@ internal fun PlayerPortraitFeedSection(
                     )
                 }
                 if (data.relatedLoadingMore) {
-                    item { NothingSkeletonCard() }
+                    item(contentType = "skeleton") { NothingSkeletonCard() }
                 }
             }
         }
