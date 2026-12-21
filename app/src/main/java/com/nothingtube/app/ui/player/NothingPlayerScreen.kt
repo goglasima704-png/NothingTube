@@ -90,6 +90,7 @@ import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -860,6 +861,8 @@ fun NothingPlayerScreen(
 
     var showDownloadDialog by remember(initialVideo.url) { mutableStateOf(false) }
     var showCommentsSheet by remember(initialVideo.url) { mutableStateOf(false) }
+    var showWatchPartySheet by remember(initialVideo.url) { mutableStateOf(false) }
+    val watchPartyState by com.nothingtube.app.data.WatchPartyManager.state.collectAsState()
     var isRoadMode by remember(initialVideo.url) { mutableStateOf(false) }
     var sleepMinutes by remember(initialVideo.url) { mutableStateOf(0) }
     var sleepEndMs by remember(initialVideo.url) { mutableStateOf(0L) }
@@ -995,6 +998,7 @@ fun NothingPlayerScreen(
             isRoadMode -> isRoadMode = false
             showChaptersSheet -> showChaptersSheet = false
             descriptionExpanded -> descriptionExpanded = false
+            showWatchPartySheet -> showWatchPartySheet = false
             showCommentsSheet -> showCommentsSheet = false
             showSettingsSheet -> showSettingsSheet = false
             showDownloadDialog -> showDownloadDialog = false
@@ -1439,6 +1443,40 @@ fun NothingPlayerScreen(
             }
         }
     }
+
+    WatchPartyPlayerBridge(
+        video = latestHistoryVideo,
+        videoId = videoId,
+        isLocalFile = isLocalFile,
+        isVideoReady = isVideoReady,
+        currentlyPlaying = currentlyPlaying,
+        isBuffering = isBufferingNow,
+        curSec = curSec,
+        playbackRate = playbackRate,
+        onApplyPlayPause = { targetPlay ->
+            if (usingExo) {
+                if (targetPlay && !exoPlayer.isPlaying) exoPlayer.play()
+                else if (!targetPlay && exoPlayer.isPlaying) exoPlayer.pause()
+            } else if (usingWeb) {
+                if (targetPlay != currentlyPlaying) webController.togglePlayPause()
+            }
+        },
+        onApplySeekTo = { targetSec ->
+            if (usingExo) {
+                exoPlayer.seekTo((targetSec * 1000f).toLong())
+            } else if (usingWeb) {
+                webState = webState.copy(isBuffering = true, isPlaying = false)
+                webController.seekTo(targetSec)
+            }
+        },
+        onApplyRate = { rate ->
+            playbackRate = rate
+            if (usingExo) exoPlayer.setPlaybackSpeed(rate) else if (usingWeb) webController.setPlaybackRate(rate)
+        },
+        onSwitchRoomVideo = { nextCard, _ ->
+            onSelectVideo(nextCard, curSec)
+        }
+    )
 
     LaunchedEffect(currentlyPlaying, isRoadMode, isMinimized, isInPipMode, pipEnabled, pipBoundsRect) {
         val canPip = pipEnabled && currentlyPlaying && !isRoadMode && !isMinimized
@@ -2305,6 +2343,14 @@ fun NothingPlayerScreen(
                     }
                 )
                 }
+                if (!compactMini && !isInPipMode) {
+                    WatchPartyVideoBanner(
+                        onClick = { showWatchPartySheet = true },
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(start = 12.dp, top = if (controlsVisible) 50.dp else 12.dp)
+                    )
+                }
                 if (!compactMini && !isInPipMode && isSpeedBoost) {
                     Box(
                         modifier = Modifier
@@ -2681,6 +2727,14 @@ fun NothingPlayerScreen(
                                     }
                                     item {
                                         ActionChip(
+                                            icon = Icons.Rounded.Groups,
+                                            label = if (watchPartyState.isActive) "ВМЕСТЕ (${watchPartyState.memberCount})" else "ВМЕСТЕ",
+                                            accent = watchPartyState.isActive,
+                                            onClick = { showWatchPartySheet = true }
+                                        )
+                                    }
+                                    item {
+                                        ActionChip(
                                             icon = Icons.Rounded.Download,
                                             label = "СКАЧАТЬ",
                                             accent = false,
@@ -3038,6 +3092,16 @@ fun NothingPlayerScreen(
                 onDismiss = { showPlayerCustomizerDialog = false }
             )
         }
+        if (showWatchPartySheet && !compactMini && !isInPipMode) {
+            WatchPartyDialog(
+                currentVideo = latestHistoryVideo,
+                currentSec = curSec,
+                isPlaying = currentlyPlaying,
+                playbackRate = playbackRate,
+                onOpenRoomVideo = { nextCard, _ -> onSelectVideo(nextCard, curSec) },
+                onDismiss = { showWatchPartySheet = false }
+            )
+        }
         androidx.compose.animation.AnimatedVisibility(
             visible = showChaptersSheet && !compactMini && !isInPipMode,
             enter = slideInVertically(initialOffsetY = { it / 3 }, animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(180)),
@@ -3255,7 +3319,7 @@ fun NothingPlayerScreen(
 
         // Постоянная нижняя панель навигации в портретном режиме (не пропадает при входе в видео)
         androidx.compose.animation.AnimatedVisibility(
-            visible = !isFullscreen && !compactMini && !isInPipMode && !isRoadMode && !showChaptersSheet && !descriptionExpanded && onSelectNavTab != null && !showCommentsSheet && !showSettingsSheet && !showDownloadDialog,
+            visible = !isFullscreen && !compactMini && !isInPipMode && !isRoadMode && !showChaptersSheet && !descriptionExpanded && onSelectNavTab != null && !showCommentsSheet && !showSettingsSheet && !showDownloadDialog && !showWatchPartySheet,
             enter = slideInVertically(initialOffsetY = { it }, animationSpec = tween(220)) + fadeIn(tween(180)),
             exit = slideOutVertically(targetOffsetY = { it }, animationSpec = tween(180)) + fadeOut(tween(150)),
             modifier = Modifier

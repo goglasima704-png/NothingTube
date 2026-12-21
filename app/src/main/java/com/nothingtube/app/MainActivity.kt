@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.NotificationsNone
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.NorthWest
 import androidx.compose.material.icons.rounded.Person
@@ -380,6 +381,7 @@ class MainActivity : ComponentActivity() {
         AppUpdater.cleanupOldApks(applicationContext)
         com.nothingtube.app.data.UsageStatsManager.init(applicationContext)
         com.nothingtube.app.data.DevModeManager.init(applicationContext)
+        com.nothingtube.app.data.WatchPartyManager.init(applicationContext)
         com.nothingtube.app.data.NetworkClient.prewarmConnectionsAsync()
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
@@ -456,6 +458,8 @@ private fun NothingTubeApp() {
     var showBackupDialog by remember { mutableStateOf(false) }
     var showPlayerOverlayDialog by remember { mutableStateOf(false) }
     var showDevModeDialog by remember { mutableStateOf(false) }
+    var showWatchPartyDialog by remember { mutableStateOf(false) }
+    val watchPartyState by com.nothingtube.app.data.WatchPartyManager.state.collectAsState()
     var devTapCount by remember { mutableStateOf(0) }
     var devLastTapMs by remember { mutableStateOf(0L) }
     val devOverlayEnabled by com.nothingtube.app.data.DevModeManager.devOverlayEnabled.collectAsState()
@@ -830,6 +834,9 @@ private fun NothingTubeApp() {
             videoBackStack = emptyList()
             videoForwardStack = emptyList()
             activeVideo = link.video
+            if (!link.watchPartyCode.isNullOrBlank()) {
+                com.nothingtube.app.data.WatchPartyManager.joinRoomAsync(link.watchPartyCode)
+            }
         }
     }
 
@@ -1208,6 +1215,22 @@ private fun NothingTubeApp() {
                 onDismiss = { showDevModeDialog = false }
             )
         }
+        if (showWatchPartyDialog) {
+            com.nothingtube.app.ui.player.WatchPartyDialog(
+                currentVideo = activeVideo,
+                onOpenRoomVideo = { roomCard, startPos ->
+                    activeChannelUrl = null
+                    activeChannelName = null
+                    activeShortsItems = emptyList()
+                    activeVideoStartSec = startPos
+                    videoBackStack = emptyList()
+                    videoForwardStack = emptyList()
+                    activeVideo = roomCard
+                    isPlayerMinimized = false
+                },
+                onDismiss = { showWatchPartyDialog = false }
+            )
+        }
         if (devOverlayEnabled) {
             com.nothingtube.app.ui.components.DevLiveOverlayBadge(
                 appVersion = appVersion,
@@ -1548,6 +1571,26 @@ private fun NothingTubeApp() {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(NothingColors.SurfaceElevated)
+                                .border(
+                                    1.dp,
+                                    if (watchPartyState.isActive) Color(0xFF30D158) else NothingColors.Border,
+                                    CircleShape
+                                )
+                                .clickable { showWatchPartyDialog = true }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Groups,
+                                contentDescription = "Смотреть вместе",
+                                tint = if (watchPartyState.isActive) Color(0xFF30D158) else NothingColors.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier

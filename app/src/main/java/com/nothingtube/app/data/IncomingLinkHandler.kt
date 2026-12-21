@@ -9,6 +9,7 @@ data class IncomingYouTubeLink(
     val video: VideoCardItem,
     val startSec: Float,
     val isShort: Boolean,
+    val watchPartyCode: String? = null,
     val nonce: Long = System.currentTimeMillis()
 )
 
@@ -29,6 +30,10 @@ object IncomingLinkHandler {
         val videoId = InnerTubeFallback.extractVideoId(urlMatch) ?: return false
         val isShort = urlMatch.contains("/shorts/", ignoreCase = true)
         val startSec = parseStartSeconds(urlMatch)
+        val watchPartyCode = WatchPartyManager.extractRoomCode(
+            Regex("[?&]nt_room=([a-zA-Z0-9_-]{6,16})", RegexOption.IGNORE_CASE)
+                .find(urlMatch)?.groupValues?.get(1).orEmpty()
+        )
         val canonicalUrl = if (isShort) {
             "https://www.youtube.com/shorts/$videoId"
         } else {
@@ -52,7 +57,8 @@ object IncomingLinkHandler {
         _pendingLink.value = IncomingYouTubeLink(
             video = card,
             startSec = startSec,
-            isShort = isShort
+            isShort = isShort,
+            watchPartyCode = watchPartyCode
         )
         NetworkClient.log("Открыто из YouTube: $videoId (${startSec.toInt()}с)")
         return true
