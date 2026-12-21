@@ -4,6 +4,8 @@ import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -12,6 +14,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,14 +23,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.CircularProgressIndicator
@@ -39,6 +49,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -63,11 +74,16 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.nothingtube.app.data.InnerTubeFallback
 import com.nothingtube.app.data.NothingHaptics
+import com.nothingtube.app.data.SocialFriendsManager
 import com.nothingtube.app.data.VideoCardItem
+import com.nothingtube.app.data.WatchInvite
 import com.nothingtube.app.data.WatchPartyManager
 import com.nothingtube.app.ui.theme.NothingColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.abs
 
 @Composable
@@ -230,6 +246,105 @@ fun WatchPartyPlayerBridge(
 }
 
 @Composable
+fun GlobalWatchInviteBanner(
+    onAcceptInvite: (WatchInvite) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val invites by SocialFriendsManager.incomingInvites.collectAsState()
+    val invite = invites.firstOrNull()
+    AnimatedVisibility(
+        visible = invite != null,
+        enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
+        exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+        modifier = modifier
+    ) {
+        if (invite != null) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = Color(0xF2121216),
+                border = BorderStroke(1.dp, Color(0xFF30D158).copy(alpha = 0.8f)),
+                modifier = Modifier.fillMaxWidth().widthIn(max = 460.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF30D158).copy(alpha = 0.2f))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Groups,
+                            contentDescription = null,
+                            tint = Color(0xFF30D158),
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${invite.fromName} зовёт смотреть вместе",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = invite.title.ifBlank { "Комната ${invite.roomCode}" },
+                            color = NothingColors.TextSecondary,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color(0xFF30D158))
+                            .clickable {
+                                NothingHaptics.confirm()
+                                SocialFriendsManager.dismissInvite(invite.id)
+                                onAcceptInvite(invite)
+                            }
+                            .padding(horizontal = 11.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = "СМОТРЕТЬ",
+                            color = Color.Black,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.sp
+                        )
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .background(NothingColors.SurfaceElevated)
+                            .clickable {
+                                NothingHaptics.tick()
+                                SocialFriendsManager.dismissInvite(invite.id)
+                            }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Отклонить",
+                            tint = NothingColors.TextSecondary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun WatchPartyVideoBanner(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -263,8 +378,9 @@ fun WatchPartyVideoBanner(
                         .background(if (wp.isConnected) Color(0xFF30D158) else Color(0xFFFFB300))
                 )
                 Spacer(modifier = Modifier.width(6.dp))
+                val unreadTag = if (wp.unreadChatCount > 0) " • +${wp.unreadChatCount}" else ""
                 Text(
-                    text = "${wp.roomCode} • ${wp.memberCount}",
+                    text = "${wp.roomCode} • ${wp.memberCount}$unreadTag",
                     color = Color.White,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
@@ -313,15 +429,67 @@ fun WatchPartyDialog(
     val scope = rememberCoroutineScope()
     val wp by WatchPartyManager.state.collectAsState()
     val savedNick by WatchPartyManager.nickname.collectAsState()
+    val myCode by SocialFriendsManager.myFriendCode.collectAsState()
+    val friends by SocialFriendsManager.friends.collectAsState()
+    val incomingReqs by SocialFriendsManager.incomingRequests.collectAsState()
+    val incomingInvites by SocialFriendsManager.incomingInvites.collectAsState()
 
+    var activeTab by remember {
+        mutableStateOf(
+            when {
+                incomingInvites.isNotEmpty() || incomingReqs.isNotEmpty() -> "friends"
+                wp.isActive && wp.unreadChatCount > 0 -> "chat"
+                else -> "room"
+            }
+        )
+    }
     var nickInput by remember(savedNick) { mutableStateOf(savedNick) }
     var codeInput by remember { mutableStateOf("") }
+    var friendCodeInput by remember { mutableStateOf("") }
     var chatInput by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
     var err by remember { mutableStateOf<String?>(null) }
 
     val quickReactions = remember { listOf("🔥", "😂", "😱", "❤️", "👍", "💀") }
+    val msgTimeFmt = remember { SimpleDateFormat("HH:mm", Locale.US) }
+    val chatListState = rememberLazyListState()
+
+    LaunchedEffect(Unit) {
+        SocialFriendsManager.refreshNow()
+    }
+
+    DisposableEffect(activeTab) {
+        WatchPartyManager.setChatTabOpen(activeTab == "chat")
+        onDispose { WatchPartyManager.setChatTabOpen(false) }
+    }
+
+    LaunchedEffect(activeTab, wp.messages.size) {
+        if (activeTab == "chat" && wp.messages.isNotEmpty()) {
+            try { chatListState.animateScrollToItem(wp.messages.lastIndex) } catch (_: Throwable) {}
+        }
+    }
+
+    fun openJoinedRoom(joined: com.nothingtube.app.data.WatchPartyRoomState) {
+        val curVid = currentVideo?.url?.let { InnerTubeFallback.extractVideoId(it) }
+        if (joined.videoId.length == 11 && joined.videoId != curVid && onOpenRoomVideo != null) {
+            val card = VideoCardItem(
+                id = joined.videoUrl,
+                url = joined.videoUrl,
+                title = joined.title.ifBlank { "Совместный просмотр" },
+                channel = joined.channel.ifBlank { "YouTube" },
+                avatarUrl = null,
+                thumbnailUrl = joined.thumbnailUrl,
+                durationText = "",
+                metaText = "СМОТРИМ ВМЕСТЕ • ${joined.roomCode}",
+                isLive = false
+            )
+            onDismiss()
+            onOpenRoomVideo(card, WatchPartyManager.computeSyncedPositionSec(joined))
+        }
+    }
+
+    val friendsBadgeCount = incomingReqs.size + incomingInvites.size
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -334,13 +502,12 @@ fun WatchPartyDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 460.dp)
-                .padding(horizontal = 16.dp, vertical = 20.dp)
+                .padding(horizontal = 14.dp, vertical = 18.dp)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(18.dp)
+                    .padding(16.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -352,7 +519,7 @@ fun WatchPartyDialog(
                             imageVector = Icons.Rounded.Groups,
                             contentDescription = null,
                             tint = if (wp.isActive) Color(0xFF30D158) else NothingColors.Red,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(21.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
@@ -362,16 +529,13 @@ fun WatchPartyDialog(
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp,
-                                letterSpacing = 1.2.sp
+                                letterSpacing = 1.1.sp
                             )
                             Text(
-                                text = if (wp.isActive) {
-                                    "Комната ${wp.roomCode} • зрителей: ${wp.memberCount}"
-                                } else {
-                                    "Синхронный просмотр с друзьями"
-                                },
+                                text = if (wp.isActive) "Комната ${wp.roomCode} • зрителей: ${wp.memberCount}" else "Твой код друга: $myCode",
                                 color = if (wp.isActive) Color(0xFF30D158) else NothingColors.TextSecondary,
-                                fontSize = 11.sp
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp
                             )
                         }
                     }
@@ -392,415 +556,849 @@ fun WatchPartyDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    OutlinedTextField(
-                        value = nickInput,
-                        onValueChange = { nickInput = it.take(20) },
-                        label = { Text("Твоё имя в комнате", fontSize = 11.sp) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = NothingColors.SurfaceElevated,
-                            unfocusedContainerColor = NothingColors.SurfaceElevated,
-                            focusedBorderColor = NothingColors.Red,
-                            unfocusedBorderColor = NothingColors.Border,
-                            focusedTextColor = NothingColors.White,
-                            unfocusedTextColor = NothingColors.White,
-                            cursorColor = NothingColors.Red
-                        ),
-                        modifier = Modifier.weight(1f)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    val tabDefs = listOf(
+                        Triple("room", "КОМНАТА", if (wp.isActive) wp.memberCount else 0),
+                        Triple("chat", "ЧАТ", wp.unreadChatCount),
+                        Triple("friends", "ДРУЗЬЯ", friendsBadgeCount)
                     )
-                    if (nickInput.trim() != savedNick && nickInput.isNotBlank()) {
+                    tabDefs.forEach { (id, lbl, badge) ->
+                        val sel = activeTab == id
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(NothingColors.Red)
+                                .weight(1f)
+                                .clip(CircleShape)
+                                .background(if (sel) NothingColors.Red else NothingColors.SurfaceElevated)
+                                .border(1.dp, if (sel) NothingColors.Red else NothingColors.Border, CircleShape)
                                 .clickable {
-                                    WatchPartyManager.setNickname(nickInput)
                                     NothingHaptics.tick()
-                                    note = "Имя сохранено"
+                                    activeTab = id
+                                    err = null
+                                    note = null
                                 }
-                                .padding(horizontal = 12.dp, vertical = 14.dp)
+                                .padding(vertical = 8.dp, horizontal = 4.dp)
                         ) {
-                            Text("OK", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                            val textVal = if (badge > 0 && id != "room") "$lbl ($badge)" else lbl
+                            Text(
+                                text = textVal,
+                                color = Color.White,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.sp,
+                                maxLines = 1
+                            )
                         }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                if (wp.isActive) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(NothingColors.SurfaceElevated)
-                            .border(1.dp, Color(0xFF30D158).copy(alpha = 0.5f), RoundedCornerShape(16.dp))
-                            .padding(14.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column {
+                when (activeTab) {
+                    "chat" -> {
+                        if (!wp.isActive) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(NothingColors.SurfaceElevated)
+                                    .border(1.dp, NothingColors.Border, RoundedCornerShape(16.dp))
+                                    .padding(20.dp)
+                            ) {
                                 Text(
-                                    text = "КОД КОМНАТЫ",
-                                    color = NothingColors.TextMuted,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 9.sp,
-                                    letterSpacing = 1.sp
+                                    text = "Чат работает внутри комнаты",
+                                    color = NothingColors.White,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp
                                 )
+                                Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = wp.roomCode,
-                                    color = Color.White,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 22.sp,
-                                    letterSpacing = 3.sp
+                                    text = "Создай комнату или пригласи друга — и сможете переписываться прямо во время просмотра.",
+                                    color = NothingColors.TextSecondary,
+                                    fontSize = 11.sp
                                 )
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Spacer(modifier = Modifier.height(10.dp))
                                 Box(
-                                    contentAlignment = Alignment.Center,
                                     modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(NothingColors.Surface)
-                                        .border(1.dp, NothingColors.Border, CircleShape)
-                                        .clickable {
-                                            clipboard.setText(AnnotatedString(WatchPartyManager.buildInviteLink(wp)))
-                                            NothingHaptics.confirm()
-                                            note = "Ссылка-приглашение скопирована"
-                                        }
-                                ) {
-                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Копировать", tint = NothingColors.White, modifier = Modifier.size(17.dp))
-                                }
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .size(38.dp)
                                         .clip(CircleShape)
                                         .background(NothingColors.Red)
-                                        .clickable {
-                                            try {
-                                                val send = Intent(Intent.ACTION_SEND).apply {
-                                                    type = "text/plain"
-                                                    putExtra(Intent.EXTRA_TEXT, WatchPartyManager.buildInviteShareText(wp))
+                                        .clickable { activeTab = "room" }
+                                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                                ) {
+                                    Text("К КОМНАТЕ", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.sp)
+                                }
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(270.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(NothingColors.SurfaceElevated)
+                                    .border(1.dp, NothingColors.Border, RoundedCornerShape(16.dp))
+                            ) {
+                                if (wp.messages.isEmpty()) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.matchParentSize().padding(16.dp)) {
+                                        Text(
+                                            text = "Сообщений пока нет — напиши первым!",
+                                            color = NothingColors.TextMuted,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 10.sp
+                                        )
+                                    }
+                                } else {
+                                    val myClientId = WatchPartyManager.getClientId()
+                                    LazyColumn(
+                                        state = chatListState,
+                                        contentPadding = PaddingValues(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        items(wp.messages, key = { it.id }) { msg ->
+                                            val isMine = msg.senderId == myClientId
+                                            val timeStr = if (msg.timestampMs > 0L) msgTimeFmt.format(Date(msg.timestampMs)) else ""
+                                            Column(
+                                                horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                if (!isMine) {
+                                                    Text(
+                                                        text = msg.senderName,
+                                                        color = Color(0xFF30D158),
+                                                        fontFamily = FontFamily.Monospace,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 9.sp,
+                                                        modifier = Modifier.padding(start = 6.dp, bottom = 2.dp)
+                                                    )
                                                 }
-                                                context.startActivity(Intent.createChooser(send, "Пригласить в комнату"))
-                                            } catch (_: Throwable) {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .widthIn(max = 270.dp)
+                                                        .clip(RoundedCornerShape(14.dp))
+                                                        .background(if (isMine) NothingColors.Red else NothingColors.Surface)
+                                                        .border(1.dp, if (isMine) NothingColors.Red else NothingColors.Border, RoundedCornerShape(14.dp))
+                                                        .padding(horizontal = 11.dp, vertical = 7.dp)
+                                                ) {
+                                                    Text(
+                                                        text = msg.text,
+                                                        color = Color.White,
+                                                        fontSize = 13.sp,
+                                                        lineHeight = 17.sp
+                                                    )
+                                                    if (timeStr.isNotBlank()) {
+                                                        Spacer(modifier = Modifier.height(2.dp))
+                                                        Text(
+                                                            text = timeStr,
+                                                            color = if (isMine) Color(0xCCFFFFFF) else NothingColors.TextMuted,
+                                                            fontFamily = FontFamily.Monospace,
+                                                            fontSize = 8.sp,
+                                                            modifier = Modifier.align(Alignment.End)
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                            ) {
+                                quickReactions.forEach { emoji ->
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(NothingColors.SurfaceElevated)
+                                            .border(1.dp, NothingColors.Border, CircleShape)
+                                            .clickable {
+                                                NothingHaptics.tick()
+                                                WatchPartyManager.sendChatOrReaction(emoji)
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(text = emoji, fontSize = 15.sp)
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                OutlinedTextField(
+                                    value = chatInput,
+                                    onValueChange = { chatInput = it.take(240) },
+                                    placeholder = { Text("Сообщение в чат...", color = NothingColors.TextMuted, fontSize = 12.sp) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedContainerColor = NothingColors.SurfaceElevated,
+                                        unfocusedContainerColor = NothingColors.SurfaceElevated,
+                                        focusedBorderColor = NothingColors.Red,
+                                        unfocusedBorderColor = NothingColors.Border,
+                                        focusedTextColor = NothingColors.White,
+                                        unfocusedTextColor = NothingColors.White,
+                                        cursorColor = NothingColors.Red
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(if (chatInput.isNotBlank()) NothingColors.Red else NothingColors.SurfaceElevated)
+                                        .clickable(enabled = chatInput.isNotBlank()) {
+                                            WatchPartyManager.sendChatOrReaction(chatInput)
+                                            chatInput = ""
+                                            NothingHaptics.tick()
+                                        }
                                 ) {
-                                    Icon(Icons.Rounded.Share, contentDescription = "Поделиться", tint = Color.White, modifier = Modifier.size(17.dp))
+                                    Icon(Icons.Rounded.Send, contentDescription = "Отправить", tint = Color.White, modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
+                    }
 
-                        Text(
-                            text = "В комнате (${wp.memberCount}): ${wp.memberNames.joinToString(", ")}",
-                            color = NothingColors.TextSecondary,
-                            fontSize = 11.sp
-                        )
-
-                        if (wp.isHost) {
+                    "friends" -> {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(370.dp)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            // Карточка своего кода друга
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(NothingColors.SurfaceElevated)
+                                    .border(1.dp, NothingColors.Border, RoundedCornerShape(14.dp))
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                            ) {
+                                Column {
+                                    Text("ТВОЙ КОД ДРУГА", color = NothingColors.TextMuted, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 8.sp)
+                                    Text(myCode, color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 18.sp, letterSpacing = 2.5.sp)
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(NothingColors.Surface)
+                                            .border(1.dp, NothingColors.Border, CircleShape)
+                                            .clickable {
+                                                clipboard.setText(AnnotatedString(myCode))
+                                                NothingHaptics.confirm()
+                                                note = "Код друга $myCode скопирован"
+                                            }
+                                    ) {
+                                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Копировать", tint = Color.White, modifier = Modifier.size(15.dp))
+                                    }
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(NothingColors.Red)
+                                            .clickable {
+                                                try {
+                                                    val send = Intent(Intent.ACTION_SEND).apply {
+                                                        type = "text/plain"
+                                                        putExtra(Intent.EXTRA_TEXT, "Добавляй меня в друзья в NothingTube! Мой код: $myCode")
+                                                    }
+                                                    context.startActivity(Intent.createChooser(send, "Поделиться кодом друга"))
+                                                } catch (_: Throwable) {
+                                                }
+                                            }
+                                    ) {
+                                        Icon(Icons.Rounded.Share, contentDescription = "Поделиться", tint = Color.White, modifier = Modifier.size(15.dp))
+                                    }
+                                }
+                            }
+
+                            // Добавить друга
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                    Text("Управляет только создатель", color = NothingColors.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                                    Text("Гости не смогут ставить паузу и перематывать", color = NothingColors.TextSecondary, fontSize = 10.sp)
-                                }
-                                Switch(
-                                    checked = wp.hostOnly,
-                                    onCheckedChange = { WatchPartyManager.setHostOnly(it) },
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = Color.White,
-                                        checkedTrackColor = NothingColors.Red,
-                                        uncheckedThumbColor = NothingColors.TextSecondary,
-                                        uncheckedTrackColor = NothingColors.Surface,
-                                        uncheckedBorderColor = NothingColors.Border
-                                    )
+                                OutlinedTextField(
+                                    value = friendCodeInput,
+                                    onValueChange = { friendCodeInput = it.take(12); err = null },
+                                    placeholder = { Text("Код друга (6 символов)", color = NothingColors.TextMuted, fontSize = 11.sp) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedContainerColor = NothingColors.SurfaceElevated,
+                                        unfocusedContainerColor = NothingColors.SurfaceElevated,
+                                        focusedBorderColor = NothingColors.Red,
+                                        unfocusedBorderColor = NothingColors.Border,
+                                        focusedTextColor = NothingColors.White,
+                                        unfocusedTextColor = NothingColors.White,
+                                        cursorColor = NothingColors.Red
+                                    ),
+                                    modifier = Modifier.weight(1f)
                                 )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Text(
-                        text = "БЫСТРЫЕ РЕАКЦИИ И ЧАТ",
-                        color = NothingColors.TextMuted,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 9.sp,
-                        letterSpacing = 1.sp
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                    ) {
-                        quickReactions.forEach { emoji ->
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(NothingColors.SurfaceElevated)
-                                    .border(1.dp, NothingColors.Border, CircleShape)
-                                    .clickable {
-                                        NothingHaptics.tick()
-                                        WatchPartyManager.sendChatOrReaction(emoji)
-                                        onDismiss()
-                                    }
-                                    .padding(horizontal = 13.dp, vertical = 7.dp)
-                            ) {
-                                Text(text = emoji, fontSize = 16.sp)
-                            }
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        OutlinedTextField(
-                            value = chatInput,
-                            onValueChange = { chatInput = it.take(80) },
-                            placeholder = { Text("Написать сообщение...", color = NothingColors.TextMuted, fontSize = 12.sp) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = NothingColors.SurfaceElevated,
-                                unfocusedContainerColor = NothingColors.SurfaceElevated,
-                                focusedBorderColor = NothingColors.Red,
-                                unfocusedBorderColor = NothingColors.Border,
-                                focusedTextColor = NothingColors.White,
-                                unfocusedTextColor = NothingColors.White,
-                                cursorColor = NothingColors.Red
-                            ),
-                            modifier = Modifier.weight(1f)
-                        )
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(if (chatInput.isNotBlank()) NothingColors.Red else NothingColors.SurfaceElevated)
-                                .clickable(enabled = chatInput.isNotBlank()) {
-                                    WatchPartyManager.sendChatOrReaction(chatInput)
-                                    chatInput = ""
-                                    NothingHaptics.tick()
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(if (friendCodeInput.isNotBlank() && !busy) NothingColors.Red else NothingColors.SurfaceElevated)
+                                        .clickable(enabled = friendCodeInput.isNotBlank() && !busy) {
+                                            busy = true
+                                            err = null
+                                            note = null
+                                            scope.launch {
+                                                val res = SocialFriendsManager.addFriendByCode(friendCodeInput)
+                                                res.onSuccess {
+                                                    NothingHaptics.confirm()
+                                                    friendCodeInput = ""
+                                                    note = "Добавлен: ${it.name} (${it.code})"
+                                                }.onFailure {
+                                                    err = it.message ?: "Ошибка добавления"
+                                                }
+                                                busy = false
+                                            }
+                                        }
+                                ) {
+                                    Icon(Icons.Rounded.PersonAdd, contentDescription = "Добавить", tint = Color.White, modifier = Modifier.size(18.dp))
                                 }
-                        ) {
-                            Icon(Icons.Rounded.Send, contentDescription = "Отправить", tint = Color.White, modifier = Modifier.size(18.dp))
-                        }
-                    }
+                            }
 
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        if (currentVideo == null && onOpenRoomVideo != null && wp.videoId.length == 11) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF30D158))
-                                    .clickable {
-                                        val card = VideoCardItem(
-                                            id = wp.videoUrl,
-                                            url = wp.videoUrl,
-                                            title = wp.title.ifBlank { "Совместный просмотр" },
-                                            channel = wp.channel.ifBlank { "YouTube" },
-                                            avatarUrl = null,
-                                            thumbnailUrl = wp.thumbnailUrl,
-                                            durationText = "",
-                                            metaText = "КОМНАТА ${wp.roomCode}",
-                                            isLive = false
+                            // Входящие приглашения посмотреть вместе
+                            if (incomingInvites.isNotEmpty()) {
+                                Text("ПРИГЛАШЕНИЯ СМОТРЕТЬ (${incomingInvites.size})", color = Color(0xFF30D158), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.sp)
+                                incomingInvites.forEach { inv ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(Color(0xFF30D158).copy(alpha = 0.12f))
+                                            .border(1.dp, Color(0xFF30D158).copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+                                            .padding(10.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(inv.fromName, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(inv.title, color = NothingColors.TextSecondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF30D158))
+                                                .clickable {
+                                                    NothingHaptics.confirm()
+                                                    SocialFriendsManager.dismissInvite(inv.id)
+                                                    scope.launch {
+                                                        val res = WatchPartyManager.joinRoom(inv.roomCode)
+                                                        res.onSuccess { openJoinedRoom(it) }
+                                                            .onFailure { err = it.message }
+                                                    }
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                        ) {
+                                            Text("ЗАЙТИ", color = Color.Black, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.sp)
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Отклонить",
+                                            tint = NothingColors.TextSecondary,
+                                            modifier = Modifier.size(18.dp).clickable { SocialFriendsManager.dismissInvite(inv.id) }
                                         )
-                                        onDismiss()
-                                        onOpenRoomVideo(card, WatchPartyManager.computeSyncedPositionSec(wp))
                                     }
-                                    .padding(vertical = 10.dp)
-                            ) {
-                                Text("К ВИДЕО", color = Color.Black, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                                }
+                            }
+
+                            // Входящие заявки в друзья
+                            if (incomingReqs.isNotEmpty()) {
+                                Text("ЗАЯВКИ В ДРУЗЬЯ (${incomingReqs.size})", color = NothingColors.Red, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.sp)
+                                incomingReqs.forEach { req ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(NothingColors.SurfaceElevated)
+                                            .border(1.dp, NothingColors.Red.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                                            .padding(10.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(req.fromName, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                            Text("Код: ${req.fromCode}", color = NothingColors.TextMuted, fontFamily = FontFamily.Monospace, fontSize = 9.sp)
+                                        }
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .size(30.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF30D158))
+                                                .clickable {
+                                                    NothingHaptics.confirm()
+                                                    SocialFriendsManager.acceptFriendRequest(req)
+                                                    note = "${req.fromName} теперь в друзьях"
+                                                }
+                                        ) {
+                                            Icon(Icons.Rounded.Check, contentDescription = "Принять", tint = Color.Black, modifier = Modifier.size(16.dp))
+                                        }
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .size(30.dp)
+                                                .clip(CircleShape)
+                                                .background(NothingColors.Surface)
+                                                .clickable { SocialFriendsManager.declineFriendRequest(req.fromCode) }
+                                        ) {
+                                            Icon(Icons.Rounded.Close, contentDescription = "Отклонить", tint = NothingColors.TextSecondary, modifier = Modifier.size(15.dp))
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Список друзей
+                            Text("МОИ ДРУЗЬЯ (${friends.size})", color = NothingColors.TextMuted, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.sp)
+                            if (friends.isEmpty()) {
+                                Text(
+                                    text = "Список друзей пуст. Обменяйтесь 6-значными кодами, чтобы приглашать друг друга в один тап.",
+                                    color = NothingColors.TextSecondary,
+                                    fontSize = 11.sp,
+                                    lineHeight = 16.sp
+                                )
+                            } else {
+                                friends.forEach { friend ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(NothingColors.SurfaceElevated)
+                                            .border(1.dp, if (friend.isOnline) Color(0xFF30D158).copy(alpha = 0.45f) else NothingColors.Border, RoundedCornerShape(14.dp))
+                                            .padding(horizontal = 11.dp, vertical = 9.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(if (friend.isOnline) Color(0xFF30D158) else NothingColors.TextMuted)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = friend.name,
+                                                color = Color.White,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 12.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            val sub = when {
+                                                friend.currentRoomCode.isNotBlank() -> "В комнате ${friend.currentRoomCode} • ${friend.currentVideoTitle}"
+                                                friend.isOnline -> "Онлайн • ${friend.code}"
+                                                else -> "Не в сети • ${friend.code}"
+                                            }
+                                            Text(
+                                                text = sub,
+                                                color = if (friend.currentRoomCode.isNotBlank()) Color(0xFF30D158) else NothingColors.TextMuted,
+                                                fontSize = 10.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (friend.currentRoomCode.isNotBlank() && friend.currentRoomCode != wp.roomCode) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xFF30D158))
+                                                    .clickable(enabled = !busy) {
+                                                        busy = true
+                                                        err = null
+                                                        scope.launch {
+                                                            val res = WatchPartyManager.joinRoom(friend.currentRoomCode)
+                                                            res.onSuccess { openJoinedRoom(it) }
+                                                                .onFailure { err = it.message }
+                                                            busy = false
+                                                        }
+                                                    }
+                                                    .padding(horizontal = 9.dp, vertical = 5.dp)
+                                            ) {
+                                                Text("ЗАЙТИ", color = Color.Black, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 8.sp)
+                                            }
+                                        } else if (wp.isActive || (currentVideo != null && !currentVideo.url.startsWith("file://"))) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(NothingColors.Red)
+                                                    .clickable(enabled = !busy) {
+                                                        busy = true
+                                                        err = null
+                                                        note = null
+                                                        scope.launch {
+                                                            val res = SocialFriendsManager.sendWatchInvite(
+                                                                friend = friend,
+                                                                currentVideo = currentVideo,
+                                                                currentSec = currentSec,
+                                                                isPlaying = isPlaying,
+                                                                playbackRate = playbackRate
+                                                            )
+                                                            res.onSuccess {
+                                                                NothingHaptics.confirm()
+                                                                note = it
+                                                            }.onFailure {
+                                                                err = it.message ?: "Не удалось отправить"
+                                                            }
+                                                            busy = false
+                                                        }
+                                                    }
+                                                    .padding(horizontal = 9.dp, vertical = 5.dp)
+                                            ) {
+                                                Text("ПОЗВАТЬ", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 8.sp)
+                                            }
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Rounded.Delete,
+                                            contentDescription = "Удалить",
+                                            tint = NothingColors.TextMuted,
+                                            modifier = Modifier.size(16.dp).clickable { SocialFriendsManager.removeFriend(friend.code) }
+                                        )
+                                    }
+                                }
                             }
                         }
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(CircleShape)
-                                .background(NothingColors.SurfaceElevated)
-                                .border(1.dp, NothingColors.Red, CircleShape)
-                                .clickable {
-                                    WatchPartyManager.leaveRoom()
-                                    NothingHaptics.tap()
-                                    note = "Вы вышли из комнаты"
-                                }
-                                .padding(vertical = 10.dp)
-                        ) {
-                            Text("ВЫЙТИ", color = NothingColors.Red, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
-                        }
                     }
-                } else {
-                    if (currentVideo != null && !currentVideo.url.startsWith("file://")) {
-                        Box(
-                            contentAlignment = Alignment.Center,
+
+                    else -> {
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(NothingColors.Red)
-                                .clickable(enabled = !busy) {
-                                    if (nickInput.isNotBlank()) WatchPartyManager.setNickname(nickInput)
-                                    busy = true
-                                    err = null
-                                    note = null
-                                    scope.launch {
-                                        val res = WatchPartyManager.createRoom(
-                                            video = currentVideo,
-                                            positionSec = currentSec,
-                                            isPlaying = isPlaying,
-                                            playbackRate = playbackRate
-                                        )
-                                        res.onSuccess {
-                                            NothingHaptics.confirm()
-                                            note = "Комната $it создана — отправь ссылку другу"
-                                        }.onFailure {
-                                            err = it.message ?: "Ошибка создания комнаты"
-                                        }
-                                        busy = false
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                OutlinedTextField(
+                                    value = nickInput,
+                                    onValueChange = { nickInput = it.take(20) },
+                                    label = { Text("Твоё имя", fontSize = 11.sp) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedContainerColor = NothingColors.SurfaceElevated,
+                                        unfocusedContainerColor = NothingColors.SurfaceElevated,
+                                        focusedBorderColor = NothingColors.Red,
+                                        unfocusedBorderColor = NothingColors.Border,
+                                        focusedTextColor = NothingColors.White,
+                                        unfocusedTextColor = NothingColors.White,
+                                        cursorColor = NothingColors.Red
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (nickInput.trim() != savedNick && nickInput.isNotBlank()) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(NothingColors.Red)
+                                            .clickable {
+                                                WatchPartyManager.setNickname(nickInput)
+                                                NothingHaptics.tick()
+                                                note = "Имя сохранено"
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 14.dp)
+                                    ) {
+                                        Text("OK", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
                                     }
                                 }
-                                .padding(vertical = 13.dp)
-                        ) {
-                            if (busy) {
-                                CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                            }
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            if (wp.isActive) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(NothingColors.SurfaceElevated)
+                                        .border(1.dp, Color(0xFF30D158).copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                                        .padding(14.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column {
+                                            Text("КОД КОМНАТЫ", color = NothingColors.TextMuted, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.sp)
+                                            Text(wp.roomCode, color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 22.sp, letterSpacing = 3.sp)
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .clip(CircleShape)
+                                                    .background(NothingColors.Surface)
+                                                    .border(1.dp, NothingColors.Border, CircleShape)
+                                                    .clickable {
+                                                        clipboard.setText(AnnotatedString(WatchPartyManager.buildInviteLink(wp)))
+                                                        NothingHaptics.confirm()
+                                                        note = "Ссылка скопирована"
+                                                    }
+                                            ) {
+                                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Копировать", tint = NothingColors.White, modifier = Modifier.size(17.dp))
+                                            }
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .clip(CircleShape)
+                                                    .background(NothingColors.Red)
+                                                    .clickable {
+                                                        try {
+                                                            val send = Intent(Intent.ACTION_SEND).apply {
+                                                                type = "text/plain"
+                                                                putExtra(Intent.EXTRA_TEXT, WatchPartyManager.buildInviteShareText(wp))
+                                                            }
+                                                            context.startActivity(Intent.createChooser(send, "Пригласить в комнату"))
+                                                        } catch (_: Throwable) {
+                                                        }
+                                                    }
+                                            ) {
+                                                Icon(Icons.Rounded.Share, contentDescription = "Поделиться", tint = Color.White, modifier = Modifier.size(17.dp))
+                                            }
+                                        }
+                                    }
+                                    Text("В комнате (${wp.memberCount}): ${wp.memberNames.joinToString(", ")}", color = NothingColors.TextSecondary, fontSize = 11.sp)
+                                    if (wp.isHost) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                Text("Управляет только создатель", color = NothingColors.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                                Text("Гости не смогут ставить паузу", color = NothingColors.TextSecondary, fontSize = 10.sp)
+                                            }
+                                            Switch(
+                                                checked = wp.hostOnly,
+                                                onCheckedChange = { WatchPartyManager.setHostOnly(it) },
+                                                colors = SwitchDefaults.colors(
+                                                    checkedThumbColor = Color.White,
+                                                    checkedTrackColor = NothingColors.Red,
+                                                    uncheckedThumbColor = NothingColors.TextSecondary,
+                                                    uncheckedTrackColor = NothingColors.Surface,
+                                                    uncheckedBorderColor = NothingColors.Border
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (friends.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Text("БЫСТРО ПОЗВАТЬ ДРУГА", color = NothingColors.TextMuted, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.sp)
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                                    ) {
+                                        friends.forEach { f ->
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(NothingColors.SurfaceElevated)
+                                                    .border(1.dp, if (f.isOnline) Color(0xFF30D158).copy(alpha = 0.6f) else NothingColors.Border, CircleShape)
+                                                    .clickable(enabled = !busy) {
+                                                        busy = true
+                                                        err = null
+                                                        scope.launch {
+                                                            val res = SocialFriendsManager.sendWatchInvite(f, currentVideo, currentSec, isPlaying, playbackRate)
+                                                            res.onSuccess { NothingHaptics.confirm(); note = it }
+                                                                .onFailure { err = it.message }
+                                                            busy = false
+                                                        }
+                                                    }
+                                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                            ) {
+                                                Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(if (f.isOnline) Color(0xFF30D158) else NothingColors.TextMuted))
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(f.name, color = Color.White, fontSize = 11.sp, maxLines = 1)
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(CircleShape)
+                                            .background(NothingColors.Red)
+                                            .clickable { activeTab = "chat" }
+                                            .padding(vertical = 10.dp)
+                                    ) {
+                                        Text(
+                                            text = if (wp.unreadChatCount > 0) "ЧАТ (+${wp.unreadChatCount})" else "ОТКРЫТЬ ЧАТ",
+                                            color = Color.White,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.sp
+                                        )
+                                    }
+                                    if (currentVideo == null && onOpenRoomVideo != null && wp.videoId.length == 11) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF30D158))
+                                                .clickable { openJoinedRoom(wp) }
+                                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.PlayArrow, contentDescription = "К видео", tint = Color.Black, modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .weight(0.8f)
+                                            .clip(CircleShape)
+                                            .background(NothingColors.SurfaceElevated)
+                                            .border(1.dp, NothingColors.Red, CircleShape)
+                                            .clickable {
+                                                WatchPartyManager.leaveRoom()
+                                                NothingHaptics.tap()
+                                                note = "Вы вышли из комнаты"
+                                            }
+                                            .padding(vertical = 10.dp)
+                                    ) {
+                                        Text("ВЫЙТИ", color = NothingColors.Red, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                                    }
+                                }
                             } else {
-                                Text(
-                                    text = "СОЗДАТЬ КОМНАТУ ДЛЯ ЭТОГО ВИДЕО",
-                                    color = Color.White,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 10.sp,
-                                    letterSpacing = 0.8.sp
+                                if (currentVideo != null && !currentVideo.url.startsWith("file://")) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(NothingColors.Red)
+                                            .clickable(enabled = !busy) {
+                                                if (nickInput.isNotBlank()) WatchPartyManager.setNickname(nickInput)
+                                                busy = true
+                                                err = null
+                                                note = null
+                                                scope.launch {
+                                                    val res = WatchPartyManager.createRoom(currentVideo, currentSec, isPlaying, playbackRate)
+                                                    res.onSuccess {
+                                                        NothingHaptics.confirm()
+                                                        note = "Комната $it создана — позови друга"
+                                                    }.onFailure {
+                                                        err = it.message ?: "Ошибка создания комнаты"
+                                                    }
+                                                    busy = false
+                                                }
+                                            }
+                                            .padding(vertical = 13.dp)
+                                    ) {
+                                        if (busy) {
+                                            CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                                        } else {
+                                            Text(
+                                                text = "СОЗДАТЬ КОМНАТУ ДЛЯ ЭТОГО ВИДЕО",
+                                                color = Color.White,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 10.sp,
+                                                letterSpacing = 0.8.sp
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                }
+
+                                OutlinedTextField(
+                                    value = codeInput,
+                                    onValueChange = { codeInput = it; err = null },
+                                    placeholder = { Text("Код комнаты или ссылка от друга", color = NothingColors.TextMuted, fontSize = 12.sp) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedContainerColor = NothingColors.SurfaceElevated,
+                                        unfocusedContainerColor = NothingColors.SurfaceElevated,
+                                        focusedBorderColor = NothingColors.Red,
+                                        unfocusedBorderColor = NothingColors.Border,
+                                        focusedTextColor = NothingColors.White,
+                                        unfocusedTextColor = NothingColors.White,
+                                        cursorColor = NothingColors.Red
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
                                 )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(CircleShape)
+                                        .background(if (codeInput.isNotBlank() && !busy) NothingColors.White else NothingColors.SurfaceElevated)
+                                        .clickable(enabled = codeInput.isNotBlank() && !busy) {
+                                            if (nickInput.isNotBlank()) WatchPartyManager.setNickname(nickInput)
+                                            busy = true
+                                            err = null
+                                            note = null
+                                            scope.launch {
+                                                val res = WatchPartyManager.joinRoom(codeInput)
+                                                res.onSuccess { joined ->
+                                                    NothingHaptics.confirm()
+                                                    openJoinedRoom(joined)
+                                                }.onFailure {
+                                                    err = it.message ?: "Не удалось войти"
+                                                }
+                                                busy = false
+                                            }
+                                        }
+                                        .padding(vertical = 11.dp)
+                                ) {
+                                    Text(
+                                        text = if (busy) "ПОДКЛЮЧЕНИЕ..." else "ВОЙТИ В КОМНАТУ",
+                                        color = if (codeInput.isNotBlank() && !busy) Color.Black else NothingColors.TextMuted,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.sp,
+                                        letterSpacing = 1.sp
+                                    )
+                                }
                             }
                         }
-                        Spacer(modifier = Modifier.height(12.dp))
-                    } else {
-                        Text(
-                            text = "Чтобы создать новую комнату, открой любое видео и нажми «ВМЕСТЕ». Чтобы присоединиться — введи код ниже:",
-                            color = NothingColors.TextSecondary,
-                            fontSize = 11.sp,
-                            lineHeight = 16.sp
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                    }
-
-                    OutlinedTextField(
-                        value = codeInput,
-                        onValueChange = {
-                            codeInput = it
-                            err = null
-                        },
-                        placeholder = { Text("Код комнаты или ссылка от друга", color = NothingColors.TextMuted, fontSize = 12.sp) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = NothingColors.SurfaceElevated,
-                            unfocusedContainerColor = NothingColors.SurfaceElevated,
-                            focusedBorderColor = NothingColors.Red,
-                            unfocusedBorderColor = NothingColors.Border,
-                            focusedTextColor = NothingColors.White,
-                            unfocusedTextColor = NothingColors.White,
-                            cursorColor = NothingColors.Red
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(CircleShape)
-                            .background(if (codeInput.isNotBlank() && !busy) NothingColors.White else NothingColors.SurfaceElevated)
-                            .clickable(enabled = codeInput.isNotBlank() && !busy) {
-                                if (nickInput.isNotBlank()) WatchPartyManager.setNickname(nickInput)
-                                busy = true
-                                err = null
-                                note = null
-                                scope.launch {
-                                    val res = WatchPartyManager.joinRoom(codeInput)
-                                    res.onSuccess { joined ->
-                                        NothingHaptics.confirm()
-                                        val curVid = currentVideo?.url?.let { InnerTubeFallback.extractVideoId(it) }
-                                        if (joined.videoId.length == 11 && joined.videoId != curVid && onOpenRoomVideo != null) {
-                                            val card = VideoCardItem(
-                                                id = joined.videoUrl,
-                                                url = joined.videoUrl,
-                                                title = joined.title.ifBlank { "Совместный просмотр" },
-                                                channel = joined.channel.ifBlank { "YouTube" },
-                                                avatarUrl = null,
-                                                thumbnailUrl = joined.thumbnailUrl,
-                                                durationText = "",
-                                                metaText = "СМОТРИМ ВМЕСТЕ • ${joined.roomCode}",
-                                                isLive = false
-                                            )
-                                            onDismiss()
-                                            onOpenRoomVideo(card, WatchPartyManager.computeSyncedPositionSec(joined))
-                                        }
-                                    }.onFailure {
-                                        err = it.message ?: "Не удалось войти в комнату"
-                                    }
-                                    busy = false
-                                }
-                            }
-                            .padding(vertical = 11.dp)
-                    ) {
-                        Text(
-                            text = if (busy) "ПОДКЛЮЧЕНИЕ..." else "ВОЙТИ В КОМНАТУ",
-                            color = if (codeInput.isNotBlank() && !busy) Color.Black else NothingColors.TextMuted,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 10.sp,
-                            letterSpacing = 1.sp
-                        )
                     }
                 }
 
                 val shownErr = err ?: wp.errorText
                 if (!shownErr.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = shownErr,
-                        color = NothingColors.Red,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp
-                    )
+                    Text(text = shownErr, color = NothingColors.Red, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
                 } else if (!note.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = note ?: "",
-                        color = Color(0xFF30D158),
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp
-                    )
+                    Text(text = note ?: "", color = Color(0xFF30D158), fontFamily = FontFamily.Monospace, fontSize = 10.sp)
                 }
             }
         }

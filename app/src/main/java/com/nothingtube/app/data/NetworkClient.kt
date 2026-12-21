@@ -91,9 +91,9 @@ object NetworkClient {
 
     val probeHttpClient: OkHttpClient by lazy {
         okHttpClient.newBuilder()
-            .connectTimeout(4, TimeUnit.SECONDS)
-            .readTimeout(6, TimeUnit.SECONDS)
-            .callTimeout(8, TimeUnit.SECONDS)
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
+            .callTimeout(5, TimeUnit.SECONDS)
             .build()
     }
 
@@ -199,7 +199,8 @@ object NetworkClient {
             "https://m.youtube.com/generate_204",
             "https://youtubei.googleapis.com/generate_204",
             "https://i.ytimg.com/generate_204",
-            "https://yt3.ggpht.com/generate_204"
+            "https://yt3.ggpht.com/generate_204",
+            "https://manifest.googlevideo.com/generate_204"
         )
         targets.forEach { target ->
             try {

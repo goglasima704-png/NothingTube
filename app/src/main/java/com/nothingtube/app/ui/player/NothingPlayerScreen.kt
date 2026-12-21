@@ -882,8 +882,8 @@ fun NothingPlayerScreen(
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
         val fastLoadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(4_500, 20_000, 350, 750)
-            .setBackBuffer(10_000, true)
+            .setBufferDurationsMs(5_000, 30_000, 250, 600)
+            .setBackBuffer(12_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
         ExoPlayer.Builder(context)
@@ -1035,7 +1035,7 @@ fun NothingPlayerScreen(
 
     LaunchedEffect(initialVideo.url, directLoading, directDetails, useWebFallback) {
         if (!isLocalFile && directLoading && directDetails == null && !useWebFallback && !videoId.isNullOrBlank()) {
-            delay(1_800L)
+            delay(1_300L)
             if (directDetails == null && !useWebFallback) {
                 NetworkClient.log("Быстрый старт: запуск WebView без ожидания")
                 useWebFallback = true

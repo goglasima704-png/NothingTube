@@ -292,10 +292,12 @@ class MainActivity : ComponentActivity() {
         NothingDpiProxy.onAppResumed()
         AppUpdater.onAppResumed(this)
         com.nothingtube.app.data.UsageStatsManager.onAppForeground()
+        com.nothingtube.app.data.SocialFriendsManager.onAppForeground()
     }
 
     override fun onPause() {
         com.nothingtube.app.data.UsageStatsManager.onAppBackground()
+        com.nothingtube.app.data.SocialFriendsManager.onAppBackground()
         super.onPause()
     }
 
@@ -382,6 +384,7 @@ class MainActivity : ComponentActivity() {
         com.nothingtube.app.data.UsageStatsManager.init(applicationContext)
         com.nothingtube.app.data.DevModeManager.init(applicationContext)
         com.nothingtube.app.data.WatchPartyManager.init(applicationContext)
+        com.nothingtube.app.data.SocialFriendsManager.init(applicationContext)
         com.nothingtube.app.data.NetworkClient.prewarmConnectionsAsync()
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
@@ -460,6 +463,8 @@ private fun NothingTubeApp() {
     var showDevModeDialog by remember { mutableStateOf(false) }
     var showWatchPartyDialog by remember { mutableStateOf(false) }
     val watchPartyState by com.nothingtube.app.data.WatchPartyManager.state.collectAsState()
+    val incomingInvites by com.nothingtube.app.data.SocialFriendsManager.incomingInvites.collectAsState()
+    val incomingFriendReqs by com.nothingtube.app.data.SocialFriendsManager.incomingRequests.collectAsState()
     var devTapCount by remember { mutableStateOf(0) }
     var devLastTapMs by remember { mutableStateOf(0L) }
     val devOverlayEnabled by com.nothingtube.app.data.DevModeManager.devOverlayEnabled.collectAsState()
@@ -1027,7 +1032,29 @@ private fun NothingTubeApp() {
     }
 
     if (activeVideo != null && (!isPlayerMinimized || isInPipMode)) {
-        sharedPlayer(activeVideo!!)
+        Box(modifier = Modifier.fillMaxSize()) {
+            sharedPlayer(activeVideo!!)
+            if (!isInPipMode) {
+                com.nothingtube.app.ui.player.GlobalWatchInviteBanner(
+                    onAcceptInvite = { invite ->
+                        activeChannelUrl = null
+                        activeChannelName = null
+                        activeShortsItems = emptyList()
+                        activeVideoStartSec = 0f
+                        videoBackStack = emptyList()
+                        videoForwardStack = emptyList()
+                        activeVideo = invite.toVideoCard()
+                        isPlayerMinimized = false
+                        com.nothingtube.app.data.WatchPartyManager.joinRoomAsync(invite.roomCode)
+                    },
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = 8.dp, start = 12.dp, end = 12.dp)
+                        .zIndex(180f)
+                )
+            }
+        }
         return
     }
 
@@ -1243,6 +1270,24 @@ private fun NothingTubeApp() {
                     .zIndex(150f)
             )
         }
+        com.nothingtube.app.ui.player.GlobalWatchInviteBanner(
+            onAcceptInvite = { invite ->
+                activeChannelUrl = null
+                activeChannelName = null
+                activeShortsItems = emptyList()
+                activeVideoStartSec = 0f
+                videoBackStack = emptyList()
+                videoForwardStack = emptyList()
+                activeVideo = invite.toVideoCard()
+                isPlayerMinimized = false
+                com.nothingtube.app.data.WatchPartyManager.joinRoomAsync(invite.roomCode)
+            },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 8.dp, start = 12.dp, end = 12.dp)
+                .zIndex(180f)
+        )
         if (showLaunchSplash) {
             YouTubeSplashOverlay(
                 onRevealContent = { splashContentRevealed = true },
@@ -1590,6 +1635,16 @@ private fun NothingTubeApp() {
                                 tint = if (watchPartyState.isActive) Color(0xFF30D158) else NothingColors.White,
                                 modifier = Modifier.size(18.dp)
                             )
+                            if (incomingInvites.isNotEmpty() || incomingFriendReqs.isNotEmpty() || watchPartyState.unreadChatCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(4.dp)
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(NothingColors.Red)
+                                )
+                            }
                         }
                         Box(
                             contentAlignment = Alignment.Center,

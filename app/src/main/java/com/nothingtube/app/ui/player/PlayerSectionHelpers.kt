@@ -277,6 +277,13 @@ internal fun PlayerPortraitFeedSection(
     val watchLaterList by UserLibraryManager.watchLater.collectAsState()
     val watchPartyState by WatchPartyManager.state.collectAsState()
     val progressMap = remember(watchHistory) { WatchHistoryManager.buildProgressMap(watchHistory) }
+    val nextPrefetchUrl = data.relatedItems.firstOrNull()?.url
+    LaunchedEffect(nextPrefetchUrl, data.isLocalFile) {
+        if (!data.isLocalFile && !nextPrefetchUrl.isNullOrBlank()) {
+            kotlinx.coroutines.delay(2_200L)
+            com.nothingtube.app.data.YouTubeRepository.prefetchStreamAsync(nextPrefetchUrl)
+        }
+    }
 
     LazyColumn(
         state = listState,

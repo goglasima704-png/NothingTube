@@ -27,6 +27,14 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
+data class WatchPartyChatMessage(
+    val id: String,
+    val senderId: String,
+    val senderName: String,
+    val text: String,
+    val timestampMs: Long
+)
+
 data class WatchPartyRoomState(
     val roomCode: String = "",
     val isActive: Boolean = false,
@@ -49,6 +57,8 @@ data class WatchPartyRoomState(
     val seq: Long = 0L,
     val memberCount: Int = 0,
     val memberNames: List<String> = emptyList(),
+    val messages: List<WatchPartyChatMessage> = emptyList(),
+    val unreadChatCount: Int = 0,
     val lastChatText: String = "",
     val lastChatSender: String = "",
     val lastChatTs: Long = 0L,
@@ -74,6 +84,7 @@ object WatchPartyManager {
     @Volatile private var roomJsonCache: JSONObject = JSONObject()
     @Volatile private var suppressLocalUntilMs: Long = 0L
     @Volatile private var justJoinedUntilMs: Long = 0L
+    @Volatile private var isChatTabOpen: Boolean = false
     private val clockOffsetMs = AtomicLong(0L)
 
     private val _state = MutableStateFlow(WatchPartyRoomState())
@@ -131,6 +142,13 @@ object WatchPartyManager {
 
     fun getClientId(): String = clientId
 
+    fun setChatTabOpen(open: Boolean) {
+        isChatTabOpen = open
+        if (open && _state.value.unreadChatCount > 0) {
+            _state.value = _state.value.copy(unreadChatCount = 0)
+        }
+    }
+
     fun setNickname(raw: String) {
         val clean = raw.trim().take(20).ifBlank { "Зритель" }
         _nickname.value = clean
@@ -139,6 +157,7 @@ object WatchPartyManager {
         if (_state.value.isActive && code.isNotBlank()) {
             scope.launch { sendMemberHeartbeat(code) }
         }
+        SocialFriendsManager.onProfileOrRoomChanged()
     }
 
     fun canControl(st: WatchPartyRoomState = _state.value): Boolean {
@@ -263,6 +282,7 @@ object WatchPartyManager {
             roomJsonCache = respJson
             publishStateFromJson(code, respJson, emitToast = false)
             startLoops(code)
+            SocialFriendsManager.onProfileOrRoomChanged()
             NetworkClient.log("WatchParty: создана комната $code ($vid)")
             showBanner("КОМНАТА $code СОЗДАНА")
             Result.success(code)
@@ -315,6 +335,7 @@ object WatchPartyManager {
             roomJsonCache = json
             publishStateFromJson(code, json, emitToast = false)
             startLoops(code)
+            SocialFriendsManager.onProfileOrRoomChanged()
             NetworkClient.log("WatchParty: вход в комнату $code")
             showBanner("ПОДКЛЮЧЕНО К $code")
             Result.success(_state.value)
@@ -354,6 +375,7 @@ object WatchPartyManager {
                 apiClient.newCall(req).execute().close()
             } catch (_: Throwable) {
             }
+            SocialFriendsManager.onProfileOrRoomChanged()
             NetworkClient.log("WatchParty: выход из комнаты $code")
         }
     }
@@ -416,6 +438,7 @@ object WatchPartyManager {
             lastAction = "video",
             seq = nextSeq
         )
+        SocialFriendsManager.onProfileOrRoomChanged()
         scope.launch {
             try {
                 val patch = JSONObject().apply {
@@ -457,14 +480,46 @@ object WatchPartyManager {
 
     fun sendChatOrReaction(text: String) {
         val st = _state.value
-        val clean = text.trim().take(90)
+        val clean = text.trim().take(240)
         if (!st.isActive || clean.isBlank()) return
         val code = st.roomCode
-        showBanner("${_nickname.value}: $clean")
+        val nowMs = estimatedServerNowMs()
+        val msgId = "m_${nowMs}_${generateToken(4)}"
+        val localMsg = WatchPartyChatMessage(
+            id = msgId,
+            senderId = clientId,
+            senderName = _nickname.value,
+            text = clean,
+            timestampMs = nowMs
+        )
+        synchronized(this) {
+            val msgsObj = roomJsonCache.optJSONObject("messages") ?: JSONObject().also { roomJsonCache.put("messages", it) }
+            msgsObj.put(
+                msgId,
+                JSONObject().apply {
+                    put("senderId", clientId)
+                    put("senderName", _nickname.value)
+                    put("text", clean)
+                    put("ts", nowMs)
+                }
+            )
+            val updatedMsgs = (st.messages.filterNot { it.id == msgId } + localMsg).sortedBy { it.timestampMs }.takeLast(80)
+            _state.value = st.copy(messages = updatedMsgs)
+        }
+        if (!isChatTabOpen) {
+            showBanner("${_nickname.value}: $clean")
+        }
         scope.launch {
             try {
+                val msgBody = JSONObject().apply {
+                    put("senderId", clientId)
+                    put("senderName", _nickname.value)
+                    put("text", clean)
+                    put("ts", JSONObject().put(".sv", "timestamp"))
+                }
+                executeJson("PUT", "$DB_BASE_URL/rooms/$code/messages/$msgId.json", msgBody)
                 val patch = JSONObject().apply {
-                    put("lastChatText", clean)
+                    put("lastChatText", clean.take(90))
                     put("lastChatSender", _nickname.value)
                     put("lastChatBy", clientId)
                     put("lastChatTs", JSONObject().put(".sv", "timestamp"))
@@ -639,6 +694,35 @@ object WatchPartyManager {
         }
         if (names.isEmpty()) names.add(_nickname.value)
 
+        val msgsObj = json.optJSONObject("messages")
+        val parsedMsgs = ArrayList<WatchPartyChatMessage>()
+        if (msgsObj != null) {
+            val mKeys = msgsObj.keys()
+            while (mKeys.hasNext()) {
+                val mk = mKeys.next()
+                val mo = msgsObj.optJSONObject(mk) ?: continue
+                val txt = mo.optString("text", "").trim()
+                if (txt.isBlank()) continue
+                parsedMsgs.add(
+                    WatchPartyChatMessage(
+                        id = mk,
+                        senderId = mo.optString("senderId", ""),
+                        senderName = mo.optString("senderName", "Зритель").ifBlank { "Зритель" },
+                        text = txt,
+                        timestampMs = mo.optLong("ts", 0L)
+                    )
+                )
+            }
+        }
+        val sortedMsgs = parsedMsgs.sortedBy { it.timestampMs }.takeLast(80)
+        val prevMsgIds = prev.messages.map { it.id }.toHashSet()
+        val newlyArrivedForeign = if (emitToast) {
+            sortedMsgs.count { it.senderId != clientId && !prevMsgIds.contains(it.id) }
+        } else {
+            0
+        }
+        val nextUnread = if (isChatTabOpen) 0 else (prev.unreadChatCount + newlyArrivedForeign).coerceAtMost(99)
+
         val next = WatchPartyRoomState(
             roomCode = code,
             isActive = true,
@@ -661,6 +745,8 @@ object WatchPartyManager {
             seq = seq,
             memberCount = names.size.coerceAtLeast(1),
             memberNames = names,
+            messages = sortedMsgs,
+            unreadChatCount = nextUnread,
             lastChatText = chatText,
             lastChatSender = chatSender,
             lastChatTs = chatTs,
@@ -669,7 +755,7 @@ object WatchPartyManager {
         _state.value = next
 
         if (emitToast) {
-            if (chatTs > prev.lastChatTs && chatText.isNotBlank() && chatBy != clientId) {
+            if (chatTs > prev.lastChatTs && chatText.isNotBlank() && chatBy != clientId && !isChatTabOpen) {
                 showBanner("$chatSender: $chatText", 3_600L)
             } else if (seq > prev.seq && updatedBy.isNotBlank() && updatedBy != clientId) {
                 val actionMsg = when (lastAction) {

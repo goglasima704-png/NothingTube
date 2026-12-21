@@ -134,7 +134,8 @@ object NothingDpiProxy {
         "m.youtube.com",
         "youtubei.googleapis.com",
         "i.ytimg.com",
-        "yt3.ggpht.com"
+        "yt3.ggpht.com",
+        "manifest.googlevideo.com"
     )
 
     private val sniBypassHosts = listOf(

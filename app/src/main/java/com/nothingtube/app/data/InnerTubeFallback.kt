@@ -151,7 +151,7 @@ object InnerTubeFallback {
                 .header("Accept", "*/*")
                 .get()
             if (!isHls) {
-                b.header("Range", "bytes=0-1023")
+                b.header("Range", "bytes=0-255")
             }
             NetworkClient.executeCancellable(NetworkClient.probeHttpClient, b.build()).use { resp ->
                 if (resp.code == 200 || resp.code == 206) null else "Stream HTTP ${resp.code}"
@@ -185,7 +185,7 @@ object InnerTubeFallback {
             launch(Dispatchers.IO) {
                 try {
                     if (idx > 0 && !preferred.isNullOrBlank()) {
-                        delay(140L)
+                        delay(80L)
                     }
                     val res = fetchSingleProfile(videoUrl, videoId, profile)
                     lastWorkingProfileLabel = profile.label
@@ -239,15 +239,7 @@ object InnerTubeFallback {
 
         if (!DevModeManager.skipStreamProbe.value) {
             val sample = parsed.qualities.firstOrNull { it.height in 360..1080 } ?: parsed.qualities.first()
-            val (videoErr, audioErr) = coroutineScope {
-                val vDef = async(Dispatchers.IO) { probeStreamErrorSuspend(sample.videoUrl, sample.userAgent, sample.isHls) }
-                val aDef = async(Dispatchers.IO) {
-                    if (sample.audioUrl.isNullOrBlank()) null
-                    else probeStreamErrorSuspend(sample.audioUrl, sample.userAgent, sample.isHls)
-                }
-                vDef.await() to aDef.await()
-            }
-            val err = videoErr ?: audioErr
+            val err = probeStreamErrorSuspend(sample.videoUrl, sample.userAgent, sample.isHls)
             if (err != null) {
                 throw IllegalStateException(err)
             }

@@ -423,9 +423,33 @@ object YouTubeRepository {
         return null
     }
 
+    private val prefetchScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+    private val prefetchInFlight = Collections.synchronizedSet(HashSet<String>())
+
     fun getCachedStream(videoUrl: String): StreamDetails? {
         val entry = synchronized(streamCache) { streamCache.get(videoUrl) } ?: return null
         return if (System.currentTimeMillis() - entry.first < 20 * 60_000L) entry.second else null
+    }
+
+    fun prefetchStreamAsync(videoUrl: String) {
+        if (videoUrl.isBlank() || videoUrl.startsWith("file://")) return
+        if (getCachedStream(videoUrl) != null) return
+        if (shouldStartWebImmediately() || DevModeManager.forceWebPlayer.value) return
+        if (!prefetchInFlight.add(videoUrl)) return
+        prefetchScope.launch {
+            try {
+                ensureInitialized()
+                val fast = withTimeoutOrNull(3_600L) {
+                    InnerTubeFallback.fetchStreamDetailsFast(videoUrl)
+                }
+                if (fast != null && fast.qualities.any { it.height >= 360 }) {
+                    synchronized(streamCache) { streamCache.put(videoUrl, Pair(System.currentTimeMillis(), fast)) }
+                }
+            } catch (_: Throwable) {
+            } finally {
+                prefetchInFlight.remove(videoUrl)
+            }
+        }
     }
 
     suspend fun loadStreamDetails(videoUrl: String, forceRefresh: Boolean = false): StreamDetails {
@@ -445,12 +469,12 @@ object YouTubeRepository {
         var stage1Result: StreamDetails? = null
 
         try {
-            val fast = withTimeoutOrNull(6_500L) {
+            val fast = withTimeoutOrNull(4_200L) {
                 InnerTubeFallback.fetchStreamDetailsFast(videoUrl)
             }
             if (fast == null) {
-                stage1Err = "Таймаут прямого этапа (6.5с)"
-                NetworkClient.log("Этап 1 ($vid): таймаут 6.5с")
+                stage1Err = "Таймаут прямого этапа (4.2с)"
+                NetworkClient.log("Этап 1 ($vid): таймаут 4.2с")
             } else {
                 stage1Result = fast
                 if (fast.qualities.any { it.height >= 720 }) {
@@ -471,7 +495,7 @@ object YouTubeRepository {
 
         val stage2Start = System.currentTimeMillis()
         val stage2 = try {
-            withTimeoutOrNull(8_000L) {
+            withTimeoutOrNull(4_500L) {
                 raceBackupProviders(videoUrl)
             }.also {
                 if (it == null) {
