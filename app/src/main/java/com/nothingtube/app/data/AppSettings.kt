@@ -43,8 +43,11 @@ object AppSettings {
     private const val KEY_DPI_MODE = "net_dpi_bypass_mode"
     private const val KEY_DPI_AUTO_VPN = "net_dpi_auto_vpn"
     private const val KEY_NATIVE_DPI_PRESET = "net_native_dpi_preset"
+    private const val KEY_NATIVE_DPI_PRESET_WIFI = "net_native_dpi_preset_wifi"
+    private const val KEY_NATIVE_DPI_PRESET_MOBILE = "net_native_dpi_preset_mobile"
     private const val KEY_NATIVE_DPI_CUSTOM_ARGS = "net_native_dpi_custom_args"
     private const val KEY_DPI_MIGRATED_171 = "net_dpi_migrated_171"
+    private const val KEY_DPI_MIGRATED_172 = "net_dpi_migrated_172"
     private const val KEY_PL_SHOW_AI = "pl_show_ai"
     private const val KEY_PL_SHOW_NET_Q = "pl_show_net_q"
     private const val KEY_PL_SHOW_SB = "pl_show_sb"
@@ -187,6 +190,12 @@ object AppSettings {
 
     private val _nativeDpiPreset = MutableStateFlow("best_13_13")
     val nativeDpiPreset: StateFlow<String> = _nativeDpiPreset.asStateFlow()
+
+    private val _nativeDpiPresetWifi = MutableStateFlow("best_13_13")
+    val nativeDpiPresetWifi: StateFlow<String> = _nativeDpiPresetWifi.asStateFlow()
+
+    private val _nativeDpiPresetMobile = MutableStateFlow("split_ladder_13")
+    val nativeDpiPresetMobile: StateFlow<String> = _nativeDpiPresetMobile.asStateFlow()
 
     private val _nativeDpiCustomArgs = MutableStateFlow("")
     val nativeDpiCustomArgs: StateFlow<String> = _nativeDpiCustomArgs.asStateFlow()
@@ -343,17 +352,23 @@ object AppSettings {
             _nativeDpiCustomArgs.value = sp.getString(KEY_NATIVE_DPI_CUSTOM_ARGS, "") ?: ""
             val savedPreset = sp.getString(KEY_NATIVE_DPI_PRESET, "best_13_13") ?: "best_13_13"
             _nativeDpiPreset.value = NativeByeDpiEngine.findPreset(savedPreset).id
-            if (!sp.getBoolean(KEY_DPI_MIGRATED_171, false)) {
-                _dpiBypassMode.value = "native_byedpi"
+            val savedWifi = sp.getString(KEY_NATIVE_DPI_PRESET_WIFI, "best_13_13") ?: "best_13_13"
+            _nativeDpiPresetWifi.value = NativeByeDpiEngine.findPreset(savedWifi).id
+            val savedMobile = sp.getString(KEY_NATIVE_DPI_PRESET_MOBILE, "split_ladder_13") ?: "split_ladder_13"
+            _nativeDpiPresetMobile.value = NativeByeDpiEngine.findPreset(savedMobile).id
+            if (!sp.getBoolean(KEY_DPI_MIGRATED_172, false)) {
+                val nextMode = if (_dpiBypassMode.value == "off") "off" else "native_byedpi"
+                _dpiBypassMode.value = nextMode
                 _dpiAutoVpn.value = true
-                if (_nativeDpiPreset.value != "custom") {
-                    _nativeDpiPreset.value = "best_13_13"
-                }
+                if (_nativeDpiPresetWifi.value != "custom") _nativeDpiPresetWifi.value = "best_13_13"
+                if (_nativeDpiPresetMobile.value != "custom") _nativeDpiPresetMobile.value = "split_ladder_13"
                 sp.edit()
-                    .putString(KEY_DPI_MODE, "native_byedpi")
+                    .putString(KEY_DPI_MODE, nextMode)
                     .putBoolean(KEY_DPI_AUTO_VPN, true)
-                    .putString(KEY_NATIVE_DPI_PRESET, _nativeDpiPreset.value)
+                    .putString(KEY_NATIVE_DPI_PRESET_WIFI, _nativeDpiPresetWifi.value)
+                    .putString(KEY_NATIVE_DPI_PRESET_MOBILE, _nativeDpiPresetMobile.value)
                     .putBoolean(KEY_DPI_MIGRATED_171, true)
+                    .putBoolean(KEY_DPI_MIGRATED_172, true)
                     .apply()
             }
             _playerShowAi.value = sp.getBoolean(KEY_PL_SHOW_AI, true)
@@ -445,11 +460,31 @@ object AppSettings {
     }
 
     fun dpiModeLabel(mode: String): String = when (mode) {
-        "native_byedpi" -> "ByeDPI Ядро"
-        "tls_split" -> "TLS Split"
-        "tls_multi" -> "Агрессивный"
+        "native_byedpi" -> "Автопилот"
+        "tls_split" -> "Автопилот"
+        "tls_multi" -> "Автопилот"
         "external_byedpi" -> "ByeDPI :1080"
         else -> "Выкл"
+    }
+
+    fun getPresetForNetwork(netType: String): String {
+        return if (netType == "mobile") _nativeDpiPresetMobile.value else _nativeDpiPresetWifi.value
+    }
+
+    fun setPresetForNetwork(netType: String, presetId: String, triggerRestart: Boolean = true) {
+        val safe = NativeByeDpiEngine.findPreset(presetId).id
+        if (netType == "mobile") {
+            _nativeDpiPresetMobile.value = safe
+            prefs?.edit()?.putString(KEY_NATIVE_DPI_PRESET_MOBILE, safe)?.apply()
+        } else {
+            _nativeDpiPresetWifi.value = safe
+            prefs?.edit()?.putString(KEY_NATIVE_DPI_PRESET_WIFI, safe)?.apply()
+        }
+        _nativeDpiPreset.value = safe
+        prefs?.edit()?.putString(KEY_NATIVE_DPI_PRESET, safe)?.apply()
+        if (triggerRestart) {
+            NothingDpiProxy.onNativePresetChanged(safe)
+        }
     }
 
     fun setAutoSkipAds(enabled: Boolean) {
@@ -642,11 +677,16 @@ object AppSettings {
     }
 
     fun setDpiBypassMode(mode: String) {
-        val safe = if (mode in listOf("off", "native_byedpi", "tls_split", "tls_multi", "external_byedpi")) mode else "off"
+        val safe = if (mode == "off") "off" else "native_byedpi"
         _dpiBypassMode.value = safe
-        prefs?.edit()?.putString(KEY_DPI_MODE, safe)?.apply()
+        _dpiAutoVpn.value = true
+        prefs?.edit()
+            ?.putString(KEY_DPI_MODE, safe)
+            ?.putBoolean(KEY_DPI_AUTO_VPN, true)
+            ?.apply()
+        NothingDpiProxy.setAutoVpn(true)
         NothingDpiProxy.applyMode(safe)
-        NetworkClient.log("Обход DPI: ${dpiModeLabel(safe)}")
+        NetworkClient.log("Авто-обход без VPN: ${if (safe == "off") "ВЫКЛ" else "ВКЛ"}")
     }
 
     fun setDpiAutoVpn(enabled: Boolean) {
@@ -839,6 +879,8 @@ object AppSettings {
             put(KEY_DPI_MODE, _dpiBypassMode.value)
             put(KEY_DPI_AUTO_VPN, _dpiAutoVpn.value)
             put(KEY_NATIVE_DPI_PRESET, _nativeDpiPreset.value)
+            put(KEY_NATIVE_DPI_PRESET_WIFI, _nativeDpiPresetWifi.value)
+            put(KEY_NATIVE_DPI_PRESET_MOBILE, _nativeDpiPresetMobile.value)
             put(KEY_NATIVE_DPI_CUSTOM_ARGS, _nativeDpiCustomArgs.value)
             put(KEY_PL_SHOW_AI, _playerShowAi.value)
             put(KEY_PL_SHOW_NET_Q, _playerShowNetQuality.value)
@@ -948,6 +990,8 @@ object AppSettings {
             if (s.has(KEY_TAB_TRANSITIONS)) { setTabTransitionsEnabled(s.optBoolean(KEY_TAB_TRANSITIONS, true)); count++ }
             if (s.has(KEY_DPI_AUTO_VPN)) { setDpiAutoVpn(s.optBoolean(KEY_DPI_AUTO_VPN, true)); count++ }
             if (s.has(KEY_NATIVE_DPI_CUSTOM_ARGS)) { setNativeDpiCustomArgs(s.optString(KEY_NATIVE_DPI_CUSTOM_ARGS, "")); count++ }
+            if (s.has(KEY_NATIVE_DPI_PRESET_WIFI)) { setPresetForNetwork("wifi", s.optString(KEY_NATIVE_DPI_PRESET_WIFI, "best_13_13"), triggerRestart = false); count++ }
+            if (s.has(KEY_NATIVE_DPI_PRESET_MOBILE)) { setPresetForNetwork("mobile", s.optString(KEY_NATIVE_DPI_PRESET_MOBILE, "split_ladder_13"), triggerRestart = false); count++ }
             if (s.has(KEY_NATIVE_DPI_PRESET)) { setNativeDpiPreset(s.optString(KEY_NATIVE_DPI_PRESET, "best_13_13")); count++ }
             if (s.has(KEY_DPI_MODE)) { setDpiBypassMode(s.optString(KEY_DPI_MODE, "native_byedpi")); count++ }
             if (s.has(KEY_PL_SHOW_AI)) { setPlayerShowAi(s.optBoolean(KEY_PL_SHOW_AI, true)); count++ }

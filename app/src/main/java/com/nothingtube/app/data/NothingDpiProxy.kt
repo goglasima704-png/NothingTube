@@ -6,13 +6,19 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
+import android.util.LruCache
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.WebViewFeature
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import java.io.BufferedInputStream
@@ -30,10 +36,12 @@ import java.net.Socket
 import java.net.SocketAddress
 import java.net.URI
 import java.util.Locale
-import android.util.LruCache
-import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 object NothingDpiProxy {
+    private val autoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     @Volatile
     private var appContext: Context? = null
 
@@ -68,8 +76,17 @@ object NothingDpiProxy {
     @Volatile
     private var lastNetResetLogMs: Long = 0L
 
+    @Volatile
+    private var verifyJob: Job? = null
+
+    private val consecutiveFailures = AtomicInteger(0)
+    private val lastAutoHealAtMs = AtomicLong(0L)
+
     private val _isVpnActive = MutableStateFlow(false)
     val isVpnActive: StateFlow<Boolean> = _isVpnActive.asStateFlow()
+
+    private val _networkType = MutableStateFlow("wifi")
+    val networkType: StateFlow<String> = _networkType.asStateFlow()
 
     private val _effectiveMode = MutableStateFlow("off")
     val effectiveMode: StateFlow<String> = _effectiveMode.asStateFlow()
@@ -133,13 +150,22 @@ object NothingDpiProxy {
         return sniTargets.any { target -> low == target || low.endsWith(".$target") }
     }
 
+    fun currentNetType(): String = _networkType.value
+
+    fun networkLabel(netType: String = _networkType.value): String = when (netType) {
+        "mobile" -> "4G / 5G"
+        "wifi" -> "Wi-Fi"
+        else -> "Сеть"
+    }
+
     fun init(context: Context) {
         val ctx = context.applicationContext
         appContext = ctx
         _isVpnActive.value = detectVpnActive(ctx)
+        _networkType.value = detectPhysicalNetworkType(ctx)
         lastNetworkSignature = currentNetworkSignature(ctx)
         registerNetworkWatcher(ctx)
-        recomputeEffectiveMode(networkChanged = false)
+        recomputeEffectiveMode(networkChanged = false, netTypeChanged = false)
         prewarmDnsAsync()
     }
 
@@ -157,7 +183,7 @@ object NothingDpiProxy {
     }
 
     fun applyMode(mode: String) {
-        configuredMode = mode
+        configuredMode = if (mode == "off") "off" else "native_byedpi"
         refreshNetworkState()
     }
 
@@ -165,7 +191,17 @@ object NothingDpiProxy {
         if (loginBypassPaused == paused) return
         loginBypassPaused = paused
         _isLoginDpiPaused.value = paused
-        recomputeEffectiveMode()
+        recomputeEffectiveMode(networkChanged = false, netTypeChanged = false)
+    }
+
+    fun onNativePresetChanged(presetId: String) {
+        if (activeMode == "native_byedpi" && !_isVpnActive.value) {
+            val ctx = appContext ?: return
+            autoScope.launch {
+                NativeByeDpiEngine.hotSwap(ctx, presetId)
+                NetworkClient.evictAllConnections(prewarm = false)
+            }
+        }
     }
 
     fun clearDnsCache() {
@@ -174,6 +210,38 @@ object NothingDpiProxy {
     }
 
     fun getDnsCacheSize(): Int = dnsCache.size()
+
+    fun resolveHostForProbe(host: String): InetAddress? = resolveHostFast(host)
+
+    private fun detectPhysicalNetworkType(ctx: Context): String {
+        return try {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return "wifi"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val active = cm.activeNetwork
+                val activeCaps = active?.let { cm.getNetworkCapabilities(it) }
+                if (activeCaps != null && !activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                    if (activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                        activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                    ) return "wifi"
+                    if (activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) return "mobile"
+                }
+                @Suppress("DEPRECATION")
+                val nonVpnCaps = cm.allNetworks.mapNotNull { cm.getNetworkCapabilities(it) }
+                    .filter { !it.hasTransport(NetworkCapabilities.TRANSPORT_VPN) }
+                if (nonVpnCaps.any {
+                        it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                            it.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                    }
+                ) return "wifi"
+                if (nonVpnCaps.any { it.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) }) return "mobile"
+                "wifi"
+            } else {
+                "wifi"
+            }
+        } catch (_: Throwable) {
+            "wifi"
+        }
+    }
 
     private fun currentNetworkSignature(ctx: Context): String {
         return try {
@@ -203,76 +271,82 @@ object NothingDpiProxy {
     fun refreshNetworkState(forceReset: Boolean = false) {
         val ctx = appContext
         var netChanged = forceReset
+        var typeChanged = false
         if (ctx != null) {
             val prevVpn = _isVpnActive.value
             val nowVpn = detectVpnActive(ctx)
             _isVpnActive.value = nowVpn
+
+            val prevType = _networkType.value
+            val nowType = detectPhysicalNetworkType(ctx)
+            if (nowType != prevType) {
+                _networkType.value = nowType
+                typeChanged = true
+            }
+
             val newSig = currentNetworkSignature(ctx)
-            if (nowVpn != prevVpn || (newSig.isNotEmpty() && lastNetworkSignature.isNotEmpty() && newSig != lastNetworkSignature)) {
+            if (nowVpn != prevVpn || typeChanged || (newSig.isNotEmpty() && lastNetworkSignature.isNotEmpty() && newSig != lastNetworkSignature)) {
                 netChanged = true
             }
             if (newSig.isNotEmpty()) {
                 lastNetworkSignature = newSig
             }
         }
-        recomputeEffectiveMode(networkChanged = netChanged)
+        recomputeEffectiveMode(networkChanged = netChanged, netTypeChanged = typeChanged)
     }
 
-    fun onNativePresetChanged(presetId: String) {
-        if (activeMode == "native_byedpi") {
-            recomputeEffectiveMode(networkChanged = true)
-        }
-    }
-
-    private fun recomputeEffectiveMode(networkChanged: Boolean = false) {
+    private fun recomputeEffectiveMode(networkChanged: Boolean = false, netTypeChanged: Boolean = false) {
         val vpn = _isVpnActive.value
+        val netType = _networkType.value
         val target = when {
             loginBypassPaused -> "off"
             configuredMode == "off" -> "off"
             autoVpnEnabled && vpn -> "off"
-            else -> configuredMode
+            else -> "native_byedpi"
         }
-        val changed = target != activeMode
+        val modeChanged = target != activeMode
         activeMode = target
         _effectiveMode.value = target
 
         var desiredWebViewRule = "off"
-        when (target) {
-            "native_byedpi" -> {
-                val ctx = appContext
-                if (ctx != null) {
-                    NativeByeDpiEngine.start(ctx, AppSettings.nativeDpiPreset.value)
-                }
-                val httpPort = ensureServerStarted()
-                if (httpPort > 0) desiredWebViewRule = "http://127.0.0.1:$httpPort"
+        if (target == "native_byedpi") {
+            val ctx = appContext
+            val desiredPreset = AppSettings.getPresetForNetwork(netType)
+            if (ctx != null) {
+                NativeByeDpiEngine.hotSwap(ctx, desiredPreset)
             }
-            "tls_split", "tls_multi" -> {
-                NativeByeDpiEngine.stop()
-                val p = ensureServerStarted()
-                if (p > 0) desiredWebViewRule = "http://127.0.0.1:$p"
+            val httpPort = ensureServerStarted()
+            if (httpPort > 0) desiredWebViewRule = "http://127.0.0.1:$httpPort"
+
+            if (modeChanged || netTypeChanged || networkChanged) {
+                scheduleBackgroundVerifyAndHeal(netType, reason = when {
+                    netTypeChanged -> "Смена сети на ${networkLabel(netType)}"
+                    modeChanged -> "Старт автопилота (${networkLabel(netType)})"
+                    else -> "Обновление сети (${networkLabel(netType)})"
+                })
             }
-            "external_byedpi" -> {
-                NativeByeDpiEngine.stop()
-                val httpPort = ensureServerStarted()
-                if (httpPort > 0) desiredWebViewRule = "http://127.0.0.1:$httpPort"
-            }
-            else -> {
-                NativeByeDpiEngine.stop()
-                if (serverSocket != null) stopServer()
-                desiredWebViewRule = "off"
-            }
+        } else {
+            verifyJob?.cancel()
+            verifyJob = null
+            consecutiveFailures.set(0)
+            NativeByeDpiEngine.stop()
+            if (serverSocket != null) stopServer()
+            desiredWebViewRule = "off"
         }
 
-        if (changed || networkChanged) {
+        if (modeChanged || networkChanged) {
             dnsCache.evictAll()
             NetworkClient.evictAllConnections(prewarm = true)
             YouTubeRepository.resetDirectFailureHint()
             InnerTubeFallback.lastWorkingProfileLabel = null
-            if (changed && autoVpnEnabled && configuredMode != "off") {
+            if (modeChanged && configuredMode != "off") {
                 NetworkClient.log(
-                    if (vpn) "VPN обнаружен -> DPI-обход на паузе"
-                    else "VPN выключен -> DPI-обход активирован (${AppSettings.dpiModeLabel(target)})"
+                    if (vpn) "VPN активен -> Автопилот на паузе"
+                    else "Без VPN (${networkLabel(netType)}) -> Автопилот включён"
                 )
+            } else if (netTypeChanged && !vpn && configuredMode != "off") {
+                val pTitle = NativeByeDpiEngine.findPreset(AppSettings.getPresetForNetwork(netType)).title
+                NetworkClient.log("Сеть -> ${networkLabel(netType)} • профиль $pTitle")
             } else if (networkChanged) {
                 val now = System.currentTimeMillis()
                 if (now - lastNetResetLogMs >= 1_500L) {
@@ -284,6 +358,60 @@ object NothingDpiProxy {
         if (lastAppliedWebViewRule != desiredWebViewRule) {
             lastAppliedWebViewRule = desiredWebViewRule
             applyWebViewProxyRule(desiredWebViewRule)
+        }
+    }
+
+    private fun scheduleBackgroundVerifyAndHeal(netType: String, reason: String) {
+        val ctx = appContext ?: return
+        verifyJob?.cancel()
+        verifyJob = autoScope.launch {
+            delay(750L)
+            if (_isVpnActive.value || activeMode != "native_byedpi") return@launch
+            if (NativeByeDpiEngine.activePort > 0 && NativeByeDpiEngine.checkActiveHealth()) {
+                consecutiveFailures.set(0)
+                val title = NativeByeDpiEngine.activePresetTitle.value
+                NetworkClient.log("$reason: стратегия «$title» работает OK")
+                return@launch
+            }
+            if (_isVpnActive.value || activeMode != "native_byedpi") return@launch
+            NetworkClient.log("$reason: текущая стратегия не пробила сеть -> фоновый подбор")
+            lastAutoHealAtMs.set(System.currentTimeMillis())
+            NativeByeDpiEngine.autoPickBestPreset(
+                context = ctx,
+                netType = _networkType.value,
+                excludePresetId = NativeByeDpiEngine.activePresetId
+            )
+            consecutiveFailures.set(0)
+        }
+    }
+
+    private fun onProxyConnectionSuccess() {
+        if (consecutiveFailures.get() != 0) {
+            consecutiveFailures.set(0)
+        }
+    }
+
+    private fun onProxyConnectionFailure(host: String) {
+        if (activeMode != "native_byedpi" || _isVpnActive.value || loginBypassPaused) return
+        val fails = consecutiveFailures.incrementAndGet()
+        if (fails < 2) return
+        val now = System.currentTimeMillis()
+        val prev = lastAutoHealAtMs.get()
+        if (now - prev < 25_000L) return
+        if (!lastAutoHealAtMs.compareAndSet(prev, now)) return
+        consecutiveFailures.set(0)
+
+        val ctx = appContext ?: return
+        val curNet = _networkType.value
+        val curPreset = NativeByeDpiEngine.activePresetId
+        autoScope.launch {
+            if (_isVpnActive.value || activeMode != "native_byedpi") return@launch
+            NetworkClient.log("Сбой на $host -> бесшовная смена стратегии (${networkLabel(curNet)})")
+            NativeByeDpiEngine.autoPickBestPreset(
+                context = ctx,
+                netType = curNet,
+                excludePresetId = curPreset
+            )
         }
     }
 
@@ -332,7 +460,7 @@ object NothingDpiProxy {
                 return mutableListOf(Proxy.NO_PROXY)
             }
             return when (activeMode) {
-                "native_byedpi", "tls_split", "tls_multi", "external_byedpi" -> {
+                "native_byedpi" -> {
                     if (!isSniTargetHost(host)) {
                         return mutableListOf(Proxy.NO_PROXY)
                     }
@@ -353,25 +481,21 @@ object NothingDpiProxy {
 
     fun statusSummary(mode: String): String {
         val vpn = _isVpnActive.value
+        val netLbl = networkLabel(_networkType.value)
+        if (vpn) {
+            return "VPN активен • Авто-обход на паузе"
+        }
         if (mode == "off") {
-            return if (vpn) "VPN активен • DPI выключен" else "Выключен (обычная сеть)"
+            return "$netLbl • Авто-обход выключен"
         }
-        if (autoVpnEnabled && vpn) {
-            return "VPN активен • DPI автоматически на паузе"
+        if (NativeByeDpiEngine.isHealing.value) {
+            return "$netLbl • Подбор рабочей стратегии..."
         }
-        return when (mode) {
-            "native_byedpi" -> {
-                val presetTitle = NativeByeDpiEngine.findPreset(AppSettings.nativeDpiPreset.value).title
-                when {
-                    NativeByeDpiEngine.activePort > 0 -> "Без VPN • ByeDPI ($presetTitle :${NativeByeDpiEngine.activePort})"
-                    localPort > 0 -> "Без VPN • Резерв TLS Split (:$localPort)"
-                    else -> "Запускается ByeDPI Ядро..."
-                }
-            }
-            "tls_split" -> if (localPort > 0) "Без VPN • TLS Split (127.0.0.1:$localPort)" else "Запускается TLS Split..."
-            "tls_multi" -> if (localPort > 0) "Без VPN • Multi-Record (127.0.0.1:$localPort)" else "Запускается Multi-Record..."
-            "external_byedpi" -> "Без VPN • Мост ByeDPI (:1080)"
-            else -> "Выключен"
+        val presetTitle = NativeByeDpiEngine.activePresetTitle.value
+        return when {
+            NativeByeDpiEngine.activePort > 0 -> "$netLbl • Автопилот ($presetTitle)"
+            localPort > 0 -> "$netLbl • Резерв TLS Split"
+            else -> "$netLbl • Запуск автопилота..."
         }
     }
 
@@ -406,10 +530,10 @@ object NothingDpiProxy {
             serverSocket = srv
             localPort = srv.localPort
             pool.execute { acceptLoop(srv) }
-            NetworkClient.log("DPI-прокси запущен на 127.0.0.1:$localPort")
+            NetworkClient.log("Локальный мост DPI запущен на 127.0.0.1:$localPort")
             localPort
         } catch (t: Throwable) {
-            NetworkClient.log("Ошибка старта DPI-прокси: ${t.message}")
+            NetworkClient.log("Ошибка старта моста DPI: ${t.message}")
             0
         }
     }
@@ -457,7 +581,9 @@ object NothingDpiProxy {
                 val host = if (colon > 0) target.substring(0, colon).trim('[', ']') else target
                 val port = if (colon > 0) target.substring(colon + 1).toIntOrNull() ?: 443 else 443
                 val isMediaHost = host.contains("googlevideo.com", ignoreCase = true) || host.contains("ytimg.com", ignoreCase = true)
+                val isTarget = isSniTargetHost(host)
                 val upstream = connectUpstream(host, port, isMediaHost) ?: run {
+                    if (isTarget) onProxyConnectionFailure(host)
                     cOut.write("HTTP/1.1 502 Bad Gateway\r\n\r\n".toByteArray())
                     cOut.flush()
                     return
@@ -473,20 +599,29 @@ object NothingDpiProxy {
 
                     val rOut = remote.getOutputStream()
                     val rIn = remote.getInputStream()
-                    val useKotlinTlsSplit = isSniTargetHost(host) &&
-                        (activeMode == "tls_split" || activeMode == "tls_multi" || (activeMode == "native_byedpi" && NativeByeDpiEngine.activePort <= 0))
+                    val useKotlinTlsSplit = isTarget && activeMode == "native_byedpi" && NativeByeDpiEngine.activePort <= 0
                     if (useKotlinTlsSplit) {
-                        forwardFirstTlsPacketWithSplitV2(cIn, rOut, activeMode != "tls_split", isMediaHost)
+                        forwardFirstTlsPacketWithSplitV2(cIn, rOut, multi = true, isMediaHost = isMediaHost)
                     }
 
                     val pipeBufSize = if (isMediaHost) 131_072 else 65_536
-                    val tDown = pool.submit {
-                        pipeStreams(rIn, cOut, pipeBufSize)
+                    val firstByteTimeout = if (isTarget) 7_500 else 0
+                    val tDown = pool.submit<Long> {
+                        val down = pipeStreams(rIn, cOut, pipeBufSize, remote, firstByteTimeout)
                         try { client.shutdownOutput() } catch (_: Throwable) {}
+                        down
                     }
-                    pipeStreams(cIn, rOut, pipeBufSize)
+                    val bytesUp = pipeStreams(cIn, rOut, pipeBufSize, null, 0)
                     try { remote.shutdownOutput() } catch (_: Throwable) {}
-                    try { tDown.get() } catch (_: Throwable) {}
+                    val bytesDown = try { tDown.get() } catch (_: Throwable) { 0L }
+
+                    if (isTarget) {
+                        if (bytesDown > 0L) {
+                            onProxyConnectionSuccess()
+                        } else if (bytesUp > 40L) {
+                            onProxyConnectionFailure(host)
+                        }
+                    }
                 }
             } else {
                 val uri = try { URI(parts[1]) } catch (_: Throwable) { null }
@@ -505,11 +640,12 @@ object NothingDpiProxy {
                     } else headerBytes
                     rOut.write(rewritten)
                     rOut.flush()
-                    val tDown = pool.submit {
-                        pipeStreams(rIn, cOut, 65_536)
+                    val tDown = pool.submit<Long> {
+                        val down = pipeStreams(rIn, cOut, 65_536, remote, 7_500)
                         try { client.shutdownOutput() } catch (_: Throwable) {}
+                        down
                     }
-                    pipeStreams(cIn, rOut, 65_536)
+                    pipeStreams(cIn, rOut, 65_536, null, 0)
                     try { remote.shutdownOutput() } catch (_: Throwable) {}
                     try { tDown.get() } catch (_: Throwable) {}
                 }
@@ -580,18 +716,13 @@ object NothingDpiProxy {
     private fun connectUpstream(host: String, port: Int, isMediaHost: Boolean): Socket? {
         val addr = resolveHostFast(host)
         val sockBuf = if (isMediaHost) 524_288 else 262_144
-        if (isSniTargetHost(host)) {
-            val socksPort = when (activeMode) {
-                "native_byedpi" -> {
-                    var p = NativeByeDpiEngine.activePort
-                    if (p <= 0) {
-                        val ctx = appContext
-                        if (ctx != null) p = NativeByeDpiEngine.start(ctx, AppSettings.nativeDpiPreset.value)
-                    }
-                    p
+        if (isSniTargetHost(host) && activeMode == "native_byedpi") {
+            var socksPort = NativeByeDpiEngine.activePort
+            if (socksPort <= 0) {
+                val ctx = appContext
+                if (ctx != null) {
+                    socksPort = NativeByeDpiEngine.hotSwap(ctx, AppSettings.getPresetForNetwork(_networkType.value))
                 }
-                "external_byedpi" -> 1080
-                else -> 0
             }
             if (socksPort > 0) {
                 return try {
@@ -617,62 +748,6 @@ object NothingDpiProxy {
             dnsCache.remove(host)
             null
         }
-    }
-
-    private fun forwardFirstTlsPacketWithSplit(cIn: InputStream, rOut: OutputStream, multi: Boolean) {
-        val buf = ByteArray(20_480)
-        val firstRead = cIn.read(buf, 0, buf.size)
-        if (firstRead <= 0) return
-
-        if (firstRead >= 5 && buf[0].toInt() == 0x16 && buf[1].toInt() == 0x03) {
-            val verMajor = buf[1]
-            val verMinor = buf[2]
-            val recLen = ((buf[3].toInt() and 0xFF) shl 8) or (buf[4].toInt() and 0xFF)
-            if (recLen in 40..16_384) {
-                var total = firstRead
-                val need = 5 + recLen
-                while (total < need && total < buf.size) {
-                    val n = cIn.read(buf, total, minOf(need - total, buf.size - total))
-                    if (n <= 0) break
-                    total += n
-                }
-                if (total >= need) {
-                    val sniIdx = findSniOffset(buf, 5, recLen)
-                    val cutPoints = if (multi) {
-                        val p1 = 2
-                        val p2 = (sniIdx + 2).coerceIn(4, recLen - 4)
-                        val p3 = (sniIdx + 6).coerceIn(p2 + 2, recLen - 2)
-                        listOf(0, p1, p2, p3, recLen).distinct().sorted()
-                    } else {
-                        val p = (sniIdx + 3).coerceIn(2, recLen - 2)
-                        listOf(0, p, recLen)
-                    }
-                    for (i in 0 until cutPoints.size - 1) {
-                        val from = cutPoints[i]
-                        val to = cutPoints[i + 1]
-                        val chunkLen = to - from
-                        if (chunkLen <= 0) continue
-                        val hdr = byteArrayOf(
-                            0x16,
-                            verMajor,
-                            verMinor,
-                            ((chunkLen ushr 8) and 0xFF).toByte(),
-                            (chunkLen and 0xFF).toByte()
-                        )
-                        rOut.write(hdr)
-                        rOut.write(buf, 5 + from, chunkLen)
-                        rOut.flush()
-                    }
-                    if (total > need) {
-                        rOut.write(buf, need, total - need)
-                        rOut.flush()
-                    }
-                    return
-                }
-            }
-        }
-        rOut.write(buf, 0, firstRead)
-        rOut.flush()
     }
 
     private fun forwardFirstTlsPacketWithSplitV2(
@@ -707,19 +782,11 @@ object NothingDpiProxy {
                         val p3 = (sniStart + (sniLen / 2).coerceAtLeast(3)).coerceIn(p2 + 2, recLen - 3)
                         val p4 = (sniEnd - 2).coerceIn(p3 + 2, recLen - 1)
                         listOf(0, p1, p2, p3, p4, recLen).distinct().sorted()
-                    } else if (isMediaHost) {
-                        val p1 = 1
-                        val p2 = (sniStart + (sniLen / 2).coerceAtLeast(3)).coerceIn(3, recLen - 2)
-                        listOf(0, p1, p2, recLen).distinct().sorted()
                     } else {
                         val p = (sniStart + (sniLen / 2).coerceAtLeast(3)).coerceIn(2, recLen - 2)
                         listOf(0, p, recLen)
                     }
-                    val pauseMs = when {
-                        multi && isMediaHost -> 8L
-                        multi || isMediaHost -> 4L
-                        else -> 2L
-                    }
+                    val pauseMs = if (multi && isMediaHost) 8L else 4L
                     for (i in 0 until cutPoints.size - 1) {
                         val from = cutPoints[i]
                         val to = cutPoints[i + 1]
@@ -822,19 +889,34 @@ object NothingDpiProxy {
         return null
     }
 
-    private fun pipeStreams(ins: InputStream, outs: OutputStream, bufSize: Int) {
+    private fun pipeStreams(
+        ins: InputStream,
+        outs: OutputStream,
+        bufSize: Int,
+        timeoutSocket: Socket?,
+        firstByteTimeoutMs: Int
+    ): Long {
         val buf = ByteArray(bufSize)
+        var total = 0L
+        if (timeoutSocket != null && firstByteTimeoutMs > 0) {
+            try { timeoutSocket.soTimeout = firstByteTimeoutMs } catch (_: Throwable) {}
+        }
         try {
             while (true) {
                 val n = ins.read(buf)
                 if (n <= 0) break
+                if (total == 0L && timeoutSocket != null && firstByteTimeoutMs > 0) {
+                    try { timeoutSocket.soTimeout = 35_000 } catch (_: Throwable) {}
+                }
                 outs.write(buf, 0, n)
+                total += n
                 if (ins.available() == 0) {
                     outs.flush()
                 }
             }
         } catch (_: Throwable) {
         }
+        return total
     }
 
     suspend fun testYouTubeConnection(): String = withContext(Dispatchers.IO) {
@@ -850,9 +932,10 @@ object NothingDpiProxy {
                 val ms = System.currentTimeMillis() - start
                 if (resp.code in 200..399) {
                     val tag = when {
-                        _isVpnActive.value && autoVpnEnabled -> "через VPN"
-                        activeMode == "native_byedpi" && NativeByeDpiEngine.activePort > 0 -> "ByeDPI: ${NativeByeDpiEngine.findPreset(AppSettings.nativeDpiPreset.value).title}"
-                        else -> AppSettings.dpiModeLabel(activeMode)
+                        _isVpnActive.value -> "через VPN"
+                        activeMode == "native_byedpi" && NativeByeDpiEngine.activePort > 0 ->
+                            "${networkLabel(_networkType.value)} • ${NativeByeDpiEngine.activePresetTitle.value}"
+                        else -> networkLabel(_networkType.value)
                     }
                     val vStart = System.currentTimeMillis()
                     val videoStatus = try {

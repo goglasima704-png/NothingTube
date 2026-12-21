@@ -54,59 +54,21 @@ import com.nothingtube.app.data.NothingDpiProxy
 import com.nothingtube.app.ui.theme.NothingColors
 import kotlinx.coroutines.launch
 
-private data class DpiModeOption(
-    val id: String,
-    val title: String,
-    val subtitle: String
-)
-
-private val mainDpiOptions = listOf(
-    DpiModeOption(
-        "native_byedpi",
-        "Без VPN • Авто-обход (ByeDPI)",
-        "Встроена стратегия 13/13 — работает сразу, при VPN сама уходит на паузу"
-    ),
-    DpiModeOption(
-        "off",
-        "Только через VPN / Выкл",
-        "Встроенный обход отключён — обычный режим с твоим VPN или напрямую"
-    )
-)
-
-private val extraDpiOptions = listOf(
-    DpiModeOption(
-        "external_byedpi",
-        "Мост к внешнему ByeDPI (:1080)",
-        "Если запущено отдельное приложение ByeByeDPI в режиме Proxy"
-    ),
-    DpiModeOption(
-        "tls_multi",
-        "Multi-Record (Kotlin)",
-        "Запасной режим нарезки TLS-записей без нативного движка"
-    ),
-    DpiModeOption(
-        "tls_split",
-        "TLS Split (Kotlin)",
-        "Лёгкая нарезка TLS-записи"
-    )
-)
-
 @Composable
 fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val dpiMode by AppSettings.dpiBypassMode.collectAsState()
-    val autoVpn by AppSettings.dpiAutoVpn.collectAsState()
-    val nativePresetId by AppSettings.nativeDpiPreset.collectAsState()
-    val savedCustomArgs by AppSettings.nativeDpiCustomArgs.collectAsState()
-    var customArgsInput by remember(savedCustomArgs) { mutableStateOf(savedCustomArgs) }
-    var showCustomInput by remember { mutableStateOf(nativePresetId == "custom") }
-    var showAdvanced by remember { mutableStateOf(dpiMode !in listOf("off", "native_byedpi")) }
+    val autopilotOn = dpiMode != "off"
+    val wifiPresetId by AppSettings.nativeDpiPresetWifi.collectAsState()
+    val mobilePresetId by AppSettings.nativeDpiPresetMobile.collectAsState()
     val vpnActive by NothingDpiProxy.isVpnActive.collectAsState()
+    val netType by NothingDpiProxy.networkType.collectAsState()
     val effMode by NothingDpiProxy.effectiveMode.collectAsState()
-    val nativeReady = remember { NativeByeDpiEngine.isBinaryAvailable(context) }
+    val isHealing by NativeByeDpiEngine.isHealing.collectAsState()
+    val healStatus by NativeByeDpiEngine.healStatusText.collectAsState()
+    val activeTitle by NativeByeDpiEngine.activePresetTitle.collectAsState()
     val scope = rememberCoroutineScope()
     var testing by remember { mutableStateOf(false) }
-    var autoPicking by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
@@ -147,7 +109,7 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
                             Text(
-                                text = "СЕТЬ И ОБХОД DPI",
+                                text = "АВТОПИЛОТ СЕТИ",
                                 color = NothingColors.White,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
@@ -189,31 +151,36 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                         .background(NothingColors.SurfaceElevated)
                         .border(
                             1.dp,
-                            if (autoVpn) Color(0xFF30D158).copy(alpha = 0.55f) else NothingColors.Border,
+                            if (autopilotOn) Color(0xFF30D158).copy(alpha = 0.55f) else NothingColors.Border,
                             RoundedCornerShape(16.dp)
                         )
-                        .padding(horizontal = 13.dp, vertical = 10.dp)
+                        .padding(horizontal = 13.dp, vertical = 11.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                         Text(
-                            text = "Автоопределение VPN",
+                            text = "Авто-обход без VPN",
                             color = NothingColors.White,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp
                         )
+                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = if (vpnActive) {
-                                "Сейчас VPN включён — DPI автоматически выключен"
+                                "Внешний VPN активен — автопилот на паузе и не мешает VPN"
                             } else {
-                                "Сейчас без VPN — DPI включается сам"
+                                "Сам подбирает профиль отдельно для Wi-Fi и 4G/5G и чинит связь на лету"
                             },
                             color = NothingColors.TextSecondary,
-                            fontSize = 11.sp
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp
                         )
                     }
                     Switch(
-                        checked = autoVpn,
-                        onCheckedChange = { AppSettings.setDpiAutoVpn(it) },
+                        checked = autopilotOn,
+                        onCheckedChange = {
+                            AppSettings.setDpiBypassMode(if (it) "native_byedpi" else "off")
+                            testResult = null
+                        },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
                             checkedTrackColor = Color(0xFF30D158),
@@ -224,273 +191,48 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                     )
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    mainDpiOptions.forEach { opt ->
-                        val selected = dpiMode == opt.id
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (selected) NothingColors.Red.copy(alpha = 0.14f) else NothingColors.SurfaceElevated)
-                                .border(
-                                    if (selected) 1.5.dp else 1.dp,
-                                    if (selected) NothingColors.Red else NothingColors.Border,
-                                    RoundedCornerShape(14.dp)
-                                )
-                                .clickable {
-                                    AppSettings.setDpiBypassMode(opt.id)
-                                    testResult = null
-                                }
-                                .padding(horizontal = 12.dp, vertical = 11.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(if (selected) NothingColors.Red else NothingColors.Border)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = opt.title,
-                                    color = NothingColors.White,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 12.sp
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = opt.subtitle,
-                                    color = NothingColors.TextSecondary,
-                                    fontSize = 10.sp,
-                                    lineHeight = 14.sp
-                                )
-                            }
-                        }
-                    }
-                }
-
                 Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(NothingColors.SurfaceElevated)
-                        .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
-                        .clickable { showAdvanced = !showAdvanced }
-                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                        .border(1.dp, NothingColors.Border, RoundedCornerShape(14.dp))
+                        .padding(12.dp)
                 ) {
+                    val currentNetLabel = if (vpnActive) "VPN" else NothingDpiProxy.networkLabel(netType)
+                    val wifiName = NativeByeDpiEngine.findPreset(wifiPresetId).title
+                    val mobileName = NativeByeDpiEngine.findPreset(mobilePresetId).title
                     Text(
-                        text = "ДОПОЛНИТЕЛЬНО (СТРАТЕГИИ И МОСТ)",
-                        color = NothingColors.TextSecondary,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 9.sp
-                    )
-                    Text(
-                        text = if (showAdvanced) "СКРЫТЬ" else "ОТКРЫТЬ",
+                        text = "АКТИВНЫЕ ПРОФИЛИ • СЕЙЧАС: $currentNetLabel",
                         color = NothingColors.Red,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 9.sp
+                        fontSize = 9.sp,
+                        letterSpacing = 1.sp
+                    )
+                    Text(
+                        text = "Wi-Fi: $wifiName • 4G/5G: $mobileName",
+                        color = NothingColors.White,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp
+                    )
+                    Text(
+                        text = when {
+                            isHealing -> healStatus ?: "Фоновый подбор лучшей стратегии..."
+                            vpnActive -> "Трафик идёт напрямую через твой VPN"
+                            autopilotOn -> "Работает: $activeTitle (горячая замена без обрыва видео)"
+                            else -> "Обход выключен — прямое подключение"
+                        },
+                        color = if (isHealing) Color(0xFFFFB300) else NothingColors.TextSecondary,
+                        fontSize = 10.sp,
+                        lineHeight = 14.sp
                     )
                 }
 
-                if (showAdvanced) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    val curPreset = NativeByeDpiEngine.findPreset(nativePresetId)
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(NothingColors.SurfaceElevated)
-                            .border(
-                                1.dp,
-                                if (nativeReady) Color(0xFF30D158).copy(alpha = 0.45f) else NothingColors.Red.copy(alpha = 0.6f),
-                                RoundedCornerShape(14.dp)
-                            )
-                            .padding(12.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                Text(
-                                    text = "СТРАТЕГИЯ BYEDPI",
-                                    color = NothingColors.White,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 10.sp
-                                )
-                                Text(
-                                    text = if (nativeReady) curPreset.desc else "Ядро libbyedpi.so не найдено в APK",
-                                    color = if (nativeReady) NothingColors.TextSecondary else NothingColors.Red,
-                                    fontSize = 10.sp,
-                                    lineHeight = 14.sp
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(if (!autoPicking && !testing) Color(0xFF30D158) else NothingColors.Surface)
-                                    .clickable(enabled = !autoPicking && !testing) {
-                                        autoPicking = true
-                                        testResult = "Проверка стратегий..."
-                                        scope.launch {
-                                            val res = NativeByeDpiEngine.autoPickBestPreset(context) { stepText ->
-                                                testResult = stepText
-                                            }
-                                            testResult = res.summary
-                                            autoPicking = false
-                                        }
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Text(
-                                    text = if (autoPicking) "ПОИСК..." else "ПОДБОР",
-                                    color = Color.Black,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 9.sp
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(9.dp))
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                        ) {
-                            NativeByeDpiEngine.presets.forEach { preset ->
-                                val sel = dpiMode == "native_byedpi" && preset.id == nativePresetId
-                                Box(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(if (sel) NothingColors.Red else NothingColors.Surface)
-                                        .border(1.dp, if (sel) NothingColors.Red else NothingColors.Border, CircleShape)
-                                        .clickable(enabled = !autoPicking) {
-                                            showCustomInput = false
-                                            AppSettings.setNativeDpiPreset(preset.id)
-                                            if (dpiMode != "native_byedpi") AppSettings.setDpiBypassMode("native_byedpi")
-                                            testResult = null
-                                        }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                                ) {
-                                    Text(
-                                        text = preset.title,
-                                        color = Color.White,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 9.sp
-                                    )
-                                }
-                            }
-                            val customSel = nativePresetId == "custom" || showCustomInput
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(if (customSel) NothingColors.Red else NothingColors.Surface)
-                                    .border(1.dp, if (customSel) NothingColors.Red else NothingColors.Border, CircleShape)
-                                    .clickable(enabled = !autoPicking) {
-                                        showCustomInput = !showCustomInput
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Text(
-                                    text = "Своя...",
-                                    color = Color.White,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 9.sp
-                                )
-                            }
-                        }
-                        if (showCustomInput) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                androidx.compose.material3.OutlinedTextField(
-                                    value = customArgsInput,
-                                    onValueChange = { customArgsInput = it },
-                                    placeholder = { Text("-r5+s -s25+s -a1 -At,r,s,c ...", color = NothingColors.TextMuted, fontSize = 11.sp) },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(10.dp),
-                                    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                                        focusedContainerColor = NothingColors.Surface,
-                                        unfocusedContainerColor = NothingColors.Surface,
-                                        focusedBorderColor = NothingColors.Red,
-                                        unfocusedBorderColor = NothingColors.Border,
-                                        focusedTextColor = NothingColors.White,
-                                        unfocusedTextColor = NothingColors.White,
-                                        cursorColor = NothingColors.Red
-                                    ),
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(NothingColors.Red)
-                                        .clickable(enabled = customArgsInput.isNotBlank()) {
-                                            AppSettings.setNativeDpiCustomArgs(customArgsInput)
-                                            if (dpiMode != "native_byedpi") AppSettings.setDpiBypassMode("native_byedpi")
-                                            testResult = null
-                                        }
-                                        .padding(horizontal = 10.dp, vertical = 14.dp)
-                                ) {
-                                    Text("OK", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
-                                }
-                            }
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        extraDpiOptions.forEach { opt ->
-                            val selected = dpiMode == opt.id
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (selected) NothingColors.Red.copy(alpha = 0.14f) else NothingColors.SurfaceElevated)
-                                    .border(
-                                        if (selected) 1.5.dp else 1.dp,
-                                        if (selected) NothingColors.Red else NothingColors.Border,
-                                        RoundedCornerShape(12.dp)
-                                    )
-                                    .clickable {
-                                        AppSettings.setDpiBypassMode(opt.id)
-                                        testResult = null
-                                    }
-                                    .padding(horizontal = 11.dp, vertical = 8.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(if (selected) NothingColors.Red else NothingColors.Border)
-                                )
-                                Spacer(modifier = Modifier.width(9.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(opt.title, color = NothingColors.White, fontWeight = FontWeight.SemiBold, fontSize = 11.sp)
-                                    Text(opt.subtitle, color = NothingColors.TextSecondary, fontSize = 9.sp, lineHeight = 13.sp)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -500,57 +242,87 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                         .clip(RoundedCornerShape(14.dp))
                         .background(NothingColors.SurfaceElevated)
                         .border(1.dp, NothingColors.Border, RoundedCornerShape(14.dp))
-                        .clickable(enabled = !testing && !autoPicking) {
-                            testing = true
-                            testResult = null
-                            scope.launch {
-                                testResult = NothingDpiProxy.testYouTubeConnection()
-                                testing = false
-                            }
-                        }
                         .padding(horizontal = 12.dp, vertical = 10.dp)
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                         Text(
-                            text = "ПРОВЕРКА ДОСТУПА К YOUTUBE",
+                            text = "СОСТОЯНИЕ СВЯЗИ",
                             color = NothingColors.White,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
                             fontSize = 10.sp
                         )
-                        val tr = testResult
+                        val tr = if (isHealing) healStatus else testResult
                         Text(
-                            text = tr ?: "Нажми, чтобы проверить пинг и режим",
+                            text = tr ?: "Всё переключается само при смене сети",
                             color = when {
+                                isHealing -> Color(0xFFFFB300)
                                 tr == null -> NothingColors.TextSecondary
                                 tr.startsWith("YouTube") && tr.contains("Видео OK") -> Color(0xFF30D158)
-                                tr.startsWith("YouTube доступен") -> Color(0xFF30D158)
                                 tr.startsWith("YouTube") -> Color(0xFFFFB300)
                                 else -> NothingColors.Red
                             },
                             fontSize = 11.sp
                         )
                     }
-                    if (testing) {
+                    if (testing || isHealing) {
                         CircularProgressIndicator(
                             color = NothingColors.Red,
                             strokeWidth = 2.dp,
                             modifier = Modifier.size(18.dp)
                         )
                     } else {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(NothingColors.Red)
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
-                        ) {
-                            Text(
-                                text = "ТЕСТ",
-                                color = Color.White,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 10.sp
-                            )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (autopilotOn && !vpnActive) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(NothingColors.Surface)
+                                        .border(1.dp, NothingColors.Border, CircleShape)
+                                        .clickable {
+                                            testResult = null
+                                            scope.launch {
+                                                val res = NativeByeDpiEngine.autoPickBestPreset(
+                                                    context = context,
+                                                    netType = netType,
+                                                    excludePresetId = NativeByeDpiEngine.activePresetId
+                                                )
+                                                testResult = res.summary
+                                            }
+                                        }
+                                        .padding(horizontal = 9.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = "ОБНОВИТЬ",
+                                        color = NothingColors.White,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 9.sp
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(NothingColors.Red)
+                                    .clickable {
+                                        testing = true
+                                        testResult = null
+                                        scope.launch {
+                                            testResult = NothingDpiProxy.testYouTubeConnection()
+                                            testing = false
+                                        }
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    text = "ТЕСТ",
+                                    color = Color.White,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 9.sp
+                                )
+                            }
                         }
                     }
                 }
