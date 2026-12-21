@@ -1,0 +1,730 @@
+package com.nothingtube.app.ui.player
+
+import android.content.Intent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.nothingtube.app.data.CommentItem
+import com.nothingtube.app.data.GoogleSyncApi
+import com.nothingtube.app.data.StreamDetails
+import com.nothingtube.app.data.UserLibraryManager
+import com.nothingtube.app.data.VideoCardItem
+import com.nothingtube.app.data.VideoRuMeta
+import com.nothingtube.app.data.VideoVotes
+import com.nothingtube.app.data.WatchHistoryManager
+import com.nothingtube.app.data.WatchPartyManager
+import com.nothingtube.app.data.YouTubeInteractionsApi
+import com.nothingtube.app.data.parseChaptersFromDescription
+import com.nothingtube.app.ui.components.NothingSkeletonCard
+import com.nothingtube.app.ui.components.NothingWatchedVideoCard
+import com.nothingtube.app.ui.components.YouTubeAvatar
+import com.nothingtube.app.ui.theme.NothingColors
+import kotlinx.coroutines.launch
+
+internal data class PortraitFeedUiData(
+    val isLocalFile: Boolean,
+    val isLoggedIn: Boolean,
+    val hasBottomNav: Boolean,
+    val initialVideo: VideoCardItem,
+    val videoId: String?,
+    val videoReactionKey: String,
+    val videoReaction: Int,
+    val directDetails: StreamDetails?,
+    val fetchedVotes: VideoVotes,
+    val ruMeta: VideoRuMeta?,
+    val resolvedTitle: String,
+    val resolvedChannel: String,
+    val resolvedDescription: String,
+    val resolvedChannelUrl: String?,
+    val descriptionExpanded: Boolean,
+    val downloadBanner: String?,
+    val comments: List<CommentItem>,
+    val commentsTotalCount: Int,
+    val commentsDisabled: Boolean,
+    val commentsLoading: Boolean,
+    val relatedItems: List<VideoCardItem>,
+    val relatedLoading: Boolean,
+    val relatedLoadingMore: Boolean
+)
+
+internal data class PortraitFeedActions(
+    val onToggleDescription: () -> Unit,
+    val onOpenChannel: (String?, String, String?) -> Unit,
+    val onDownloadBanner: (String) -> Unit,
+    val onOpenWatchParty: () -> Unit,
+    val onOpenDownload: () -> Unit,
+    val onReloadStream: () -> Unit,
+    val onOpenComments: () -> Unit,
+    val onSelectRelated: (VideoCardItem) -> Unit
+)
+
+@Composable
+internal fun PlayerPortraitFeedSection(
+    listState: LazyListState,
+    data: PortraitFeedUiData,
+    actions: PortraitFeedActions
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val watchHistory by WatchHistoryManager.history.collectAsState()
+    val subscriptions by WatchHistoryManager.subscriptions.collectAsState()
+    val watchLaterList by UserLibraryManager.watchLater.collectAsState()
+    val watchPartyState by WatchPartyManager.state.collectAsState()
+    val progressMap = remember(watchHistory) { WatchHistoryManager.buildProgressMap(watchHistory) }
+
+    LazyColumn(
+        state = listState,
+        contentPadding = PaddingValues(
+            start = 14.dp,
+            end = 14.dp,
+            top = 14.dp,
+            bottom = if (data.hasBottomNav) 104.dp else 14.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        item {
+            val baseLikeCount = data.directDetails?.likeCount?.takeIf { it >= 0L } ?: data.fetchedVotes.likes
+            val displayedLikeCount = if (baseLikeCount >= 0L) {
+                (baseLikeCount + if (data.videoReaction == 1) 1L else 0L).coerceAtLeast(0L)
+            } else -1L
+            val displayedDislikeCount = if (data.fetchedVotes.dislikes >= 0L) {
+                (data.fetchedVotes.dislikes + if (data.videoReaction == -1) 1L else 0L).coerceAtLeast(0L)
+            } else -1L
+            val likeLabel = when {
+                displayedLikeCount > 0L -> YouTubeInteractionsApi.formatShortCount(displayedLikeCount)
+                else -> "Нравится"
+            }
+            val dislikeLabel = when {
+                displayedDislikeCount > 0L -> YouTubeInteractionsApi.formatShortCount(displayedDislikeCount)
+                displayedDislikeCount == 0L -> "0"
+                else -> ""
+            }
+            val descViewsStr = when {
+                (data.ruMeta?.viewCount ?: -1L) >= 0L -> YouTubeInteractionsApi.formatShortCount(data.ruMeta!!.viewCount)
+                data.initialVideo.viewCount >= 0L -> YouTubeInteractionsApi.formatShortCount(data.initialVideo.viewCount)
+                else -> data.initialVideo.metaText.substringBefore(" • ").ifBlank { "—" }
+            }
+            val descDateStr = data.ruMeta?.uploadDate?.takeIf { it.isNotBlank() }
+                ?: data.initialVideo.metaText.substringAfter(" • ", "").ifBlank { "—" }
+            val resolvedAvatar = data.directDetails?.avatarUrl ?: data.initialVideo.avatarUrl
+
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = data.resolvedDescription.isNotBlank(), onClick = actions.onToggleDescription)
+                ) {
+                    Text(
+                        text = data.resolvedTitle,
+                        color = NothingColors.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                        lineHeight = 23.sp,
+                        maxLines = if (data.descriptionExpanded) 4 else 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(5.dp))
+                    val ytMetaLine = buildString {
+                        if (descViewsStr != "—") {
+                            if (descViewsStr.contains("просм", ignoreCase = true)) {
+                                append(descViewsStr)
+                            } else {
+                                append("$descViewsStr просм.")
+                            }
+                        }
+                        if (descDateStr != "—") {
+                            if (isNotEmpty()) append("  •  ")
+                            append(descDateStr)
+                        }
+                        if (data.resolvedDescription.isNotBlank()) {
+                            if (isNotEmpty()) append("  ")
+                            append(if (data.descriptionExpanded) "Свернуть" else "...ещё")
+                        }
+                    }
+                    if (ytMetaLine.isNotBlank()) {
+                        Text(
+                            text = ytMetaLine,
+                            color = NothingColors.TextSecondary,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(enabled = !data.isLocalFile) {
+                                actions.onOpenChannel(data.resolvedChannelUrl, data.resolvedChannel, resolvedAvatar)
+                            }
+                            .padding(vertical = 2.dp)
+                    ) {
+                        YouTubeAvatar(
+                            name = data.resolvedChannel,
+                            avatarUrl = resolvedAvatar,
+                            size = 36.dp,
+                            fontSize = 15.sp
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = data.resolvedChannel,
+                            color = NothingColors.White,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (!data.isLocalFile) {
+                        val isSubNow = remember(subscriptions, data.resolvedChannelUrl, data.resolvedChannel) {
+                            WatchHistoryManager.isSubscribed(data.resolvedChannelUrl, data.resolvedChannel)
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (isSubNow) NothingColors.SurfaceElevated else NothingColors.White)
+                                .border(
+                                    1.dp,
+                                    if (isSubNow) NothingColors.Border else NothingColors.White,
+                                    CircleShape
+                                )
+                                .clickable {
+                                    val nowSub = WatchHistoryManager.toggleSubscription(
+                                        channelUrl = data.resolvedChannelUrl,
+                                        channelName = data.resolvedChannel,
+                                        avatarUrl = resolvedAvatar
+                                    )
+                                    if (data.isLoggedIn) {
+                                        scope.launch { GoogleSyncApi.sendSubscriptionAction(data.resolvedChannelUrl, nowSub) }
+                                    }
+                                }
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = if (isSubNow) "Вы подписаны" else "Подписаться",
+                                color = if (isSubNow) NothingColors.White else NothingColors.Black,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (!data.isLocalFile) {
+                        item {
+                            VideoLikeDislikePill(
+                                likeLabel = likeLabel,
+                                dislikeLabel = dislikeLabel,
+                                likesCount = displayedLikeCount,
+                                dislikesCount = displayedDislikeCount,
+                                videoReaction = data.videoReaction,
+                                onLike = {
+                                    val next = if (data.videoReaction == 1) 0 else 1
+                                    WatchHistoryManager.setVideoReaction(data.videoReactionKey, next)
+                                    UserLibraryManager.setLikedVideo(
+                                        data.initialVideo.copy(
+                                            title = data.resolvedTitle,
+                                            channel = data.resolvedChannel,
+                                            avatarUrl = resolvedAvatar,
+                                            channelUrl = data.resolvedChannelUrl
+                                        ),
+                                        next == 1
+                                    )
+                                    if (!data.videoId.isNullOrBlank()) {
+                                        scope.launch { YouTubeInteractionsApi.sendVideoReaction(data.videoId, next) }
+                                    }
+                                },
+                                onDislike = {
+                                    val next = if (data.videoReaction == -1) 0 else -1
+                                    WatchHistoryManager.setVideoReaction(data.videoReactionKey, next)
+                                    if (next == -1) {
+                                        UserLibraryManager.setLikedVideo(data.initialVideo, false)
+                                    }
+                                    if (!data.videoId.isNullOrBlank()) {
+                                        scope.launch { YouTubeInteractionsApi.sendVideoReaction(data.videoId, next) }
+                                    }
+                                }
+                            )
+                        }
+                        item {
+                            val inWatchLater = remember(watchLaterList, data.initialVideo.url) {
+                                UserLibraryManager.isInWatchLater(data.initialVideo.url)
+                            }
+                            ActionChip(
+                                icon = if (inWatchLater) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                label = if (inWatchLater) "В СПИСКЕ" else "ПОЗЖЕ",
+                                accent = inWatchLater,
+                                onClick = {
+                                    val added = UserLibraryManager.toggleWatchLater(
+                                        data.initialVideo.copy(
+                                            title = data.resolvedTitle,
+                                            channel = data.resolvedChannel,
+                                            avatarUrl = resolvedAvatar,
+                                            channelUrl = data.resolvedChannelUrl
+                                        )
+                                    )
+                                    actions.onDownloadBanner(if (added) "Добавлено в «Смотреть позже»" else "Удалено из «Смотреть позже»")
+                                }
+                            )
+                        }
+                        item {
+                            ActionChip(
+                                icon = Icons.Rounded.Share,
+                                label = "ПОДЕЛИТЬСЯ",
+                                accent = false,
+                                onClick = {
+                                    try {
+                                        val shareUrl = data.videoId?.let { "https://youtu.be/$it" } ?: data.initialVideo.url
+                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_TEXT, shareUrl)
+                                        }
+                                        context.startActivity(Intent.createChooser(shareIntent, "Поделиться видео"))
+                                    } catch (_: Throwable) {
+                                    }
+                                }
+                            )
+                        }
+                        item {
+                            ActionChip(
+                                icon = Icons.Rounded.Groups,
+                                label = if (watchPartyState.isActive) "ВМЕСТЕ (${watchPartyState.memberCount})" else "ВМЕСТЕ",
+                                accent = watchPartyState.isActive,
+                                onClick = actions.onOpenWatchParty
+                            )
+                        }
+                        item {
+                            ActionChip(
+                                icon = Icons.Rounded.Download,
+                                label = "СКАЧАТЬ",
+                                accent = false,
+                                onClick = actions.onOpenDownload
+                            )
+                        }
+                        item {
+                            ActionChip(
+                                icon = Icons.Rounded.Refresh,
+                                label = "ОБНОВИТЬ",
+                                accent = false,
+                                onClick = actions.onReloadStream
+                            )
+                        }
+                    }
+                }
+
+                if (data.downloadBanner != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = data.downloadBanner,
+                        color = NothingColors.Red,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp
+                    )
+                }
+            }
+        }
+
+        if (!data.isLocalFile) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = NothingColors.Surface,
+                    border = BorderStroke(1.dp, NothingColors.Border),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = actions.onOpenComments)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ChatBubbleOutline,
+                                    contentDescription = null,
+                                    tint = NothingColors.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                val countLabel = when {
+                                    data.commentsTotalCount > 0 -> "КОММЕНТАРИИ  •  ${YouTubeInteractionsApi.formatShortCount(data.commentsTotalCount.toLong())}"
+                                    data.comments.isNotEmpty() -> "КОММЕНТАРИИ  •  ${data.comments.size}+"
+                                    else -> "КОММЕНТАРИИ"
+                                }
+                                Text(
+                                    text = countLabel,
+                                    color = NothingColors.White,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    letterSpacing = 1.2.sp
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = "Открыть комментарии",
+                                tint = NothingColors.TextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        when {
+                            data.commentsDisabled -> {
+                                Text(
+                                    text = "Комментарии отключены автором",
+                                    color = NothingColors.TextMuted,
+                                    fontSize = 12.sp
+                                )
+                            }
+                            data.commentsLoading && data.comments.isEmpty() -> {
+                                Text(
+                                    text = "Загрузка комментариев...",
+                                    color = NothingColors.TextMuted,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            data.comments.isNotEmpty() -> {
+                                val first = data.comments.first()
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    YouTubeAvatar(
+                                        name = first.author,
+                                        avatarUrl = first.avatarUrl,
+                                        size = 24.dp,
+                                        fontSize = 11.sp
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = first.text,
+                                        color = NothingColors.TextSecondary,
+                                        fontSize = 12.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                            else -> {
+                                Text(
+                                    text = "Нажми, чтобы открыть комментарии",
+                                    color = NothingColors.TextMuted,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Text(
+                    text = "ДАЛЕЕ",
+                    color = NothingColors.TextSecondary,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp,
+                    letterSpacing = 2.sp,
+                    modifier = Modifier.padding(top = 4.dp, start = 4.dp)
+                )
+            }
+
+            if (data.relatedLoading && data.relatedItems.isEmpty()) {
+                items(3) { NothingSkeletonCard() }
+            } else {
+                items(data.relatedItems, key = { it.id }) { rel ->
+                    val relKey = WatchHistoryManager.canonicalKey(rel.url)
+                    NothingWatchedVideoCard(
+                        title = rel.title,
+                        channel = rel.channel,
+                        meta = rel.metaText,
+                        duration = rel.durationText,
+                        thumbnailUrl = rel.thumbnailUrl,
+                        avatarUrl = rel.avatarUrl,
+                        isLive = rel.isLive,
+                        watchProgress = progressMap[relKey] ?: 0f,
+                        videoUrl = rel.url,
+                        onClick = { actions.onSelectRelated(rel) }
+                    )
+                }
+                if (data.relatedLoadingMore) {
+                    item { NothingSkeletonCard() }
+                }
+            }
+        }
+    }
+}
+
+internal data class SecondaryModalsState(
+    val isFullscreen: Boolean,
+    val compactMini: Boolean,
+    val isInPipMode: Boolean,
+    val showWatchPartySheet: Boolean,
+    val showChaptersSheet: Boolean,
+    val descriptionExpanded: Boolean,
+    val showCommentsSheet: Boolean,
+    val isRoadMode: Boolean,
+    val initialVideo: VideoCardItem,
+    val latestHistoryVideo: VideoCardItem,
+    val directDetails: StreamDetails?,
+    val fetchedVotes: VideoVotes,
+    val ruMeta: VideoRuMeta?,
+    val videoReaction: Int,
+    val resolvedTitle: String,
+    val resolvedChannel: String,
+    val resolvedDescription: String,
+    val resolvedChannelUrl: String?,
+    val curSec: Float,
+    val durSec: Float,
+    val currentlyPlaying: Boolean,
+    val isBufferingNow: Boolean,
+    val isVideoReady: Boolean,
+    val playbackRate: Float,
+    val sleepMinutes: Int,
+    val canGoPrevious: Boolean,
+    val canGoNext: Boolean,
+    val comments: List<CommentItem>,
+    val commentsTotalCount: Int,
+    val commentsDisabled: Boolean,
+    val commentsLoading: Boolean,
+    val commentsLoadingMore: Boolean,
+    val hasMoreComments: Boolean,
+    val commentsError: String?
+)
+
+internal data class SecondaryModalsActions(
+    val onDismissWatchParty: () -> Unit,
+    val onDismissChapters: () -> Unit,
+    val onDismissDescription: () -> Unit,
+    val onDismissComments: () -> Unit,
+    val onExitRoadMode: () -> Unit,
+    val onSeekTo: (Float) -> Unit,
+    val onSeekBy: (Float) -> Unit,
+    val onTogglePlay: () -> Unit,
+    val onPrevious: () -> Unit,
+    val onNext: () -> Unit,
+    val onCycleSpeed: () -> Unit,
+    val onCycleSleepTimer: () -> Unit,
+    val onOpenChannel: (String?, String, String?) -> Unit,
+    val onSelectVideo: (VideoCardItem) -> Unit,
+    val onLoadMoreComments: () -> Unit,
+    val onRetryComments: () -> Unit
+)
+
+@Composable
+internal fun PlayerSecondaryModalsHost(
+    state: SecondaryModalsState,
+    actions: SecondaryModalsActions
+) {
+    val allCommentReactions by WatchHistoryManager.commentReactions.collectAsState()
+
+    if (state.showWatchPartySheet && !state.compactMini && !state.isInPipMode) {
+        WatchPartyDialog(
+            currentVideo = state.latestHistoryVideo,
+            currentSec = state.curSec,
+            isPlaying = state.currentlyPlaying,
+            playbackRate = state.playbackRate,
+            onOpenRoomVideo = { nextCard, _ -> actions.onSelectVideo(nextCard) },
+            onDismiss = actions.onDismissWatchParty
+        )
+    }
+
+    AnimatedVisibility(
+        visible = state.showChaptersSheet && !state.compactMini && !state.isInPipMode,
+        enter = slideInVertically(initialOffsetY = { it / 3 }, animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(180)),
+        exit = slideOutVertically(targetOffsetY = { it / 3 }, animationSpec = tween(200)) + fadeOut(tween(150)),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        val sheetChapters = remember(state.resolvedDescription, state.durSec) {
+            parseChaptersFromDescription(state.resolvedDescription, state.durSec)
+        }
+        ChaptersSheetOverlay(
+            chapters = sheetChapters,
+            currentSec = state.curSec,
+            isFullscreen = state.isFullscreen,
+            onSelectChapter = { ch ->
+                actions.onDismissChapters()
+                actions.onSeekTo(ch.startSec)
+            },
+            onDismiss = actions.onDismissChapters
+        )
+    }
+
+    AnimatedVisibility(
+        visible = state.descriptionExpanded && !state.isFullscreen && !state.compactMini && !state.isInPipMode,
+        enter = slideInVertically(initialOffsetY = { it / 3 }, animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(180)),
+        exit = slideOutVertically(targetOffsetY = { it / 3 }, animationSpec = tween(200)) + fadeOut(tween(150)),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        val baseL = state.directDetails?.likeCount?.takeIf { it >= 0L } ?: state.fetchedVotes.likes
+        val dispL = if (baseL >= 0L) (baseL + if (state.videoReaction == 1) 1L else 0L).coerceAtLeast(0L) else -1L
+        val likesStr = if (dispL > 0L) YouTubeInteractionsApi.formatShortCount(dispL) else "—"
+        val viewsStr = when {
+            (state.ruMeta?.viewCount ?: -1L) >= 0L -> YouTubeInteractionsApi.formatShortCount(state.ruMeta!!.viewCount)
+            state.initialVideo.viewCount >= 0L -> YouTubeInteractionsApi.formatShortCount(state.initialVideo.viewCount)
+            else -> state.initialVideo.metaText.substringBefore(" • ").ifBlank { "—" }
+        }
+        val dateStr = state.ruMeta?.uploadDate?.takeIf { it.isNotBlank() }
+            ?: state.initialVideo.metaText.substringAfter(" • ", "").ifBlank { "—" }
+        val avatar = state.directDetails?.avatarUrl ?: state.initialVideo.avatarUrl
+        VideoDescriptionSheet(
+            title = state.resolvedTitle,
+            channelName = state.resolvedChannel,
+            avatarUrl = avatar,
+            description = state.resolvedDescription,
+            likesText = likesStr,
+            viewsText = viewsStr,
+            dateText = dateStr,
+            onOpenChannel = {
+                actions.onDismissDescription()
+                actions.onOpenChannel(state.resolvedChannelUrl, state.resolvedChannel, avatar)
+            },
+            onSeekTimestamp = actions.onSeekTo,
+            onDismiss = actions.onDismissDescription
+        )
+    }
+
+    AnimatedVisibility(
+        visible = state.showCommentsSheet && !state.compactMini && !state.isInPipMode,
+        enter = slideInVertically(initialOffsetY = { it / 3 }, animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(180)),
+        exit = slideOutVertically(targetOffsetY = { it / 3 }, animationSpec = tween(200)) + fadeOut(tween(160)),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        YouTubeCommentsSheet(
+            isFullscreen = state.isFullscreen,
+            belowVideoPortrait = true,
+            videoAuthorAvatarUrl = state.directDetails?.avatarUrl ?: state.initialVideo.avatarUrl,
+            videoAuthorName = state.resolvedChannel,
+            videoUrl = state.initialVideo.url,
+            comments = state.comments,
+            totalCount = state.commentsTotalCount,
+            isDisabled = state.commentsDisabled,
+            isLoading = state.commentsLoading,
+            isLoadingMore = state.commentsLoadingMore,
+            hasMore = state.hasMoreComments,
+            errorText = state.commentsError,
+            commentReactions = allCommentReactions,
+            onReactComment = { cid, reaction ->
+                WatchHistoryManager.setCommentReaction(cid, reaction)
+            },
+            onLoadMore = actions.onLoadMoreComments,
+            onRetry = actions.onRetryComments,
+            onOpenAuthorChannel = { chUrl, chName, chAvatar ->
+                actions.onDismissComments()
+                actions.onOpenChannel(chUrl, chName, chAvatar)
+            },
+            onSeekTimestamp = { sec ->
+                actions.onDismissComments()
+                actions.onSeekTo(sec)
+            },
+            onDismiss = actions.onDismissComments
+        )
+    }
+
+    AnimatedVisibility(
+        visible = state.isRoadMode && !state.compactMini && !state.isInPipMode,
+        enter = slideInVertically(initialOffsetY = { it / 4 }, animationSpec = tween(260)) + fadeIn(tween(200)),
+        exit = slideOutVertically(targetOffsetY = { it / 4 }, animationSpec = tween(220)) + fadeOut(tween(180)),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        val sleepLabel = when (state.sleepMinutes) {
+            15 -> "СОН: 15 МИН"
+            30 -> "СОН: 30 МИН"
+            60 -> "СОН: 60 МИН"
+            else -> "СОН: ВЫКЛ"
+        }
+        RoadModeOverlay(
+            title = state.resolvedTitle,
+            channel = state.resolvedChannel,
+            thumbnailUrl = state.initialVideo.thumbnailUrl,
+            isPlaying = state.currentlyPlaying,
+            isBuffering = state.isBufferingNow && state.isVideoReady,
+            currentSec = state.curSec,
+            durationSec = state.durSec,
+            playbackRate = state.playbackRate,
+            sleepTimerLabel = sleepLabel,
+            canGoPrevious = state.canGoPrevious,
+            canGoNext = state.canGoNext,
+            onTogglePlay = actions.onTogglePlay,
+            onSeekTo = actions.onSeekTo,
+            onSeekBy = actions.onSeekBy,
+            onPrevious = actions.onPrevious,
+            onNext = actions.onNext,
+            onCycleSpeed = actions.onCycleSpeed,
+            onCycleSleepTimer = actions.onCycleSleepTimer,
+            onExitRoadMode = actions.onExitRoadMode
+        )
+    }
+}
