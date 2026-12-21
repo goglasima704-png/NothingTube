@@ -520,20 +520,61 @@ object NothingDpiProxy {
         }
     }
 
+    private fun isBogusIpv4(addr: InetAddress?): Boolean {
+        if (addr == null) return true
+        if (addr.isAnyLocalAddress || addr.isLoopbackAddress) return true
+        return false
+    }
+
+    private fun resolveViaDoh(host: String): InetAddress? {
+        return try {
+            val conn = java.net.URL("https://8.8.8.8/resolve?name=$host&type=A")
+                .openConnection(Proxy.NO_PROXY) as javax.net.ssl.HttpsURLConnection
+            conn.connectTimeout = 2_200
+            conn.readTimeout = 2_200
+            conn.setRequestProperty("Accept", "application/dns-json")
+            try {
+                if (conn.responseCode !in 200..299) return null
+                val raw = conn.inputStream.bufferedReader().use { it.readText() }
+                val answers = org.json.JSONObject(raw).optJSONArray("Answer") ?: return null
+                for (i in 0 until answers.length()) {
+                    val item = answers.optJSONObject(i) ?: continue
+                    if (item.optInt("type", 0) == 1) {
+                        val ip = item.optString("data", "").trim()
+                        if (ip.isNotBlank()) {
+                            val parsed = InetAddress.getByName(ip)
+                            if (!isBogusIpv4(parsed)) return parsed
+                        }
+                    }
+                }
+                null
+            } finally {
+                conn.disconnect()
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     private fun resolveHostFast(host: String): InetAddress? {
         val now = System.currentTimeMillis()
         val cached = dnsCache.get(host)
         if (cached != null && now - cached.second < DNS_TTL_MS) {
             return cached.first
         }
-        return try {
+        val sysAddr = try {
             val addrs = InetAddress.getAllByName(host)
-            val v4 = addrs.firstOrNull { it is Inet4Address } ?: addrs.firstOrNull() ?: return null
-            dnsCache.put(host, v4 to now)
-            v4
+            val v4 = addrs.firstOrNull { it is Inet4Address } ?: addrs.firstOrNull()
+            if (!isBogusIpv4(v4)) v4 else null
         } catch (_: Throwable) {
-            cached?.first
+            null
         }
+        val resolved = sysAddr ?: resolveViaDoh(host)
+        if (resolved != null) {
+            dnsCache.put(host, resolved to now)
+            return resolved
+        }
+        return cached?.first
     }
 
     private fun connectUpstream(host: String, port: Int, isMediaHost: Boolean): Socket? {
@@ -816,7 +857,7 @@ object NothingDpiProxy {
                     val vStart = System.currentTimeMillis()
                     val videoStatus = try {
                         val vReq = Request.Builder()
-                            .url("https://redirector.googlevideo.com/generate_204")
+                            .url("https://manifest.googlevideo.com/generate_204")
                             .header("User-Agent", NetworkClient.USER_AGENT)
                             .get()
                             .build()

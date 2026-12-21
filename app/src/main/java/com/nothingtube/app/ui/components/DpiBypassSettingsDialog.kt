@@ -60,31 +60,34 @@ private data class DpiModeOption(
     val subtitle: String
 )
 
-private val dpiOptions = listOf(
-    DpiModeOption(
-        "off",
-        "Выкл (всегда напрямую)",
-        "Обход отключён даже без VPN"
-    ),
+private val mainDpiOptions = listOf(
     DpiModeOption(
         "native_byedpi",
-        "Встроенный ByeDPI Ядро (Мощный • Без VPN)",
-        "Нативный движок ciadpi: Disorder, OOB, Fake TTL и автоподбор"
+        "Без VPN • Авто-обход (ByeDPI)",
+        "Встроена стратегия 13/13 — работает сразу, при VPN сама уходит на паузу"
     ),
     DpiModeOption(
-        "tls_split",
-        "TLS Split (Лёгкий Kotlin)",
-        "Базовая нарезка TLS-записи без нативного движка"
+        "off",
+        "Только через VPN / Выкл",
+        "Встроенный обход отключён — обычный режим с твоим VPN или напрямую"
+    )
+)
+
+private val extraDpiOptions = listOf(
+    DpiModeOption(
+        "external_byedpi",
+        "Мост к внешнему ByeDPI (:1080)",
+        "Если запущено отдельное приложение ByeByeDPI в режиме Proxy"
     ),
     DpiModeOption(
         "tls_multi",
-        "Агрессивный Multi-Record (Kotlin)",
-        "Дробит ClientHello на 4 TLS-записи"
+        "Multi-Record (Kotlin)",
+        "Запасной режим нарезки TLS-записей без нативного движка"
     ),
     DpiModeOption(
-        "external_byedpi",
-        "Мост к внешнему ByeDPI (127.0.0.1:1080)",
-        "Подключение к отдельному приложению ByeDPI в режиме Proxy"
+        "tls_split",
+        "TLS Split (Kotlin)",
+        "Лёгкая нарезка TLS-записи"
     )
 )
 
@@ -97,6 +100,7 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
     val savedCustomArgs by AppSettings.nativeDpiCustomArgs.collectAsState()
     var customArgsInput by remember(savedCustomArgs) { mutableStateOf(savedCustomArgs) }
     var showCustomInput by remember { mutableStateOf(nativePresetId == "custom") }
+    var showAdvanced by remember { mutableStateOf(dpiMode !in listOf("off", "native_byedpi")) }
     val vpnActive by NothingDpiProxy.isVpnActive.collectAsState()
     val effMode by NothingDpiProxy.effectiveMode.collectAsState()
     val nativeReady = remember { NativeByeDpiEngine.isBinaryAvailable(context) }
@@ -223,7 +227,7 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    dpiOptions.forEach { opt ->
+                    mainDpiOptions.forEach { opt ->
                         val selected = dpiMode == opt.id
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -240,7 +244,7 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                                     AppSettings.setDpiBypassMode(opt.id)
                                     testResult = null
                                 }
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .padding(horizontal = 12.dp, vertical = 11.dp)
                         ) {
                             Box(
                                 modifier = Modifier
@@ -268,8 +272,36 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                     }
                 }
 
-                if (dpiMode == "native_byedpi") {
-                    Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(NothingColors.SurfaceElevated)
+                        .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
+                        .clickable { showAdvanced = !showAdvanced }
+                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                ) {
+                    Text(
+                        text = "ДОПОЛНИТЕЛЬНО (СТРАТЕГИИ И МОСТ)",
+                        color = NothingColors.TextSecondary,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.sp
+                    )
+                    Text(
+                        text = if (showAdvanced) "СКРЫТЬ" else "ОТКРЫТЬ",
+                        color = NothingColors.Red,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.sp
+                    )
+                }
+
+                if (showAdvanced) {
+                    Spacer(modifier = Modifier.height(8.dp))
                     val curPreset = NativeByeDpiEngine.findPreset(nativePresetId)
                     Column(
                         modifier = Modifier
@@ -309,7 +341,7 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                                     .background(if (!autoPicking && !testing) Color(0xFF30D158) else NothingColors.Surface)
                                     .clickable(enabled = !autoPicking && !testing) {
                                         autoPicking = true
-                                        testResult = "Запуск автоподбора..."
+                                        testResult = "Проверка стратегий..."
                                         scope.launch {
                                             val res = NativeByeDpiEngine.autoPickBestPreset(context) { stepText ->
                                                 testResult = stepText
@@ -321,7 +353,7 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                                     .padding(horizontal = 10.dp, vertical = 6.dp)
                             ) {
                                 Text(
-                                    text = if (autoPicking) "ПОИСК..." else "АВТОПОДБОР",
+                                    text = if (autoPicking) "ПОИСК..." else "ПОДБОР",
                                     color = Color.Black,
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.Bold,
@@ -337,7 +369,7 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                                 .horizontalScroll(rememberScrollState())
                         ) {
                             NativeByeDpiEngine.presets.forEach { preset ->
-                                val sel = preset.id == nativePresetId
+                                val sel = dpiMode == "native_byedpi" && preset.id == nativePresetId
                                 Box(
                                     modifier = Modifier
                                         .clip(CircleShape)
@@ -346,6 +378,7 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                                         .clickable(enabled = !autoPicking) {
                                             showCustomInput = false
                                             AppSettings.setNativeDpiPreset(preset.id)
+                                            if (dpiMode != "native_byedpi") AppSettings.setDpiBypassMode("native_byedpi")
                                             testResult = null
                                         }
                                         .padding(horizontal = 10.dp, vertical = 6.dp)
@@ -389,7 +422,7 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                                 androidx.compose.material3.OutlinedTextField(
                                     value = customArgsInput,
                                     onValueChange = { customArgsInput = it },
-                                    placeholder = { Text("-o1 -r1+s -f-1 -t6", color = NothingColors.TextMuted, fontSize = 11.sp) },
+                                    placeholder = { Text("-r5+s -s25+s -a1 -At,r,s,c ...", color = NothingColors.TextMuted, fontSize = 11.sp) },
                                     singleLine = true,
                                     shape = RoundedCornerShape(10.dp),
                                     colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
@@ -410,11 +443,47 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                                         .background(NothingColors.Red)
                                         .clickable(enabled = customArgsInput.isNotBlank()) {
                                             AppSettings.setNativeDpiCustomArgs(customArgsInput)
+                                            if (dpiMode != "native_byedpi") AppSettings.setDpiBypassMode("native_byedpi")
                                             testResult = null
                                         }
                                         .padding(horizontal = 10.dp, vertical = 14.dp)
                                 ) {
                                     Text("OK", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        extraDpiOptions.forEach { opt ->
+                            val selected = dpiMode == opt.id
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (selected) NothingColors.Red.copy(alpha = 0.14f) else NothingColors.SurfaceElevated)
+                                    .border(
+                                        if (selected) 1.5.dp else 1.dp,
+                                        if (selected) NothingColors.Red else NothingColors.Border,
+                                        RoundedCornerShape(12.dp)
+                                    )
+                                    .clickable {
+                                        AppSettings.setDpiBypassMode(opt.id)
+                                        testResult = null
+                                    }
+                                    .padding(horizontal = 11.dp, vertical = 8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(if (selected) NothingColors.Red else NothingColors.Border)
+                                )
+                                Spacer(modifier = Modifier.width(9.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(opt.title, color = NothingColors.White, fontWeight = FontWeight.SemiBold, fontSize = 11.sp)
+                                    Text(opt.subtitle, color = NothingColors.TextSecondary, fontSize = 9.sp, lineHeight = 13.sp)
                                 }
                             }
                         }

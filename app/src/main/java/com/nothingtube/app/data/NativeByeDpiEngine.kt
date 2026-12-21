@@ -40,6 +40,36 @@ data class AutoPickResult(
 object NativeByeDpiEngine {
     val presets: List<ByeDpiPreset> = listOf(
         ByeDpiPreset(
+            id = "best_13_13",
+            title = "Турбо 13/13",
+            desc = "Основная стратегия (-r5+s -s25+s -a1 -At,r,s,c -s50 -r5+s -s50+s -a1)",
+            args = listOf("-r5+s", "-s25+s", "-a1", "-At,r,s,c", "-s50", "-r5+s", "-s50+s", "-a1")
+        ),
+        ByeDpiPreset(
+            id = "split_ladder_13",
+            title = "Лесенка Split",
+            desc = "Disorder + частая нарезка SNI от +1 до +30 (-d1 -s1+s...-s30+s -a1)",
+            args = listOf("-d1", "-s1+s", "-s3+s", "-s6+s", "-s9+s", "-s12+s", "-s15+s", "-s20+s", "-s30+s", "-a1")
+        ),
+        ByeDpiPreset(
+            id = "disorder_ladder_13",
+            title = "Disorder-микс",
+            desc = "Комбинация Disorder и Split по всему SNI (-d1 -s1+s -d6+s...-s30+s -a1)",
+            args = listOf("-d1", "-s1+s", "-s2+s", "-s3+s", "-d6+s", "-s12+s", "-d14+s", "-s20+s", "-d24+s", "-s30+s", "-a1")
+        ),
+        ByeDpiPreset(
+            id = "disorder_wide_13",
+            title = "Широкий Dis",
+            desc = "Широкая нарезка Disorder/Split до +35 (-d1 -s1+s -d3+s...-d35+s -a1)",
+            args = listOf("-d1", "-s1+s", "-d3+s", "-s6+s", "-d9+s", "-s12+s", "-d15+s", "-s20+s", "-d25+s", "-s30+s", "-d35+s", "-a1")
+        ),
+        ByeDpiPreset(
+            id = "oob_fake_google",
+            title = "OOB + Fake",
+            desc = "OOB + TLSRec от конца SNI + авто-фейк google.com (-o1 -r-5+se -a1...)",
+            args = listOf("-o1", "-r-5+se", "-a1", "-At,r,s,c", "-d1", "-n", "google.com", "-Qr", "-f-1", "-a1")
+        ),
+        ByeDpiPreset(
             id = "tls_multi",
             title = "Multi TLSRec",
             desc = "Многосекционная нарезка TLS-записей + Split вокруг SNI",
@@ -52,76 +82,10 @@ object NativeByeDpiEngine {
             args = listOf("-o", "1", "-r", "1+s", "-r", "3+s")
         ),
         ByeDpiPreset(
-            id = "disoob_tls",
-            title = "DisOOB + TLS",
-            desc = "Disorder + OOB внутри SNI + двойной TLSRec",
-            args = listOf("-q", "1+s", "-r", "1+s", "-r", "3+s")
-        ),
-        ByeDpiPreset(
-            id = "dis_tls",
-            title = "Disorder + TLS",
-            desc = "Disorder + Split + двойная нарезка TLS-записи",
-            args = listOf("-d", "1", "-s", "1+s", "-r", "1+s", "-r", "3+s")
-        ),
-        ByeDpiPreset(
-            id = "sni_split_dis",
-            title = "Split+Dis SNI",
-            desc = "Разбиение SNI с перестановкой сегментов (ByeByeDPI)",
-            args = listOf("-s", "2+s", "-r", "2+s", "-d", "4+s", "-d", "5+s")
-        ),
-        ByeDpiPreset(
             id = "fake_sni_ttl5",
             title = "Fake SNI TTL5",
             desc = "Фейковый TLS с подменой SNI (TTL 5) + OOB + TLSRec",
             args = listOf("-f", "-1", "-t", "5", "-n", "www.google.com", "-o", "1", "-r", "1+s")
-        ),
-        ByeDpiPreset(
-            id = "fake_sni_ttl8",
-            title = "Fake SNI TTL8",
-            desc = "Фейковый TLS с подменой SNI (TTL 8) + Disorder + TLSRec",
-            args = listOf("-f", "-1", "-t", "8", "-n", "www.google.com", "-d", "1", "-r", "1+s")
-        ),
-        ByeDpiPreset(
-            id = "fake_sni_ttl3",
-            title = "Fake SNI TTL3",
-            desc = "Короткий фейк TTL 3 + подмена SNI + Split + TLSRec",
-            args = listOf("-f", "-1", "-t", "3", "-n", "www.google.com", "-s", "1+s", "-r", "1+s")
-        ),
-        ByeDpiPreset(
-            id = "fake_ttl6_oob",
-            title = "Fake TTL6 OOB",
-            desc = "Фейк TTL 6 + OOB в SNI + TLSRec",
-            args = listOf("-f", "-1", "-t", "6", "-o", "1+s", "-r", "1+s")
-        ),
-        ByeDpiPreset(
-            id = "oob_sni",
-            title = "OOB в SNI",
-            desc = "Двойной TCP OOB внутри SNI + Split 1 байт",
-            args = listOf("-o", "1+s", "-o", "3+s", "-s", "1")
-        ),
-        ByeDpiPreset(
-            id = "dis_drop_sack",
-            title = "Dis+DropSACK",
-            desc = "Двойной Disorder + отключение TCP SACK + TLSRec",
-            args = listOf("-d", "1", "-d", "3+s", "-Y", "-r", "1+s")
-        ),
-        ByeDpiPreset(
-            id = "fake_md5",
-            title = "Fake MD5Sig",
-            desc = "Фейк с невалидной TCP MD5-подписью + Disorder + TLSRec",
-            args = listOf("-f", "-1", "-S", "-d", "1", "-r", "1+s")
-        ),
-        ByeDpiPreset(
-            id = "oob_http",
-            title = "OOB + ModHTTP",
-            desc = "OOB + Split + модификация HTTP-заголовков + TLSRec",
-            args = listOf("-o", "1", "-s", "2", "-r", "1+s", "-Mh,d")
-        ),
-        ByeDpiPreset(
-            id = "combo_heavy",
-            title = "Комбо Max",
-            desc = "Split + OOB + Disorder + двойной TLSRec + DropSACK",
-            args = listOf("-s", "1", "-o", "1", "-d", "2+s", "-r", "1+s", "-r", "4+s", "-Y")
         )
     )
 
@@ -339,39 +303,45 @@ object NativeByeDpiEngine {
         proxyPort: Int,
         host: String,
         resolvedIpv4: InetAddress?,
-        timeoutMs: Int = 4_500
+        timeoutMs: Int = 4_000,
+        attempts: Int = 1
     ): ProbeOutcome {
-        val started = System.currentTimeMillis()
-        var rawSock: Socket? = null
-        var sslSock: SSLSocket? = null
-        return try {
-            rawSock = openSocks5Tunnel(proxyPort, host, 443, resolvedIpv4, timeoutMs)
-            val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
-            sslSock = factory.createSocket(rawSock, host, 443, true) as SSLSocket
-            sslSock.soTimeout = timeoutMs
-            val params = sslSock.sslParameters
-            params.serverNames = listOf(SNIHostName(host))
-            sslSock.sslParameters = params
-            sslSock.startHandshake()
+        var last = ProbeOutcome(false, 0L, 0, "No attempt")
+        for (attempt in 0 until attempts.coerceAtLeast(1)) {
+            val started = System.currentTimeMillis()
+            var rawSock: Socket? = null
+            var sslSock: SSLSocket? = null
+            last = try {
+                rawSock = openSocks5Tunnel(proxyPort, host, 443, resolvedIpv4, timeoutMs)
+                val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
+                sslSock = factory.createSocket(rawSock, host, 443, true) as SSLSocket
+                sslSock.soTimeout = timeoutMs
+                val params = sslSock.sslParameters
+                params.serverNames = listOf(SNIHostName(host))
+                sslSock.sslParameters = params
+                sslSock.startHandshake()
 
-            val req = "GET /generate_204 HTTP/1.1\r\nHost: $host\r\nUser-Agent: ${NetworkClient.USER_AGENT}\r\nConnection: close\r\n\r\n"
-            val out = sslSock.outputStream
-            out.write(req.toByteArray(Charsets.ISO_8859_1))
-            out.flush()
+                val req = "GET /generate_204 HTTP/1.1\r\nHost: $host\r\nUser-Agent: ${NetworkClient.USER_AGENT}\r\nConnection: close\r\n\r\n"
+                val out = sslSock.outputStream
+                out.write(req.toByteArray(Charsets.ISO_8859_1))
+                out.flush()
 
-            val reader = BufferedReader(InputStreamReader(BufferedInputStream(sslSock.inputStream), Charsets.ISO_8859_1))
-            val statusLine = reader.readLine() ?: throw EOFException("Empty HTTP")
-            val parts = statusLine.split(" ")
-            val code = parts.getOrNull(1)?.toIntOrNull() ?: 0
-            val ms = System.currentTimeMillis() - started
-            ProbeOutcome(code in 200..499, ms, code, if (code in 200..499) null else "HTTP $code")
-        } catch (t: Throwable) {
-            val ms = System.currentTimeMillis() - started
-            ProbeOutcome(false, ms, 0, t.javaClass.simpleName + (t.message?.let { ": ${it.take(36)}" } ?: ""))
-        } finally {
-            try { sslSock?.close() } catch (_: Throwable) {}
-            try { rawSock?.close() } catch (_: Throwable) {}
+                val reader = BufferedReader(InputStreamReader(BufferedInputStream(sslSock.inputStream), Charsets.ISO_8859_1))
+                val statusLine = reader.readLine() ?: throw EOFException("Empty HTTP")
+                val parts = statusLine.split(" ")
+                val code = parts.getOrNull(1)?.toIntOrNull() ?: 0
+                val ms = System.currentTimeMillis() - started
+                ProbeOutcome(code in 200..499, ms, code, if (code in 200..499) null else "HTTP $code")
+            } catch (t: Throwable) {
+                val ms = System.currentTimeMillis() - started
+                ProbeOutcome(false, ms, 0, t.javaClass.simpleName + (t.message?.let { ": ${it.take(36)}" } ?: ""))
+            } finally {
+                try { sslSock?.close() } catch (_: Throwable) {}
+                try { rawSock?.close() } catch (_: Throwable) {}
+            }
+            if (last.ok) return last
         }
+        return last
     }
 
     private fun resolveIpv4(host: String): InetAddress? {
@@ -404,9 +374,9 @@ object NativeByeDpiEngine {
             )
         }
 
-        onProgress("Проверка запуска ядра ciadpi...")
+        onProgress("Проверка стратегий...")
         val ytIp = resolveIpv4("www.youtube.com")
-        val gvIp = resolveIpv4("redirector.googlevideo.com")
+        val gvIp = resolveIpv4("manifest.googlevideo.com")
 
         val candidates = buildList {
             val customRaw = AppSettings.nativeDpiCustomArgs.value.trim()
@@ -453,9 +423,11 @@ object NativeByeDpiEngine {
                                 val err = if (msg.isNotBlank()) "$code ($msg)" else code
                                 return@async CandidateEval(preset, err, null, null)
                             }
-                            val ytRes = probeHttpsThroughSocks5(testPort, "www.youtube.com", ytIp, 4_500)
+                            val hasAuto = preset.args.any { it.startsWith("-A") || it.startsWith("--auto") }
+                            val tries = if (hasAuto) 2 else 1
+                            val ytRes = probeHttpsThroughSocks5(testPort, "www.youtube.com", ytIp, 4_200, tries)
                             val gvRes = if (ytRes.ok) {
-                                probeHttpsThroughSocks5(testPort, "redirector.googlevideo.com", gvIp, 4_500)
+                                probeHttpsThroughSocks5(testPort, "manifest.googlevideo.com", gvIp, 4_200, tries)
                             } else {
                                 null
                             }
@@ -518,7 +490,7 @@ object NativeByeDpiEngine {
 
         AutoPickResult(
             preset = null,
-            summary = "Все ${candidates.size} стратегий заблокированы (см. Dev -> ЛОГИ)",
+            summary = "Стратегии не пробили сеть (см. Dev -> ЛОГИ)",
             success = false
         )
     }
