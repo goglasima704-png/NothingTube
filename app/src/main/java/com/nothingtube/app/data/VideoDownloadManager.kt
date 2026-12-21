@@ -165,7 +165,9 @@ object VideoDownloadManager {
         title: String,
         quality: VideoQualityOption,
         userAgent: String,
-        videoId: String? = null
+        videoId: String? = null,
+        preferRussianDub: Boolean = true,
+        durationSec: Float = 0f
     ) {
         val appCtx = context.applicationContext
         val taskId = "${System.currentTimeMillis()}_${quality.label}"
@@ -186,16 +188,18 @@ object VideoDownloadManager {
             val tmpVideo = File(dir, "tmp_v_${System.currentTimeMillis()}.mp4")
             val tmpAudio = File(dir, "tmp_a_${System.currentTimeMillis()}.m4a")
             val tmpTs = File(dir, "tmp_hls_${System.currentTimeMillis()}.ts")
+            val tmpVotMp3 = File(dir, "tmp_vot_${System.currentTimeMillis()}.mp3")
+            val tmpVotM4a = File(dir, "tmp_vot_${System.currentTimeMillis()}.m4a")
 
             try {
-                // Параллельно получаем сегменты SponsorBlock и официальную русскую озвучку (если есть)
-                val (cutRangesUs, ruAudioPair) = if (!videoId.isNullOrBlank()) {
+                // Параллельно получаем сегменты SponsorBlock и официальную русскую озвучку YouTube (если включена)
+                val (cutRangesUs, ytRuAudioPair) = if (!videoId.isNullOrBlank()) {
                     coroutineScope {
                         val sbDef = async(Dispatchers.IO) {
                             mergeCutRangesUs(SponsorBlockApi.fetchSegments(videoId))
                         }
                         val ruDef = async(Dispatchers.IO) {
-                            InnerTubeFallback.fetchRussianAudioStream(videoId)
+                            if (preferRussianDub) InnerTubeFallback.fetchRussianAudioStream(videoId) else null
                         }
                         sbDef.await() to ruDef.await()
                     }
@@ -204,8 +208,50 @@ object VideoDownloadManager {
                 }
                 val hasCuts = cutRangesUs.isNotEmpty()
                 var usedRuDub = false
+                var usedYandexVot = false
+                var preparedVotM4a: File? = null
+
+                // Если официального русского дубляжа нет, но нужна русская озвучка — запрашиваем Yandex VOT
+                if (preferRussianDub && ytRuAudioPair == null && !videoId.isNullOrBlank()) {
+                    updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 2, "ЗАПРОС RU ОЗВУЧКИ (ЯНДЕКС)..."))
+                    val votRes = YandexVotApi.requestRussianAudioUrl(
+                        videoId = videoId,
+                        durationSec = durationSec,
+                        sourceLang = "en",
+                        maxPolls = 10,
+                        onProgress = { msg ->
+                            updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 3, msg.uppercase(Locale.US)))
+                        }
+                    )
+                    val votUrl = votRes.getOrNull()
+                    if (!votUrl.isNullOrBlank()) {
+                        try {
+                            updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 5, "ЗАГРУЗКА RU ОЗВУЧКИ..."))
+                            downloadStreamSmart(votUrl, NetworkClient.USER_AGENT, tmpVotMp3) { _ -> }
+                            updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 8, "ПОДГОТОВКА RU АУДИО (AAC)..."))
+                            if (YandexVotApi.transcodeAudioToAacM4a(tmpVotMp3, tmpVotM4a)) {
+                                preparedVotM4a = tmpVotM4a
+                                usedYandexVot = true
+                                usedRuDub = true
+                                NetworkClient.log("Скачивание: готова RU озвучка Яндекса ($cleanTitle)")
+                            } else {
+                                NetworkClient.log("Скачивание: сбой конвертации VOT MP3 -> AAC")
+                            }
+                        } catch (vt: Throwable) {
+                            NetworkClient.log("Скачивание VOT ERR: ${vt.message}")
+                        }
+                    }
+                }
+                val ruAudioPair = ytRuAudioPair
 
                 suspend fun executeQuality(activeQ: VideoQualityOption, activeUa: String, ruDub: Pair<String, String>?) {
+                    val localVot = preparedVotM4a?.takeIf { it.exists() && it.length() > 1_024L }
+                    if (isAudioOnly && localVot != null) {
+                        if (!localVot.renameTo(outFile)) {
+                            localVot.copyTo(outFile, overwrite = true)
+                        }
+                        return
+                    }
                     val effectiveQ = when {
                         isAudioOnly && ruDub != null -> {
                             usedRuDub = true
@@ -227,6 +273,7 @@ object VideoDownloadManager {
                                 presetAudioUrl = effectiveQ.audioUrl,
                                 userAgent = videoUa,
                                 ruFallbackAudio = ruDub,
+                                localVotAudioFile = localVot,
                                 tmpTs = tmpTs,
                                 outMp4 = outFile,
                                 fallbackDir = dir,
@@ -237,6 +284,22 @@ object VideoDownloadManager {
                                 cutRangesUs = cutRangesUs
                             )
                             if (hlsUsedRu) usedRuDub = true
+                        }
+                        localVot != null && !isAudioOnly -> {
+                            updateTask(ActiveDownloadTask(taskId, cleanTitle, effectiveQ.label, 10, "ВИДЕО 0%"))
+                            downloadStreamSmart(effectiveQ.videoUrl, videoUa, tmpVideo) { pct ->
+                                val mapped = (10 + (pct * 0.80f).toInt()).coerceIn(10, 90)
+                                val eta = estimateEta(startedAtMs, mapped)
+                                updateTask(ActiveDownloadTask(taskId, cleanTitle, effectiveQ.label, mapped, "ВИДЕО $pct%", eta))
+                            }
+                            val muxStatus = if (hasCuts) "СКЛЕЙКА RU + ВЫРЕЗКА..." else "СКЛЕЙКА С RU ОЗВУЧКОЙ..."
+                            updateTask(ActiveDownloadTask(taskId, cleanTitle, effectiveQ.label, 93, muxStatus))
+                            try {
+                                muxMp4(tmpVideo, localVot, outFile, cutRangesUs, normalizePts = true)
+                            } catch (_: Throwable) {
+                                outFile.delete()
+                                muxMp4(tmpVideo, localVot, outFile, emptyList(), normalizePts = true)
+                            }
                         }
                         !effectiveQ.isVideoOnly || effectiveQ.audioUrl.isNullOrBlank() -> {
                             updateTask(ActiveDownloadTask(taskId, cleanTitle, effectiveQ.label, 1, if (usedRuDub) "RU АУДИО..." else "ЗАГРУЗКА..."))
@@ -337,7 +400,8 @@ object VideoDownloadManager {
 
                 val doneStatus = buildList {
                     add("ГОТОВО")
-                    if (usedRuDub) add("RU ОЗВУЧКА")
+                    if (usedYandexVot) add("RU ОЗВУЧКА (ЯНДЕКС)")
+                    else if (usedRuDub) add("RU ОЗВУЧКА (YT)")
                     if (hasCuts && !isAudioOnly) add("БЕЗ СПОНСОРОВ")
                 }.joinToString(" • ")
                 updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 100, doneStatus))
@@ -352,6 +416,8 @@ object VideoDownloadManager {
                 tmpVideo.delete()
                 tmpAudio.delete()
                 tmpTs.delete()
+                tmpVotMp3.delete()
+                tmpVotM4a.delete()
             }
         }
     }
@@ -555,6 +621,7 @@ object VideoDownloadManager {
         presetAudioUrl: String?,
         userAgent: String,
         ruFallbackAudio: Pair<String, String>?,
+        localVotAudioFile: File?,
         tmpTs: File,
         outMp4: File,
         fallbackDir: File,
@@ -636,7 +703,8 @@ object VideoDownloadManager {
                 updateTask(ActiveDownloadTask(taskId, cleanTitle, qualityLabel, pct, "ВИДЕО $done/$total", estimateEta(startedAtMs, pct)))
             }
 
-            if (!hasRuHlsAudio && ruFallbackAudio != null) {
+            val useLocalVot = !hasRuHlsAudio && localVotAudioFile != null && localVotAudioFile.exists() && localVotAudioFile.length() > 1_024L
+            if (!useLocalVot && !hasRuHlsAudio && ruFallbackAudio != null) {
                 try {
                     updateTask(ActiveDownloadTask(taskId, cleanTitle, qualityLabel, 72, "RU ОЗВУЧКА 0%", estimateEta(startedAtMs, 72)))
                     downloadStreamSmart(ruFallbackAudio.first, ruFallbackAudio.second, tmpRuM4a) { pct ->
@@ -652,7 +720,7 @@ object VideoDownloadManager {
                 }
             }
 
-            if (!usedExternalRu && !bestAudioUrl.isNullOrBlank()) {
+            if (!useLocalVot && !usedExternalRu && !bestAudioUrl.isNullOrBlank()) {
                 val audioText = fetchText(bestAudioUrl, userAgent)
                 val audioSegs = audioText.lines()
                     .map { it.trim() }
@@ -666,7 +734,12 @@ object VideoDownloadManager {
                 }
             }
 
-            val audioFile = if (usedExternalRu) tmpRuM4a else tmpAudioTs
+            val audioFile = when {
+                useLocalVot -> localVotAudioFile!!
+                usedExternalRu -> tmpRuM4a
+                else -> tmpAudioTs
+            }
+            if (useLocalVot) usedExternalRu = true
             val muxMsg = if (cutRangesUs.isNotEmpty()) "СБОРКА И ВЫРЕЗКА СПОНСОРА..." else "СБОРКА MP4..."
             updateTask(ActiveDownloadTask(taskId, cleanTitle, qualityLabel, 93, muxMsg))
             try {

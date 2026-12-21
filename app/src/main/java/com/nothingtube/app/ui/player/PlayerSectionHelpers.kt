@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -268,6 +269,7 @@ internal data class PortraitFeedActions(
     val onOpenChannel: (String?, String, String?) -> Unit,
     val onDownloadBanner: (String) -> Unit,
     val onOpenWatchParty: () -> Unit,
+    val onToggleRuDub: () -> Unit = {},
     val onOpenDownload: () -> Unit,
     val onReloadStream: () -> Unit,
     val onOpenComments: () -> Unit,
@@ -286,6 +288,7 @@ internal fun PlayerPortraitFeedSection(
     val subscriptions by WatchHistoryManager.subscriptions.collectAsState()
     val watchLaterList by UserLibraryManager.watchLater.collectAsState()
     val watchPartyState by WatchPartyManager.state.collectAsState()
+    val votState by com.nothingtube.app.data.YandexVotManager.state.collectAsState()
     val progressMap = remember(watchHistory) { WatchHistoryManager.buildProgressMap(watchHistory) }
 
     val firstPrefetchUrl = data.relatedItems.getOrNull(0)?.url
@@ -545,6 +548,25 @@ internal fun PlayerPortraitFeedSection(
                                     if (!data.videoId.isNullOrBlank()) {
                                         scope.launch { YouTubeInteractionsApi.sendVideoReaction(data.videoId, next) }
                                     }
+                                }
+                            )
+                        }
+                        item {
+                            val votForThis = !data.videoId.isNullOrBlank() && votState.videoId == data.videoId
+                            val votActive = votForThis && votState.enabled
+                            val votLbl = when {
+                                votForThis && votState.isLoading -> "RU..."
+                                votActive && !votState.audioUrl.isNullOrBlank() -> "RU ВКЛ"
+                                votForThis && !votState.errorText.isNullOrBlank() -> "RU ПОВТОР"
+                                else -> "RU ОЗВУЧКА"
+                            }
+                            ActionChip(
+                                icon = Icons.Rounded.Translate,
+                                label = votLbl,
+                                accent = votActive,
+                                onClick = {
+                                    NothingHaptics.tick()
+                                    actions.onToggleRuDub()
                                 }
                             )
                         }

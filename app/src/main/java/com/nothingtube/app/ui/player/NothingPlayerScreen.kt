@@ -1159,6 +1159,7 @@ fun NothingPlayerScreen(
     LaunchedEffect(useMasterHls, hlsTargetHeight) {
         if (!useMasterHls) return@LaunchedEffect
         val builder = exoPlayer.trackSelectionParameters.buildUpon()
+            .setPreferredAudioLanguage("ru")
         if (hlsTargetHeight <= 0) {
             builder.setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
             builder.setForceHighestSupportedBitrate(false)
@@ -1450,6 +1451,23 @@ fun NothingPlayerScreen(
         }
     )
 
+    VotDubPlayerBridge(
+        videoId = videoId,
+        title = resolvedTitle,
+        isLocalFile = isLocalFile,
+        isVideoReady = isVideoReady,
+        currentlyPlaying = currentlyPlaying,
+        isBuffering = isBufferingNow,
+        curSec = curSec,
+        durSec = durSec,
+        playbackRate = playbackRate,
+        isMutedNow = isMutedNow,
+        usingExo = usingExo,
+        usingWeb = usingWeb,
+        onSetExoVolume = { vol -> exoPlayer.volume = vol },
+        onToggleWebMute = { webController.toggleMute() }
+    )
+
     LaunchedEffect(currentlyPlaying, isRoadMode, isMinimized, inPip, appCfg.pipEnabled, pipBoundsRect) {
         val canPip = appCfg.pipEnabled && currentlyPlaying && !isRoadMode && !isMinimized
         (activity as? MainActivity)?.syncPipState(
@@ -1521,6 +1539,7 @@ fun NothingPlayerScreen(
                 val forceMax = appCfg.aiEnhanceMode != "off" || prefH > 0
                 val builder = exoPlayer.trackSelectionParameters
                     .buildUpon()
+                    .setPreferredAudioLanguage("ru")
                     .setForceHighestSupportedBitrate(forceMax)
                 if (prefH > 0) {
                     builder.setMaxVideoSize(Int.MAX_VALUE, prefH)
@@ -2316,6 +2335,13 @@ fun NothingPlayerScreen(
                             .align(Alignment.TopStart)
                             .padding(start = 12.dp, top = if (controlsVisible) 50.dp else 12.dp)
                     )
+                    VotVideoStatusBadge(
+                        videoId = videoId,
+                        onToggle = { com.nothingtube.app.data.YandexVotManager.toggleForVideo(videoId, resolvedTitle, durSec) },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(end = 12.dp, top = if (controlsVisible) 50.dp else 12.dp)
+                    )
                 }
                 if (!compactMini && !inPip && isSpeedBoost) {
                     Box(
@@ -2486,6 +2512,7 @@ fun NothingPlayerScreen(
                         onOpenChannel = { chUrl, chName, chAv -> onOpenChannel(chUrl, chName, chAv, initialVideo.url) },
                         onDownloadBanner = { downloadBanner = it },
                         onOpenWatchParty = { showWatchPartySheet = true },
+                        onToggleRuDub = { com.nothingtube.app.data.YandexVotManager.toggleForVideo(videoId, resolvedTitle, durSec) },
                         onOpenDownload = {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && activity != null) {
                                 val granted = ContextCompat.checkSelfPermission(
@@ -2532,22 +2559,30 @@ fun NothingPlayerScreen(
                 choices = downloadChoices,
                 isLoading = directLoading,
                 errorText = if (directLoading) null else directError,
+                videoId = videoId,
+                videoTitle = resolvedTitle,
                 onRetry = {
                     directError = null
                     directLoading = true
                     streamReloadNonce++
                 },
                 onDismiss = { showDownloadDialog = false },
-                onSelect = { opt ->
+                onSelect = { opt, wantRuDub ->
                     VideoDownloadManager.startDownload(
                         context = context,
                         title = resolvedTitle,
                         quality = opt,
                         userAgent = opt.userAgent,
-                        videoId = videoId
+                        videoId = videoId,
+                        preferRussianDub = wantRuDub,
+                        durationSec = durSec
                     )
                     showDownloadDialog = false
-                    downloadBanner = "Загрузка ${opt.label} запущена — смотри вкладку ФАЙЛЫ"
+                    downloadBanner = if (wantRuDub) {
+                        "Загрузка ${opt.label} (RU озвучка) запущена — смотри вкладку ФАЙЛЫ"
+                    } else {
+                        "Загрузка ${opt.label} запущена — смотри вкладку ФАЙЛЫ"
+                    }
                 }
             )
         }
@@ -3140,10 +3175,15 @@ private fun DownloadQualityOverlay(
     choices: List<VideoQualityOption>,
     isLoading: Boolean,
     errorText: String?,
+    videoId: String? = null,
+    videoTitle: String = "",
     onRetry: () -> Unit,
     onDismiss: () -> Unit,
-    onSelect: (VideoQualityOption) -> Unit
+    onSelect: (VideoQualityOption, Boolean) -> Unit
 ) {
+    var wantRuDub by remember(videoId, videoTitle) {
+        mutableStateOf(com.nothingtube.app.data.YandexVotManager.shouldDefaultRuDubForDownload(videoId, videoTitle))
+    }
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
@@ -3200,7 +3240,50 @@ private fun DownloadQualityOverlay(
                             .clickable { onDismiss() }
                     )
                 }
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
+                if (!videoId.isNullOrBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(NothingColors.SurfaceElevated)
+                            .border(
+                                1.dp,
+                                if (wantRuDub) Color(0xFF30D158).copy(alpha = 0.65f) else NothingColors.Border,
+                                RoundedCornerShape(14.dp)
+                            )
+                            .clickable { wantRuDub = !wantRuDub }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = "Русская озвучка (Яндекс / YT)",
+                                color = NothingColors.White,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp
+                            )
+                            Text(
+                                text = if (wantRuDub) "Скачает с русским переводом" else "Оригинальная аудиодорожка",
+                                color = NothingColors.TextSecondary,
+                                fontSize = 10.sp
+                            )
+                        }
+                        Switch(
+                            checked = wantRuDub,
+                            onCheckedChange = { wantRuDub = it },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = Color(0xFF30D158),
+                                uncheckedThumbColor = NothingColors.TextSecondary,
+                                uncheckedTrackColor = NothingColors.Surface,
+                                uncheckedBorderColor = NothingColors.Border
+                            )
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
                 if (isLoading && choices.isEmpty()) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -3258,7 +3341,7 @@ private fun DownloadQualityOverlay(
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(NothingColors.SurfaceElevated)
                                     .border(1.dp, NothingColors.Border, RoundedCornerShape(14.dp))
-                                    .clickable { onSelect(opt) }
+                                    .clickable { onSelect(opt, wantRuDub) }
                                     .padding(horizontal = 14.dp, vertical = 11.dp)
                             ) {
                                 Text(
