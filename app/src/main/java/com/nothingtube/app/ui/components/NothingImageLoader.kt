@@ -20,8 +20,8 @@ object NothingImageLoader {
             try {
                 val appCtx = context.applicationContext
                 val imgDispatcher = Dispatcher().apply {
-                    maxRequests = 48
-                    maxRequestsPerHost = 12
+                    maxRequests = 64
+                    maxRequestsPerHost = 24
                 }
                 val imgClient = NetworkClient.okHttpClient.newBuilder()
                     .dispatcher(imgDispatcher)
@@ -33,7 +33,7 @@ object NothingImageLoader {
                     .okHttpClient(imgClient)
                     .memoryCache {
                         MemoryCache.Builder(appCtx)
-                            .maxSizePercent(0.28)
+                            .maxSizePercent(0.32)
                             .build()
                     }
                     .diskCache {
@@ -44,7 +44,7 @@ object NothingImageLoader {
                     }
                     .allowHardware(true)
                     .allowRgb565(true)
-                    .crossfade(60)
+                    .crossfade(false)
                     .respectCacheHeaders(false)
                     .build()
                 Coil.setImageLoader(loader)

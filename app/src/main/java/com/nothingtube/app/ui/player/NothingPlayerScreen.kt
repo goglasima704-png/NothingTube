@@ -1035,7 +1035,7 @@ fun NothingPlayerScreen(
 
     LaunchedEffect(initialVideo.url, directLoading, directDetails, useWebFallback) {
         if (!isLocalFile && directLoading && directDetails == null && !useWebFallback && !videoId.isNullOrBlank()) {
-            delay(2_800L)
+            delay(1_800L)
             if (directDetails == null && !useWebFallback) {
                 NetworkClient.log("Быстрый старт: запуск WebView без ожидания")
                 useWebFallback = true

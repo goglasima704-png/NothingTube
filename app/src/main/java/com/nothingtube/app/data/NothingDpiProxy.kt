@@ -328,7 +328,9 @@ object NothingDpiProxy {
             val ctx = appContext
             val desiredPreset = AppSettings.getPresetForNetwork(netType)
             if (ctx != null) {
-                NativeByeDpiEngine.hotSwap(ctx, desiredPreset)
+                autoScope.launch {
+                    NativeByeDpiEngine.hotSwap(ctx, desiredPreset)
+                }
             }
             val httpPort = ensureServerStarted()
             if (httpPort > 0) desiredWebViewRule = "http://127.0.0.1:$httpPort"
