@@ -73,11 +73,25 @@ object NativeByeDpiEngine {
             mobilePriority = 2
         ),
         ByeDpiPreset(
+            id = "ggc_fake_sni_oob",
+            title = "GGC Fake TTL4",
+            desc = "Фейк TTL 4 + SNI + OOB + Split (для видеоузлов rr*---sn-*.googlevideo.com)",
+            args = listOf("-f-1", "-t4", "-n", "www.google.com", "-o1", "-r1+s", "-s1+s", "-a1"),
+            mobilePriority = 3
+        ),
+        ByeDpiPreset(
+            id = "ggc_disoob_sni_end",
+            title = "GGC DisOOB End",
+            desc = "DisOOB + срез конца SNI + авто-откат на Fake MD5",
+            args = listOf("-q1+s", "-r-5+se", "-s-1+se", "-a1", "-At,r,s", "-f-1", "-S", "-d1", "-r1+s", "-a1"),
+            mobilePriority = 4
+        ),
+        ByeDpiPreset(
             id = "mobile_oob_fake",
             title = "4G OOB + Fake",
             desc = "TCP OOB + TLSRec + фейк TTL 5 с подменой SNI (мобильный ТСПУ)",
             args = listOf("-o1", "-r1+s", "-a1", "-At,r,s", "-f-1", "-t5", "-n", "www.google.com", "-d1", "-r1+s"),
-            mobilePriority = 4
+            mobilePriority = 5
         ),
         ByeDpiPreset(
             id = "disorder_wide_13",
@@ -431,7 +445,7 @@ object NativeByeDpiEngine {
         return last
     }
 
-    fun checkActiveHealth(): Boolean {
+    fun checkActiveHealth(mediaProbeHost: String? = null): Boolean {
         val port = activePort
         val proc = process
         if (port <= 0 || proc == null || !proc.isAlive) return false
@@ -440,13 +454,21 @@ object NativeByeDpiEngine {
         val yt = probeHttpsThroughSocks5(port, "www.youtube.com", ytIp, 3_200, 2)
         if (!yt.ok) return false
         val gv = probeHttpsThroughSocks5(port, "manifest.googlevideo.com", gvIp, 3_200, 2)
-        return gv.ok
+        if (!gv.ok) return false
+        val nodeHost = NothingDpiProxy.getSmartMediaProbeHost(mediaProbeHost)
+        if (nodeHost != "manifest.googlevideo.com") {
+            val nodeIp = NothingDpiProxy.resolveHostForProbe(nodeHost)
+            val node = probeHttpsThroughSocks5(port, nodeHost, nodeIp, 3_600, 2)
+            if (!node.ok) return false
+        }
+        return true
     }
 
     suspend fun autoPickBestPreset(
         context: Context,
         netType: String = NothingDpiProxy.currentNetType(),
         excludePresetId: String? = null,
+        mediaProbeHost: String? = null,
         onProgress: ((String) -> Unit)? = null
     ): AutoPickResult = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
@@ -481,9 +503,16 @@ object NativeByeDpiEngine {
         }
 
         try {
-            emitStatus("Автопилот ($netLabel): поиск рабочей стратегии...")
+            val nodeHost = NothingDpiProxy.getSmartMediaProbeHost(mediaProbeHost)
+            val nodeShort = nodeHost.substringBefore(".googlevideo.com").take(16)
+            emitStatus("Автопилот ($netLabel): тест YT + узел $nodeShort...")
             val ytIp = NothingDpiProxy.resolveHostForProbe("www.youtube.com")
             val gvIp = NothingDpiProxy.resolveHostForProbe("manifest.googlevideo.com")
+            val nodeIp = if (nodeHost != "manifest.googlevideo.com") {
+                NothingDpiProxy.resolveHostForProbe(nodeHost)
+            } else {
+                gvIp
+            }
 
             val allOrdered = orderedPresetsForNetwork(netType, AppSettings.getPresetForNetwork(netType))
             val candidates = if (!excludePresetId.isNullOrBlank()) {
@@ -498,9 +527,11 @@ object NativeByeDpiEngine {
                 val preset: ByeDpiPreset,
                 val launchErr: String?,
                 val yt: ProbeOutcome?,
-                val gv: ProbeOutcome?
+                val gv: ProbeOutcome?,
+                val node: ProbeOutcome?
             )
 
+            var manifestWinner: CandidateEval? = null
             var partialWinner: CandidateEval? = null
             val doneCounter = AtomicInteger(0)
 
@@ -513,12 +544,12 @@ object NativeByeDpiEngine {
                         async(Dispatchers.IO) {
                             val testPort = allocateFreePort()
                             if (testPort <= 0) {
-                                return@async CandidateEval(preset, "Нет порта", null, null)
+                                return@async CandidateEval(preset, "Нет порта", null, null, null)
                             }
                             val outBuf = StringBuilder()
                             val testProc = launchProcess(bin, testPort, preset.args, outBuf)
                             if (testProc == null) {
-                                return@async CandidateEval(preset, lastLaunchError ?: "exec error", null, null)
+                                return@async CandidateEval(preset, lastLaunchError ?: "exec error", null, null, null)
                             }
                             try {
                                 if (!waitForPortReady(testProc, testPort, 1_800L)) {
@@ -528,19 +559,25 @@ object NativeByeDpiEngine {
                                         "no port"
                                     }
                                     val msg = outBuf.toString().trim().take(80)
-                                    return@async CandidateEval(preset, if (msg.isNotBlank()) "$code ($msg)" else code, null, null)
+                                    return@async CandidateEval(preset, if (msg.isNotBlank()) "$code ($msg)" else code, null, null, null)
                                 }
                                 val hasAuto = preset.args.any { it.startsWith("-A") || it.startsWith("--auto") }
                                 val tries = if (hasAuto) 2 else 1
-                                val ytRes = probeHttpsThroughSocks5(testPort, "www.youtube.com", ytIp, 3_800, tries)
+                                val ytRes = probeHttpsThroughSocks5(testPort, "www.youtube.com", ytIp, 3_600, tries)
                                 val gvRes = if (ytRes.ok) {
-                                    probeHttpsThroughSocks5(testPort, "manifest.googlevideo.com", gvIp, 3_800, tries)
+                                    probeHttpsThroughSocks5(testPort, "manifest.googlevideo.com", gvIp, 3_600, tries)
+                                } else {
+                                    null
+                                }
+                                val nodeRes = if (gvRes?.ok == true) {
+                                    if (nodeHost == "manifest.googlevideo.com") gvRes
+                                    else probeHttpsThroughSocks5(testPort, nodeHost, nodeIp, 3_800, tries)
                                 } else {
                                     null
                                 }
                                 val n = doneCounter.incrementAndGet()
                                 emitStatus("Автопилот ($netLabel): $n/${candidates.size} (${preset.title})...")
-                                CandidateEval(preset, null, ytRes, gvRes)
+                                CandidateEval(preset, null, ytRes, gvRes, nodeRes)
                             } finally {
                                 killProcess(testProc)
                             }
@@ -555,24 +592,33 @@ object NativeByeDpiEngine {
                     }
                     val yt = ev.yt ?: continue
                     val gv = ev.gv
+                    val nd = ev.node
                     NetworkClient.log(
-                        "Автопилот ($netLabel) [${ev.preset.title}]: YT=${if (yt.ok) "OK(${yt.ms}мс)" else yt.error} • GV=${when {
+                        "Автопилот ($netLabel) [${ev.preset.title}]: YT=${if (yt.ok) "OK(${yt.ms}мс)" else yt.error} • MF=${when {
                             gv == null -> "—"
                             gv.ok -> "OK(${gv.ms}мс)"
                             else -> gv.error
+                        }} • NODE($nodeShort)=${when {
+                            nd == null -> "—"
+                            nd.ok -> "OK(${nd.ms}мс)"
+                            else -> nd.error
                         }}"
                     )
-                    if (yt.ok && gv?.ok == true) {
+                    if (yt.ok && gv?.ok == true && nd?.ok == true) {
                         if (NothingDpiProxy.isVpnActive.value || AppSettings.dpiBypassMode.value == "off") {
                             return@withContext AutoPickResult(null, "Отменено (активен VPN)", false)
                         }
                         AppSettings.setPresetForNetwork(netType, ev.preset.id, triggerRestart = false)
                         hotSwap(appCtx, ev.preset.id)
+                        NothingDpiProxy.clearFailedMediaNode()
                         NetworkClient.evictAllConnections(prewarm = false)
                         YouTubeRepository.resetDirectFailureHint()
-                        val msg = "YouTube ${yt.ms} мс • Видео OK (${gv.ms} мс) • ${ev.preset.title}"
-                        NetworkClient.log("Автопилот ($netLabel) ГОТОВ: $msg")
+                        val msg = "YouTube ${yt.ms} мс • Видео-узел OK (${nd.ms} мс) • ${ev.preset.title}"
+                        NetworkClient.log("Автопилот ($netLabel) 3/3 ГОТОВ: $msg")
                         return@withContext AutoPickResult(ev.preset, msg, true)
+                    }
+                    if (yt.ok && gv?.ok == true && (manifestWinner == null || gv.ms < (manifestWinner.gv?.ms ?: Long.MAX_VALUE))) {
+                        manifestWinner = ev
                     }
                     if (yt.ok && (partialWinner == null || yt.ms < (partialWinner.yt?.ms ?: Long.MAX_VALUE))) {
                         partialWinner = ev
@@ -580,15 +626,20 @@ object NativeByeDpiEngine {
                 }
             }
 
-            if (partialWinner != null && !NothingDpiProxy.isVpnActive.value && AppSettings.dpiBypassMode.value != "off") {
-                val yt = partialWinner.yt!!
-                val gvErr = partialWinner.gv?.error?.substringBefore(":") ?: "Timeout"
-                AppSettings.setPresetForNetwork(netType, partialWinner.preset.id, triggerRestart = false)
-                hotSwap(appCtx, partialWinner.preset.id)
+            val bestFallback = manifestWinner ?: partialWinner
+            if (bestFallback != null && !NothingDpiProxy.isVpnActive.value && AppSettings.dpiBypassMode.value != "off") {
+                val yt = bestFallback.yt!!
+                val nodeErr = bestFallback.node?.error?.substringBefore(":") ?: bestFallback.gv?.error?.substringBefore(":") ?: "Timeout"
+                AppSettings.setPresetForNetwork(netType, bestFallback.preset.id, triggerRestart = false)
+                hotSwap(appCtx, bestFallback.preset.id)
                 NetworkClient.evictAllConnections(prewarm = false)
-                val msg = "YouTube ${yt.ms} мс • Видео БЛОК ($gvErr) • ${partialWinner.preset.title}"
+                val msg = if (bestFallback.gv?.ok == true) {
+                    "YouTube ${yt.ms} мс • Видео OK, узел $nodeShort БЛОК ($nodeErr) • ${bestFallback.preset.title}"
+                } else {
+                    "YouTube ${yt.ms} мс • Видео БЛОК ($nodeErr) • ${bestFallback.preset.title}"
+                }
                 NetworkClient.log("Автопилот ($netLabel) частично: $msg")
-                return@withContext AutoPickResult(partialWinner.preset, msg, true)
+                return@withContext AutoPickResult(bestFallback.preset, msg, true)
             }
 
             AutoPickResult(

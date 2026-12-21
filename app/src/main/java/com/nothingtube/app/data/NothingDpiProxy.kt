@@ -97,6 +97,33 @@ object NothingDpiProxy {
     private val dnsCache = LruCache<String, Pair<InetAddress, Long>>(300)
     private const val DNS_TTL_MS = 600_000L
 
+    @Volatile
+    private var lastObservedMediaNode: String? = null
+
+    @Volatile
+    private var lastFailedMediaNode: String? = null
+
+    fun recordObservedMediaNode(host: String) {
+        val low = host.lowercase(Locale.US)
+        if (low.endsWith(".googlevideo.com") && low.contains("---sn-")) {
+            lastObservedMediaNode = low
+        }
+    }
+
+    fun clearFailedMediaNode() {
+        lastFailedMediaNode = null
+    }
+
+    fun getSmartMediaProbeHost(preferredHost: String? = null): String {
+        val pref = preferredHost?.lowercase(Locale.US)?.takeIf {
+            it.endsWith(".googlevideo.com") && it.contains("---sn-")
+        }
+        return pref
+            ?: lastFailedMediaNode
+            ?: lastObservedMediaNode
+            ?: "redirector.googlevideo.com"
+    }
+
     private val pool = java.util.concurrent.ThreadPoolExecutor(
         0,
         512,
@@ -419,20 +446,25 @@ object NothingDpiProxy {
         if (!lastAutoHealAtMs.compareAndSet(prev, now)) return
         consecutiveFailures.set(0)
 
+        val lowHost = host.lowercase(Locale.US)
+        if (lowHost.endsWith(".googlevideo.com") && lowHost.contains("---sn-")) {
+            lastFailedMediaNode = lowHost
+        }
         val ctx = appContext ?: return
         val curNet = _networkType.value
         val curPreset = NativeByeDpiEngine.activePresetId
         autoScope.launch {
             if (_isVpnActive.value || activeMode != "native_byedpi") return@launch
-            if (NativeByeDpiEngine.getRunningPort() > 0 && NativeByeDpiEngine.checkActiveHealth()) {
-                NetworkClient.log("Сбой на $host, но текущая стратегия жива — оставляем")
+            if (NativeByeDpiEngine.getRunningPort() > 0 && NativeByeDpiEngine.checkActiveHealth(mediaProbeHost = lowHost)) {
+                NetworkClient.log("Сбой на $host, но узел видео жив — оставляем стратегию")
                 return@launch
             }
-            NetworkClient.log("Сбой на $host -> бесшовная смена стратегии (${networkLabel(curNet)})")
+            NetworkClient.log("Сбой на $host -> умный подбор под видеоузел (${networkLabel(curNet)})")
             NativeByeDpiEngine.autoPickBestPreset(
                 context = ctx,
                 netType = curNet,
-                excludePresetId = curPreset
+                excludePresetId = curPreset,
+                mediaProbeHost = lowHost
             )
         }
     }
@@ -601,6 +633,7 @@ object NothingDpiProxy {
                 val colon = target.lastIndexOf(':')
                 val host = if (colon > 0) target.substring(0, colon).trim('[', ']') else target
                 val port = if (colon > 0) target.substring(colon + 1).toIntOrNull() ?: 443 else 443
+                recordObservedMediaNode(host)
                 val isMediaHost = host.contains("googlevideo.com", ignoreCase = true) || host.contains("ytimg.com", ignoreCase = true)
                 val isTarget = isSniTargetHost(host)
                 val upstream = connectUpstream(host, port, isMediaHost) ?: run {
@@ -988,7 +1021,29 @@ object NothingDpiProxy {
                             .build()
                         NetworkClient.probeHttpClient.newCall(vReq).execute().use { vResp ->
                             val vMs = System.currentTimeMillis() - vStart
-                            if (vResp.code in 200..499) "Видео OK (${vMs} мс)" else "Видео HTTP ${vResp.code}"
+                            if (vResp.code in 200..499) {
+                                val nodeHost = getSmartMediaProbeHost()
+                                if (nodeHost == "manifest.googlevideo.com") {
+                                    "Видео OK (${vMs} мс)"
+                                } else {
+                                    val nStart = System.currentTimeMillis()
+                                    try {
+                                        val nReq = Request.Builder()
+                                            .url("https://$nodeHost/generate_204")
+                                            .header("User-Agent", NetworkClient.USER_AGENT)
+                                            .get()
+                                            .build()
+                                        NetworkClient.probeHttpClient.newCall(nReq).execute().use { nResp ->
+                                            val nMs = System.currentTimeMillis() - nStart
+                                            if (nResp.code in 200..499) "Видео OK • Узел ${nMs} мс" else "Узел HTTP ${nResp.code}"
+                                        }
+                                    } catch (nt: Throwable) {
+                                        "Манифест OK • Узел БЛОК (${nt.javaClass.simpleName})"
+                                    }
+                                }
+                            } else {
+                                "Видео HTTP ${vResp.code}"
+                            }
                         }
                     } catch (vt: Throwable) {
                         "Видео БЛОК (${vt.javaClass.simpleName})"

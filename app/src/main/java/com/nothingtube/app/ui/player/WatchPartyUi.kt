@@ -250,6 +250,7 @@ fun GlobalWatchInviteBanner(
     onAcceptInvite: (WatchInvite) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    if (rememberEffectivePipMode(false)) return
     val invites by SocialFriendsManager.incomingInvites.collectAsState()
     val invite = invites.firstOrNull()
     AnimatedVisibility(

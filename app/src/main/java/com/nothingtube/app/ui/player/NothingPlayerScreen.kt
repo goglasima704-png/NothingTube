@@ -764,6 +764,7 @@ fun NothingPlayerScreen(
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
+    val inPip = rememberEffectivePipMode(isInPipMode)
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val isLocalFile = remember(initialVideo.url) { initialVideo.url.startsWith("file://") }
@@ -964,7 +965,7 @@ fun NothingPlayerScreen(
         }
     }
 
-    BackHandler(enabled = !isMinimized && !isInPipMode) {
+    BackHandler(enabled = !isMinimized && !inPip) {
         when {
             isRoadMode -> isRoadMode = false
             showChaptersSheet -> showChaptersSheet = false
@@ -1449,7 +1450,7 @@ fun NothingPlayerScreen(
         }
     )
 
-    LaunchedEffect(currentlyPlaying, isRoadMode, isMinimized, isInPipMode, appCfg.pipEnabled, pipBoundsRect) {
+    LaunchedEffect(currentlyPlaying, isRoadMode, isMinimized, inPip, appCfg.pipEnabled, pipBoundsRect) {
         val canPip = appCfg.pipEnabled && currentlyPlaying && !isRoadMode && !isMinimized
         (activity as? MainActivity)?.syncPipState(
             canAutoEnter = canPip,
@@ -1481,22 +1482,30 @@ fun NothingPlayerScreen(
         }
     }
 
-    LaunchedEffect(isInPipMode, isRoadMode, usingWeb, usingExo) {
+    LaunchedEffect(inPip, isRoadMode, usingWeb, usingExo) {
         if (usingWeb) {
-            webController.setBackgroundAudioMode(isRoadMode || isInPipMode)
-            webController.setPipMode(isInPipMode)
+            webController.setBackgroundAudioMode(isRoadMode || inPip)
+            webController.setPipMode(inPip)
         }
-        if (isInPipMode) {
+        if (inPip) {
             controlsVisible = false
             showSettingsSheet = false
             showCommentsSheet = false
             descriptionExpanded = false
+            showWatchPartySheet = false
             (activity as? MainActivity)?.updatePipActions(currentlyPlaying)
-            if (usingWeb) webController.protectRotation()
+            if (usingWeb) {
+                webController.protectRotation()
+                delay(120L)
+                webController.refit()
+            }
         } else {
             if (usingExo && selectedDirectSubtitle != null) {
                 delay(120L)
                 exoPlayer.seekTo(exoPlayer.currentPosition)
+            } else if (usingWeb) {
+                delay(120L)
+                webController.refit()
             }
         }
     }
@@ -1569,9 +1578,9 @@ fun NothingPlayerScreen(
         }
     }
 
-    LaunchedEffect(isMinimized, isInPipMode, usingWeb) {
+    LaunchedEffect(isMinimized, inPip, usingWeb) {
         if (usingWeb) {
-            val miniNow = isMinimized && !isInPipMode
+            val miniNow = isMinimized && !inPip
             webController.setMiniMode(miniNow)
             delay(90L)
             webController.refit()
@@ -1582,7 +1591,7 @@ fun NothingPlayerScreen(
     val curUsingExo by rememberUpdatedState(usingExo)
     val curUsingWeb by rememberUpdatedState(usingWeb)
     val curRoadMode by rememberUpdatedState(isRoadMode)
-    val curInPip by rememberUpdatedState(isInPipMode)
+    val curInPip by rememberUpdatedState(inPip)
     val curPlayingState by rememberUpdatedState(currentlyPlaying)
     var wasPlayingBeforeStop by remember { mutableStateOf(false) }
     DisposableEffect(context) {
@@ -1661,7 +1670,7 @@ fun NothingPlayerScreen(
                 durationMs = (durSec * 1000f).toLong()
             )
         } else {
-            if (usingWeb) webController.setBackgroundAudioMode(isInPipMode)
+            if (usingWeb) webController.setBackgroundAudioMode(inPip)
             BackgroundAudioService.stop(context)
         }
     }
@@ -1805,7 +1814,7 @@ fun NothingPlayerScreen(
     )
     val dragScale = (1f - (animatedDragY / 1600f)).coerceIn(0.92f, 1f)
 
-    val compactMini = isMinimized && !isInPipMode
+    val compactMini = isMinimized && !inPip
     LaunchedEffect(compactMini) {
         if (compactMini) miniControlsVisible = true
     }
@@ -1870,9 +1879,23 @@ fun NothingPlayerScreen(
         } else {
             Modifier
                 .fillMaxSize()
-                .background(if (isInPipMode) Color.Black else NothingColors.Black)
+                .background(if (inPip) Color.Black else NothingColors.Black)
         }
     ) {
+        if (!isFullscreen && !compactMini && !inPip) {
+            PlayerAmbientGlowBackdrop(
+                thumbnailUrl = initialVideo.thumbnailUrl,
+                isPlaying = currentlyPlaying,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        translationY = animatedDragY + enterOffsetY
+                        alpha = enterAlpha
+                        scaleX = dragScale
+                        scaleY = dragScale
+                    }
+            )
+        }
         Column(
             modifier = if (compactMini) {
                 Modifier
@@ -1890,7 +1913,7 @@ fun NothingPlayerScreen(
                         scaleY = dragScale
                     }
                     .nothingDotGrid(spacing = 24.dp, dotRadius = 0.8.dp)
-                    .then(if (isFullscreen || isInPipMode) Modifier else Modifier.statusBarsPadding().navigationBarsPadding())
+                    .then(if (isFullscreen || inPip) Modifier else Modifier.statusBarsPadding().navigationBarsPadding())
             }
         ) {
 
@@ -1904,21 +1927,21 @@ fun NothingPlayerScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = when {
                     compactMini -> Modifier.width(animMiniWidth)
-                    isFullscreen || isInPipMode -> Modifier.fillMaxSize()
+                    isFullscreen || inPip -> Modifier.fillMaxSize()
                     else -> Modifier.fillMaxWidth()
                 }
             ) {
             BoxWithConstraints(
                 modifier = (when {
                     compactMini -> Modifier.width(animMiniWidth).aspectRatio(16f / 9f)
-                    isFullscreen || isInPipMode -> Modifier.fillMaxSize()
+                    isFullscreen || inPip -> Modifier.fillMaxSize()
                     else -> Modifier
                         .fillMaxWidth()
                         .heightIn(max = nonFullMaxHeight)
                         .aspectRatio(16f / 9f)
                 })
                     .onGloballyPositioned { coords ->
-                        if (!compactMini && !isInPipMode) {
+                        if (!compactMini && !inPip) {
                             val b = coords.boundsInWindow()
                             val r = android.graphics.Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
                             if (r.width() > 0 && r.height() > 0 && r != pipBoundsRect) {
@@ -1972,7 +1995,7 @@ fun NothingPlayerScreen(
                                 view.resizeMode = targetResize
                             }
                             view.subtitleView?.let { sv ->
-                                sv.visibility = if (isInPipMode || compactMini) android.view.View.GONE else android.view.View.VISIBLE
+                                sv.visibility = if (inPip || compactMini) android.view.View.GONE else android.view.View.VISIBLE
                                 sv.setFixedTextSize(
                                     TypedValue.COMPLEX_UNIT_SP,
                                     appCfg.subtitleSizeSp.toFloat()
@@ -2062,7 +2085,7 @@ fun NothingPlayerScreen(
                 val storyboardLevel = remember(metaState.ruMeta?.storyboardSpec, durSec) {
                     parseStoryboardSpec(metaState.ruMeta?.storyboardSpec.orEmpty(), durSec)
                 }
-                if (!compactMini && !isInPipMode) {
+                if (!compactMini && !inPip) {
                 NothingPlayerHud(
                     visible = controlsVisible && isVideoReady,
                     swipeGesturesEnabled = hudCfg.swipeGesturesEnabled,
@@ -2282,7 +2305,7 @@ fun NothingPlayerScreen(
                     }
                 )
                 }
-                if (!compactMini && !isInPipMode) {
+                if (!compactMini && !inPip) {
                     WatchPartyVideoBanner(
                         onClick = { showWatchPartySheet = true },
                         modifier = Modifier
@@ -2290,7 +2313,7 @@ fun NothingPlayerScreen(
                             .padding(start = 12.dp, top = if (controlsVisible) 50.dp else 12.dp)
                     )
                 }
-                if (!compactMini && !isInPipMode && isSpeedBoost) {
+                if (!compactMini && !inPip && isSpeedBoost) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
@@ -2310,7 +2333,7 @@ fun NothingPlayerScreen(
                         )
                     }
                 }
-                if (!compactMini && !isInPipMode && gestureLabel != null) {
+                if (!compactMini && !inPip && gestureLabel != null) {
                     val sc = hudCfg.gestureHudScale.coerceIn(0.75f, 1.8f)
                     val barColor = if (gestureIsBrightness) Color(0xFFFFB300) else NothingColors.Red
                     Row(
@@ -2354,7 +2377,7 @@ fun NothingPlayerScreen(
                         )
                     }
                 }
-                if (!compactMini && !isInPipMode && scrubDragging) {
+                if (!compactMini && !inPip && scrubDragging) {
                     ScrubPreviewOverlay(
                         dragSec = scrubSec,
                         fraction = scrubFraction,
@@ -2426,7 +2449,7 @@ fun NothingPlayerScreen(
 
             }
 
-            if (!isFullscreen && !compactMini && !isInPipMode) {
+            if (!isFullscreen && !compactMini && !inPip) {
                 PlayerPortraitFeedSection(
                     listState = listState,
                     data = PortraitFeedUiData(
@@ -2496,7 +2519,7 @@ fun NothingPlayerScreen(
         }
 
         androidx.compose.animation.AnimatedVisibility(
-            visible = showDownloadDialog && !compactMini && !isInPipMode,
+            visible = showDownloadDialog && !compactMini && !inPip,
             enter = scaleIn(initialScale = 0.93f, animationSpec = tween(220)) + fadeIn(tween(200)),
             exit = scaleOut(targetScale = 0.94f, animationSpec = tween(180)) + fadeOut(tween(180)),
             modifier = Modifier.fillMaxSize()
@@ -2526,7 +2549,7 @@ fun NothingPlayerScreen(
         }
 
         androidx.compose.animation.AnimatedVisibility(
-            visible = showSettingsSheet && !compactMini && !isInPipMode,
+            visible = showSettingsSheet && !compactMini && !inPip,
             enter = slideInVertically(initialOffsetY = { it / 3 }, animationSpec = tween(250)) + fadeIn(tween(200)),
             exit = slideOutVertically(targetOffsetY = { it / 3 }, animationSpec = tween(200)) + fadeOut(tween(180)),
             modifier = Modifier.fillMaxSize()
@@ -2665,7 +2688,7 @@ fun NothingPlayerScreen(
             state = SecondaryModalsState(
                 isFullscreen = isFullscreen,
                 compactMini = compactMini,
-                isInPipMode = isInPipMode,
+                isInPipMode = inPip,
                 showWatchPartySheet = showWatchPartySheet,
                 showChaptersSheet = showChaptersSheet,
                 descriptionExpanded = descriptionExpanded,
@@ -2754,24 +2777,26 @@ fun NothingPlayerScreen(
         )
 
         // Постоянная нижняя панель навигации в портретном режиме (не пропадает при входе в видео)
-        androidx.compose.animation.AnimatedVisibility(
-            visible = !isFullscreen && !compactMini && !isInPipMode && !isRoadMode && !showChaptersSheet && !descriptionExpanded && onSelectNavTab != null && !showCommentsSheet && !showSettingsSheet && !showDownloadDialog && !showWatchPartySheet,
-            enter = slideInVertically(initialOffsetY = { it }, animationSpec = tween(220)) + fadeIn(tween(180)),
-            exit = slideOutVertically(targetOffsetY = { it }, animationSpec = tween(180)) + fadeOut(tween(150)),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = 10.dp)
-        ) {
-            PlayerFloatingNavBar(
-                activeTab = activeNavTab,
-                onSelectTab = { tab ->
-                    if (!isLocalFile && latestReady && latestCurSec >= 2f) {
-                        WatchHistoryManager.saveProgress(latestHistoryVideo, latestCurSec, latestDurSec)
+        if (!inPip) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = !isFullscreen && !compactMini && !isRoadMode && !showChaptersSheet && !descriptionExpanded && onSelectNavTab != null && !showCommentsSheet && !showSettingsSheet && !showDownloadDialog && !showWatchPartySheet,
+                enter = slideInVertically(initialOffsetY = { it }, animationSpec = tween(220)) + fadeIn(tween(180)),
+                exit = slideOutVertically(targetOffsetY = { it }, animationSpec = tween(180)) + fadeOut(tween(150)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 10.dp)
+            ) {
+                PlayerFloatingNavBar(
+                    activeTab = activeNavTab,
+                    onSelectTab = { tab ->
+                        if (!isLocalFile && latestReady && latestCurSec >= 2f) {
+                            WatchHistoryManager.saveProgress(latestHistoryVideo, latestCurSec, latestDurSec)
+                        }
+                        onSelectNavTab?.invoke(tab)
                     }
-                    onSelectNavTab?.invoke(tab)
-                }
-            )
+                )
+            }
         }
     }
 }
