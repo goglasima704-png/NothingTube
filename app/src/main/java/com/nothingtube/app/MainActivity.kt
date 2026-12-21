@@ -924,11 +924,11 @@ private fun NothingTubeApp() {
         }
     }
 
-    if (showLoginScreen || !isLoggedIn) {
-        Box(modifier = Modifier.fillMaxSize()) {
+    if (showLoginScreen) {
+        Box(modifier = Modifier.fillMaxSize().background(NothingColors.Black)) {
             GoogleLoginScreen(
-                mandatory = !isLoggedIn,
-                onClose = { if (YouTubeAuthManager.isLoggedIn()) showLoginScreen = false },
+                mandatory = false,
+                onClose = { showLoginScreen = false },
                 onSuccess = {
                     isLoggedIn = YouTubeAuthManager.isLoggedIn()
                     showLoginScreen = false

@@ -1,5 +1,10 @@
 # История изменений NothingTube
 
+## [v1.77] - 2026-12-21
+### Исправлено
+- Исправлен таймаут `net::ERR_TIMED_OUT` на `accounts.youtube.com/accounts/SetSID` при входе в Google без VPN: домен `accounts.youtube.com` убран из исключений прокси в `NothingDpiProxy` и теперь проходит через Автопилот DPI.
+- Убран обязательный экран входа при запуске приложения (и устранён чёрный экран при перезаходе без аккаунта): теперь NothingTube сразу открывается в ленту, а войти в Google можно по желанию кнопкой «ВОЙТИ».
+
 ## [v1.76] - 2026-12-21
 ### Исправлено
 - Устранён `VerifyError` в `NothingPlayerScreen` за счёт снижения числа локальных регистров `State`/`MutableState`: 14 подписок `AppSettings` вынесены в `PlayerAppSettings`, а 10 состояний комментариев, лайков, тепловой карты и метаданных вместе с их загрузкой — в `PlayerMetaAndCommentsState` (`PlayerSectionHelpers.kt`).

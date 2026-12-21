@@ -139,7 +139,6 @@ object NothingDpiProxy {
 
     private val sniBypassHosts = listOf(
         "accounts.google.com",
-        "accounts.youtube.com",
         "myaccount.google.com"
     )
 
@@ -529,7 +528,6 @@ object NothingDpiProxy {
                 .addBypassRule("localhost")
                 .addBypassRule("<local>")
                 .addBypassRule("accounts.google.com")
-                .addBypassRule("accounts.youtube.com")
                 .addBypassRule("myaccount.google.com")
                 .build()
             controller.setProxyOverride(cfg, { it.run() }, {})
