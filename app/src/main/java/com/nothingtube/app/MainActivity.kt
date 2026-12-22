@@ -141,6 +141,7 @@ import com.nothingtube.app.ui.components.SettingsBackupDialog
 import com.nothingtube.app.ui.components.SettingsCategoryBanner
 import com.nothingtube.app.ui.components.UiCustomizerDialog
 import com.nothingtube.app.ui.components.YouTubeSplashOverlay
+import com.nothingtube.app.ui.components.bounceClickable
 import com.nothingtube.app.ui.components.staggeredEntrance
 import com.nothingtube.app.ui.notifications.NotificationsScreen
 import com.nothingtube.app.ui.settings.SettingsScreen
@@ -1212,20 +1213,32 @@ private fun NothingTubeApp() {
             )
         }
         if (topGlowEnabled && !turboScrollEnabled && !liteModeEnabled && !NothingColors.isLightTheme && selectedTab != "shorts") {
-            Box(
+            androidx.compose.foundation.Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(210.dp)
-                    .background(
-                        androidx.compose.ui.graphics.Brush.verticalGradient(
-                            listOf(
-                                NothingColors.Red.copy(alpha = 0.13f),
-                                NothingColors.Red.copy(alpha = 0.04f),
-                                Color.Transparent
-                            )
-                        )
-                    )
-            )
+                    .height(260.dp)
+            ) {
+                val w = size.width
+                val h = size.height
+                drawCircle(
+                    brush = androidx.compose.ui.graphics.Brush.radialGradient(
+                        colors = listOf(NothingColors.Red.copy(alpha = 0.16f), Color.Transparent),
+                        center = androidx.compose.ui.geometry.Offset(w * 0.22f, h * 0.08f),
+                        radius = w * 0.68f
+                    ),
+                    radius = w * 0.68f,
+                    center = androidx.compose.ui.geometry.Offset(w * 0.22f, h * 0.08f)
+                )
+                drawCircle(
+                    brush = androidx.compose.ui.graphics.Brush.radialGradient(
+                        colors = listOf(NothingColors.Red.copy(alpha = 0.10f), Color.Transparent),
+                        center = androidx.compose.ui.geometry.Offset(w * 0.84f, h * 0.18f),
+                        radius = w * 0.56f
+                    ),
+                    radius = w * 0.56f,
+                    center = androidx.compose.ui.geometry.Offset(w * 0.84f, h * 0.18f)
+                )
+            }
         }
         if (showNotificationsScreen) {
             Box(modifier = Modifier.fillMaxSize().zIndex(40f)) {
@@ -1697,14 +1710,14 @@ private fun NothingTubeApp() {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .weight(1f)
                             .padding(end = 8.dp)
-                            .staggeredEntrance(startupAnimationEnabled, 0, 24f, 480, 0, startWhen = splashContentRevealed)
+                            .staggeredEntrance(startupAnimationEnabled && !liteModeEnabled, 0, 20f, 420, 0, startWhen = splashContentRevealed)
                             .clickable(
                                 interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                                 indication = null
@@ -1722,56 +1735,93 @@ private fun NothingTubeApp() {
                                 }
                             }
                     ) {
-                        DotMatrixPlayEmblem(modifier = Modifier.size(24.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
+                        DotMatrixPlayEmblem(modifier = Modifier.size(23.dp))
+                        Spacer(modifier = Modifier.width(9.dp))
                         Text(
-                            text = "NOTHING // TUBE",
+                            text = "NothingTube",
                             color = NothingColors.White,
-                            fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            letterSpacing = 1.3.sp,
+                            fontSize = 17.sp,
+                            letterSpacing = (-0.3).sp,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(if (feedLoading) Color(0xFFFFB300) else NothingColors.Red)
+                        )
                     }
-                    val hdrBtnFill = if (NothingColors.isLightTheme) NothingColors.Surface else Color(0xCC16161D)
+                    val hdrBtnFill = if (NothingColors.isLightTheme) Color(0xFFF2F2F7) else Color(0xCC16161E)
                     val hdrBtnRim = androidx.compose.ui.graphics.Brush.verticalGradient(
                         listOf(
-                            if (NothingColors.isLightTheme) NothingColors.Border else Color(0x38FFFFFF),
-                            NothingColors.Border
+                            if (NothingColors.isLightTheme) Color(0xFFDADAE4) else Color(0x2EFFFFFF),
+                            if (NothingColors.isLightTheme) Color(0xFFE6E6EE) else Color(0x0EFFFFFF)
                         )
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        if (showQuickNotifs) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(hdrBtnFill)
+                                    .border(0.8.dp, hdrBtnRim, CircleShape)
+                                    .bounceClickable(scaleDown = 0.90f) {
+                                        showNotificationsScreen = true
+                                        if (notificationsList.isEmpty()) notifRefreshNonce++
+                                    }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.NotificationsNone,
+                                    contentDescription = "Уведомления",
+                                    tint = NothingColors.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                if (unreadNotifCount > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(7.dp)
+                                            .size(6.5.dp)
+                                            .clip(CircleShape)
+                                            .background(NothingColors.Red)
+                                    )
+                                }
+                            }
+                        }
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(36.dp)
                                 .clip(CircleShape)
                                 .background(hdrBtnFill)
                                 .border(
-                                    1.dp,
-                                    if (watchPartyState.isActive) androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF30D158), Color(0x8830D158))) else hdrBtnRim,
+                                    0.8.dp,
+                                    if (watchPartyState.isActive) androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF30D158), Color(0x6630D158))) else hdrBtnRim,
                                     CircleShape
                                 )
-                                .clickable { showWatchPartyDialog = true }
+                                .bounceClickable(scaleDown = 0.90f) { showWatchPartyDialog = true }
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Groups,
                                 contentDescription = "Смотреть вместе",
                                 tint = if (watchPartyState.isActive) Color(0xFF30D158) else NothingColors.White,
-                                modifier = Modifier.size(17.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                             if (incomingInvites.isNotEmpty() || incomingFriendReqs.isNotEmpty() || watchPartyState.unreadChatCount > 0) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
-                                        .padding(4.dp)
-                                        .size(7.dp)
+                                        .padding(7.dp)
+                                        .size(6.5.dp)
                                         .clip(CircleShape)
                                         .background(NothingColors.Red)
                                 )
@@ -1780,11 +1830,11 @@ private fun NothingTubeApp() {
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(36.dp)
                                 .clip(CircleShape)
                                 .background(hdrBtnFill)
-                                .border(1.dp, hdrBtnRim, CircleShape)
-                                .clickable {
+                                .border(0.8.dp, hdrBtnRim, CircleShape)
+                                .bounceClickable(scaleDown = 0.90f) {
                                     isSearchOpen = true
                                     showSearchSuggestions = true
                                 }
@@ -1793,50 +1843,14 @@ private fun NothingTubeApp() {
                                 imageVector = Icons.Rounded.Search,
                                 contentDescription = "Поиск",
                                 tint = NothingColors.White,
-                                modifier = Modifier.size(17.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(if (!isLoggedIn) NothingColors.Red else hdrBtnFill)
-                                .border(
-                                    1.dp,
-                                    if (!isLoggedIn) androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0x55FFFFFF), NothingColors.Red)) else hdrBtnRim,
-                                    CircleShape
-                                )
-                                .clickable {
-                                    if (!isLoggedIn) showLoginScreen = true else selectedTab = "profile"
-                                }
-                                .padding(horizontal = 10.dp, vertical = 7.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        when {
-                                            feedLoading -> Color(0xFFFFB300)
-                                            isLoggedIn -> Color(0xFF30D158)
-                                            else -> Color.White
-                                        }
-                                    )
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = when {
-                                    feedLoading -> "СИНК"
-                                    isLoggedIn -> "GOOGLE"
-                                    else -> "ВОЙТИ"
-                                },
-                                color = if (!isLoggedIn) Color.White else NothingColors.White,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 9.5.sp,
-                                letterSpacing = 0.7.sp,
-                                maxLines = 1,
-                                softWrap = false
+                        if (!isLoggedIn) {
+                            NothingPillTag(
+                                text = "Войти",
+                                accent = true,
+                                onClick = { showLoginScreen = true }
                             )
                         }
                     }
@@ -1875,10 +1889,14 @@ private fun NothingTubeApp() {
                             val fromIdx = navTabOrder.indexOf(initialState).takeIf { it >= 0 } ?: 0
                             val toIdx = navTabOrder.indexOf(targetState).takeIf { it >= 0 } ?: 0
                             val dir = if (toIdx >= fromIdx) 1 else -1
-                            val glide = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
-                            (slideInHorizontally(tween(190, easing = glide)) { w -> dir * (w / 12) } +
-                                fadeIn(tween(160, easing = glide)))
-                                .togetherWith(fadeOut(tween(110)))
+                            val glide = CubicBezierEasing(0.20f, 1f, 0.32f, 1f)
+                            (slideInHorizontally(tween(250, easing = glide)) { w -> dir * (w / 10) } +
+                                androidx.compose.animation.scaleIn(initialScale = 0.985f, animationSpec = tween(250, easing = glide)) +
+                                fadeIn(tween(210, easing = glide)))
+                                .togetherWith(
+                                    slideOutHorizontally(tween(190, easing = glide)) { w -> -dir * (w / 18) } +
+                                        fadeOut(tween(140))
+                                )
                         }
                     },
                     label = "mainTabTransition",
@@ -1888,7 +1906,7 @@ private fun NothingTubeApp() {
                     "feed" -> {
                         Column(modifier = Modifier.fillMaxSize()) {
                         val renderFeedQuickBar: @Composable () -> Unit = {
-                            if (!isSearchOpen && (showQuickNotifs || showQuickQuality)) {
+                            if (false) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -2003,11 +2021,19 @@ private fun NothingTubeApp() {
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier
                                     .padding(bottom = 12.dp)
-                                    .staggeredEntrance(startupAnimationEnabled, 2, 34f, 520, 0, startWhen = splashContentRevealed)
+                                    .staggeredEntrance(startupAnimationEnabled && !liteModeEnabled, 1, 24f, 440, 0, startWhen = splashContentRevealed)
                             ) {
                                 items(categories) { cat ->
+                                    val niceLabel = when (cat) {
+                                        "РЕКОМЕНДАЦИИ" -> "Для вас"
+                                        "ТЕХНО" -> "Техно"
+                                        "МУЗЫКА" -> "Музыка"
+                                        "ИГРЫ" -> "Игры"
+                                        "ДИЗАЙН" -> "Дизайн"
+                                        else -> cat
+                                    }
                                     NothingPillTag(
-                                        text = cat,
+                                        text = niceLabel,
                                         accent = cat == selectedCategory,
                                         onClick = {
                                             if (selectedCategory != cat) {
@@ -3397,23 +3423,6 @@ private fun NothingTubeApp() {
         }
 
         if (!isSearchOpen && navBarPosition == "bottom") {
-            if (selectedTab != "shorts" && navBarStyle != "dock") {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(106.dp)
-                        .background(
-                            androidx.compose.ui.graphics.Brush.verticalGradient(
-                                listOf(
-                                    Color.Transparent,
-                                    NothingColors.Black.copy(alpha = 0.72f),
-                                    NothingColors.Black.copy(alpha = 0.94f)
-                                )
-                            )
-                        )
-                )
-            }
             CustomMainNavBar(
                 activeTab = selectedTab,
                 tabOrder = navTabOrder,

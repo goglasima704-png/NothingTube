@@ -2320,7 +2320,7 @@ fun NothingPlayerScreen(
                         } catch (_: Throwable) {
                         }
                     },
-                    qualityBadge = if (appCfg.aiEnhanceMode != "off") "$topQualityBadge • MAX" else topQualityBadge,
+                    qualityBadge = topQualityBadge,
                     getBufferedSec = { if (usingExo) (exoPlayer.bufferedPosition.coerceAtLeast(0L) / 1000f) else 0f },
                     onOpenQuality = {
                         hudTouchNonce++
@@ -3057,23 +3057,6 @@ fun NothingPlayerScreen(
         // Постоянная нижняя панель навигации в портретном режиме с мягким затемнением снизу
         if (!inPip) {
             val showBottomNavNow = !isFullscreen && !compactMini && !isRoadMode && !showChaptersSheet && !descriptionExpanded && onSelectNavTab != null && !showCommentsSheet && !showSettingsSheet && !showDownloadDialog && !showWatchPartySheet
-            if (showBottomNavNow) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(100.dp)
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color.Transparent,
-                                    NothingColors.Black.copy(alpha = 0.72f),
-                                    NothingColors.Black.copy(alpha = 0.94f)
-                                )
-                            )
-                        )
-                )
-            }
             androidx.compose.animation.AnimatedVisibility(
                 visible = showBottomNavNow,
                 enter = slideInVertically(initialOffsetY = { it }, animationSpec = tween(220)) + fadeIn(tween(180)),
@@ -4055,8 +4038,8 @@ private fun NothingPlayerHud(
 
         androidx.compose.animation.AnimatedVisibility(
             visible = visible && !isScreenLocked,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(tween(170)),
+            exit = fadeOut(tween(190)),
             modifier = Modifier.fillMaxSize()
         ) {
             Box(
@@ -4117,7 +4100,6 @@ private fun NothingPlayerHud(
                     } else {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.weight(1f)
                         ) {
                             HudCircleButton(
@@ -4128,22 +4110,6 @@ private fun NothingPlayerHud(
                                 accentBorder = false,
                                 onClick = onCollapse
                             )
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(Color(0xB80A0A0D))
-                                    .border(1.dp, NothingColors.Red, CircleShape)
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    text = qualityBadge,
-                                    color = Color.White,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 9.sp,
-                                    letterSpacing = 0.8.sp
-                                )
-                            }
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

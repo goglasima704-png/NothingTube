@@ -108,34 +108,37 @@ fun NothingPillTag(
     onClick: (() -> Unit)? = null
 ) {
     val isLight = NothingColors.isLightTheme
-    val targetBg = if (accent) NothingColors.Red else if (isLight) NothingColors.Surface else Color(0xD815151B)
+    val targetBg = if (accent) {
+        NothingColors.Red
+    } else {
+        if (isLight) Color(0xFFF2F2F7) else Color(0xCC16161D)
+    }
     val bg by androidx.compose.animation.animateColorAsState(
         targetValue = targetBg,
-        animationSpec = tween(180),
+        animationSpec = tween(200),
         label = "pillBg"
     )
     val borderBrush = if (accent) {
-        Brush.verticalGradient(listOf(Color(0x55FFFFFF), NothingColors.Red))
+        Brush.verticalGradient(listOf(Color(0x52FFFFFF), NothingColors.Red.copy(alpha = 0.7f)))
     } else {
-        Brush.verticalGradient(listOf(if (isLight) NothingColors.Border else Color(0x32FFFFFF), NothingColors.Border))
+        Brush.verticalGradient(listOf(if (isLight) Color(0xFFDADAE4) else Color(0x28FFFFFF), if (isLight) Color(0xFFE6E6EE) else Color(0x0EFFFFFF)))
     }
     Surface(
         shape = CircleShape,
         color = bg,
-        border = BorderStroke(1.dp, borderBrush),
+        border = BorderStroke(0.85.dp, borderBrush),
         modifier = if (onClick != null) Modifier.clip(CircleShape).bounceClickable(scaleDown = 0.94f, haptic = false, onClick = onClick) else Modifier
     ) {
         Text(
             text = text,
-            color = if (accent) Color.White else NothingColors.White,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold,
-            fontSize = 10.sp,
-            letterSpacing = 1.sp,
+            color = if (accent) Color.White else NothingColors.White.copy(alpha = 0.9f),
+            fontWeight = if (accent) FontWeight.SemiBold else FontWeight.Medium,
+            fontSize = 12.sp,
+            letterSpacing = 0.2.sp,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
         )
     }
 }
