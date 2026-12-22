@@ -33,13 +33,13 @@ object NothingImageLoader {
                     .okHttpClient(imgClient)
                     .memoryCache {
                         MemoryCache.Builder(appCtx)
-                            .maxSizePercent(0.32)
+                            .maxSizePercent(0.35)
                             .build()
                     }
                     .diskCache {
                         DiskCache.Builder()
                             .directory(File(appCtx.cacheDir, "nothing_thumb_cache"))
-                            .maxSizeBytes(120L * 1024L * 1024L)
+                            .maxSizeBytes(160L * 1024L * 1024L)
                             .build()
                     }
                     .allowHardware(true)

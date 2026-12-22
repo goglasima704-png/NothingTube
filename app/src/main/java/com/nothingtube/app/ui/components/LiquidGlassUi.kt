@@ -414,7 +414,17 @@ fun LiquidGlassFloatingNavBar(
                             Brush.verticalGradient(listOf(glassFillTop, glassFillBottom))
                         )
                         .border(1.dp, if (isHoldingDrag) accentColor else glassRim, CircleShape)
-                )
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth(0.55f)
+                            .padding(top = 2.dp)
+                            .height(1.5.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = if (isLight) 0.7f else 0.36f))
+                    )
+                }
             }
 
             Row(

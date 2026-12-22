@@ -158,12 +158,17 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission()
     ) { }
 
+    private var lastPipParamsKey: String = ""
+
     private val pipActionReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
             when (intent?.action) {
                 ACTION_PIP_TOGGLE_PLAY -> onPipTogglePlayCallback?.invoke()
                 ACTION_PIP_REWIND -> onPipSeekByCallback?.invoke(-10f)
                 ACTION_PIP_FORWARD -> onPipSeekByCallback?.invoke(10f)
+                ACTION_PIP_MUTE -> onPipToggleMuteCallback?.invoke()
+                ACTION_PIP_NEXT -> onPipNextCallback?.invoke()
+                ACTION_PIP_CLOSE -> onPipDismissedCallback?.invoke()
             }
         }
     }
@@ -172,16 +177,35 @@ class MainActivity : ComponentActivity() {
         private const val ACTION_PIP_TOGGLE_PLAY = "com.nothingtube.app.ACTION_PIP_TOGGLE_PLAY"
         private const val ACTION_PIP_REWIND = "com.nothingtube.app.ACTION_PIP_REWIND"
         private const val ACTION_PIP_FORWARD = "com.nothingtube.app.ACTION_PIP_FORWARD"
+        private const val ACTION_PIP_MUTE = "com.nothingtube.app.ACTION_PIP_MUTE"
+        private const val ACTION_PIP_NEXT = "com.nothingtube.app.ACTION_PIP_NEXT"
+        private const val ACTION_PIP_CLOSE = "com.nothingtube.app.ACTION_PIP_CLOSE"
         @Volatile
         var isVideoPlayingForPip: Boolean = false
         @Volatile
         var isPipPlayingNow: Boolean = false
+        @Volatile
+        var isPipMutedNow: Boolean = false
+        @Volatile
+        var pipCanGoNext: Boolean = false
+        @Volatile
+        var pipTitle: String = ""
+        @Volatile
+        var pipSubtitle: String = ""
+        @Volatile
+        var pipAspectRatio: android.util.Rational = android.util.Rational(16, 9)
         @Volatile
         var pipSourceRect: android.graphics.Rect? = null
         @Volatile
         var onPipTogglePlayCallback: (() -> Unit)? = null
         @Volatile
         var onPipSeekByCallback: ((Float) -> Unit)? = null
+        @Volatile
+        var onPipToggleMuteCallback: (() -> Unit)? = null
+        @Volatile
+        var onPipNextCallback: (() -> Unit)? = null
+        @Volatile
+        var onPipDismissedCallback: (() -> Unit)? = null
         val isInPipModeFlow = kotlinx.coroutines.flow.MutableStateFlow(false)
         val isEnteringPipFlow = kotlinx.coroutines.flow.MutableStateFlow(false)
     }
@@ -204,7 +228,12 @@ class MainActivity : ComponentActivity() {
     }
 
     @androidx.annotation.RequiresApi(Build.VERSION_CODES.O)
-    private fun buildPipParams(isPlaying: Boolean, autoEnter: Boolean): android.app.PictureInPictureParams {
+    private fun buildPipParams(
+        isPlaying: Boolean,
+        isMuted: Boolean,
+        canNext: Boolean,
+        autoEnter: Boolean
+    ): android.app.PictureInPictureParams {
         val rewAction = makePipAction(ACTION_PIP_REWIND, 700, android.R.drawable.ic_media_rew, "-10 сек")
         val playAction = makePipAction(
             ACTION_PIP_TOGGLE_PLAY,
@@ -213,34 +242,79 @@ class MainActivity : ComponentActivity() {
             if (isPlaying) "Пауза" else "Продолжить"
         )
         val fwdAction = makePipAction(ACTION_PIP_FORWARD, 702, android.R.drawable.ic_media_ff, "+10 сек")
+        val muteAction = makePipAction(
+            ACTION_PIP_MUTE,
+            703,
+            if (isMuted) android.R.drawable.ic_lock_silent_mode else android.R.drawable.ic_lock_silent_mode_off,
+            if (isMuted) "Включить звук" else "Без звука"
+        )
+        val nextAction = makePipAction(ACTION_PIP_NEXT, 704, android.R.drawable.ic_media_next, "Следующее")
+
+        val maxActions = try { maxNumPictureInPictureActions } catch (_: Throwable) { 3 }
+        val actionsList = when {
+            maxActions >= 5 && canNext -> listOf(muteAction, rewAction, playAction, fwdAction, nextAction)
+            maxActions >= 4 && canNext -> listOf(rewAction, playAction, fwdAction, nextAction)
+            maxActions >= 4 -> listOf(muteAction, rewAction, playAction, fwdAction)
+            else -> listOf(rewAction, playAction, fwdAction)
+        }
+
         val builder = android.app.PictureInPictureParams.Builder()
-            .setAspectRatio(android.util.Rational(16, 9))
-            .setActions(listOf(rewAction, playAction, fwdAction))
+            .setAspectRatio(pipAspectRatio)
+            .setActions(actionsList)
         val rect = pipSourceRect
-        if (rect != null && rect.width() > 0 && rect.height() > 0) {
+        if (!isInPictureInPictureMode && rect != null && rect.width() > 32 && rect.height() > 32) {
             builder.setSourceRectHint(rect)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             builder.setAutoEnterEnabled(autoEnter)
             builder.setSeamlessResizeEnabled(true)
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (pipTitle.isNotBlank()) builder.setTitle(pipTitle.take(60))
+            if (pipSubtitle.isNotBlank()) builder.setSubtitle(pipSubtitle.take(48))
+            builder.setCloseAction(
+                makePipAction(ACTION_PIP_CLOSE, 705, android.R.drawable.ic_menu_close_clear_cancel, "Закрыть")
+            )
+        }
         return builder.build()
     }
 
-    fun syncPipState(canAutoEnter: Boolean, isPlaying: Boolean, sourceRect: android.graphics.Rect? = pipSourceRect) {
+    fun syncPipState(
+        canAutoEnter: Boolean,
+        isPlaying: Boolean,
+        sourceRect: android.graphics.Rect? = pipSourceRect,
+        isMuted: Boolean = isPipMutedNow,
+        canNext: Boolean = pipCanGoNext,
+        title: String = pipTitle,
+        subtitle: String = pipSubtitle
+    ) {
         isVideoPlayingForPip = canAutoEnter
         isPipPlayingNow = isPlaying
-        pipSourceRect = sourceRect
+        isPipMutedNow = isMuted
+        pipCanGoNext = canNext
+        if (title.isNotBlank()) pipTitle = title
+        if (subtitle.isNotBlank()) pipSubtitle = subtitle
+        if (!isInPictureInPictureMode && sourceRect != null && sourceRect.width() > 32 && sourceRect.height() > 32) {
+            pipSourceRect = sourceRect
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val effectiveAuto = canAutoEnter && AppSettings.pipEnabled.value
+            val qRect = if (!isInPictureInPictureMode && pipSourceRect != null) {
+                val r = pipSourceRect!!
+                "${r.left / 8},${r.top / 8},${r.right / 8},${r.bottom / 8}"
+            } else "pip"
+            val key = "$effectiveAuto|$isPlaying|$isMuted|$canNext|${pipAspectRatio.numerator}:${pipAspectRatio.denominator}|$pipTitle|$pipSubtitle|$qRect"
+            if (key == lastPipParamsKey) return
+            lastPipParamsKey = key
             try {
-                setPictureInPictureParams(buildPipParams(isPlaying, canAutoEnter && AppSettings.pipEnabled.value))
+                setPictureInPictureParams(buildPipParams(isPlaying, isMuted, canNext, effectiveAuto))
             } catch (_: Throwable) {
             }
         }
     }
 
     fun updatePipActions(isPlaying: Boolean) {
-        syncPipState(isVideoPlayingForPip, isPlaying, pipSourceRect)
+        syncPipState(isVideoPlayingForPip, isPlaying, pipSourceRect, isPipMutedNow, pipCanGoNext, pipTitle, pipSubtitle)
     }
 
     override fun onUserLeaveHint() {
@@ -255,10 +329,10 @@ class MainActivity : ComponentActivity() {
                 if (!isInPictureInPictureMode) {
                     isEnteringPipFlow.value = false
                 }
-            }, 900L)
+            }, 1_600L)
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
                 try {
-                    enterPictureInPictureMode(buildPipParams(isPipPlayingNow || isVideoPlayingForPip, true))
+                    enterPictureInPictureMode(buildPipParams(isPipPlayingNow || isVideoPlayingForPip, isPipMutedNow, pipCanGoNext, true))
                 } catch (_: Throwable) {
                     isEnteringPipFlow.value = false
                 }
@@ -274,7 +348,7 @@ class MainActivity : ComponentActivity() {
         ) {
             isEnteringPipFlow.value = true
             try {
-                enterPictureInPictureMode(buildPipParams(isPipPlayingNow || isVideoPlayingForPip, true))
+                enterPictureInPictureMode(buildPipParams(isPipPlayingNow || isVideoPlayingForPip, isPipMutedNow, pipCanGoNext, true))
                 return true
             } catch (_: Throwable) {
                 isEnteringPipFlow.value = false
@@ -287,8 +361,8 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         if (!isInPictureInPictureMode) {
             isEnteringPipFlow.value = false
+            DisplayRefreshManager.applyToActivity(this, AppSettings.targetFps.value)
         }
-        DisplayRefreshManager.applyToActivity(this, AppSettings.targetFps.value)
         NothingDpiProxy.onAppResumed()
         AppUpdater.onAppResumed(this)
         com.nothingtube.app.data.UsageStatsManager.onAppForeground()
@@ -301,15 +375,29 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
+    override fun onStop() {
+        super.onStop()
+        if (isInPipModeFlow.value || isEnteringPipFlow.value) {
+            isInPipModeFlow.value = false
+            isEnteringPipFlow.value = false
+            onPipDismissedCallback?.invoke()
+        }
+    }
+
     override fun onPictureInPictureModeChanged(
         isInPictureInPictureMode: Boolean,
         newConfig: android.content.res.Configuration
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        val wasInPip = isInPipModeFlow.value
         isInPipModeFlow.value = isInPictureInPictureMode
         isEnteringPipFlow.value = false
         if (!isInPictureInPictureMode) {
-            DisplayRefreshManager.applyToActivity(this, AppSettings.targetFps.value)
+            if (wasInPip && !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+                onPipDismissedCallback?.invoke()
+            } else {
+                DisplayRefreshManager.applyToActivity(this, AppSettings.targetFps.value)
+            }
         }
     }
 
@@ -364,6 +452,9 @@ class MainActivity : ComponentActivity() {
                 addAction(ACTION_PIP_TOGGLE_PLAY)
                 addAction(ACTION_PIP_REWIND)
                 addAction(ACTION_PIP_FORWARD)
+                addAction(ACTION_PIP_MUTE)
+                addAction(ACTION_PIP_NEXT)
+                addAction(ACTION_PIP_CLOSE)
             },
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
@@ -585,6 +676,7 @@ private fun NothingTubeApp() {
 
     val downloadTasks by VideoDownloadManager.tasks.collectAsState()
     val savedFiles by VideoDownloadManager.savedFiles.collectAsState()
+    var downloadsFilter by remember { mutableStateOf("all") }
     var galleryToast by remember { mutableStateOf<String?>(null) }
     var diagResults by remember { mutableStateOf<List<String>>(emptyList()) }
     var diagRunning by remember { mutableStateOf(false) }
@@ -598,6 +690,20 @@ private fun NothingTubeApp() {
         onDispose {
             AppSessionCache.feedScrollIndex = feedListState.firstVisibleItemIndex
             AppSessionCache.feedScrollOffset = feedListState.firstVisibleItemScrollOffset
+        }
+    }
+    LaunchedEffect(feedListState.firstVisibleItemIndex, feedItems.size, extraFeedItems.size) {
+        val firstIdx = feedListState.firstVisibleItemIndex.coerceAtLeast(0)
+        val pool = if (extraFeedItems.isEmpty()) feedItems else feedItems + extraFeedItems
+        if (pool.isNotEmpty()) {
+            val from = (firstIdx + 1).coerceAtMost(pool.size)
+            val to = (firstIdx + 8).coerceAtMost(pool.size)
+            if (from < to) {
+                val urls = pool.subList(from, to).mapNotNull { it.thumbnailUrl }
+                if (urls.isNotEmpty()) {
+                    NothingImageLoader.prefetchThumbnails(context, urls)
+                }
+            }
         }
     }
     val searchListState = rememberLazyListState()
@@ -1204,6 +1310,22 @@ private fun NothingTubeApp() {
             .background(NothingColors.Black)
             .then(if (turboScrollEnabled) Modifier else Modifier.nothingDotGrid(spacing = 24.dp, dotRadius = 0.8.dp))
     ) {
+        if (!turboScrollEnabled && !NothingColors.isLightTheme && selectedTab != "shorts") {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(210.dp)
+                    .background(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            listOf(
+                                NothingColors.Red.copy(alpha = 0.13f),
+                                NothingColors.Red.copy(alpha = 0.04f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+            )
+        }
         if (activeVideo != null && isPlayerMinimized && !isInPipMode) {
             Box(modifier = Modifier.align(miniPlayerAlignment).zIndex(50f)) {
                 sharedPlayer(activeVideo!!)
@@ -2161,43 +2283,101 @@ private fun NothingTubeApp() {
                                 }
                             }
 
+                            val filteredSaved = when (downloadsFilter) {
+                                "video" -> savedFiles.filter { !it.path.endsWith(".m4a", ignoreCase = true) }
+                                "audio" -> savedFiles.filter { it.path.endsWith(".m4a", ignoreCase = true) }
+                                else -> savedFiles
+                            }
                             item {
-                                Text(
-                                    text = "СОХРАНЁННЫЕ ВИДЕО (${savedFiles.size})",
-                                    color = NothingColors.TextSecondary,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp,
-                                    letterSpacing = 1.5.sp,
-                                    modifier = Modifier.padding(top = 4.dp)
-                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                            Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(NothingColors.Red))
+                                            Text(
+                                                text = "ОФЛАЙН-ХРАНИЛИЩЕ (${savedFiles.size})",
+                                                color = NothingColors.TextSecondary,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.sp,
+                                                letterSpacing = 1.4.sp
+                                            )
+                                        }
+                                    }
+                                    if (savedFiles.isNotEmpty()) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            listOf("all" to "ВСЕ (${savedFiles.size})", "video" to "ВИДЕО", "audio" to "АУДИО").forEach { (id, lbl) ->
+                                                NothingPillTag(
+                                                    text = lbl,
+                                                    accent = downloadsFilter == id,
+                                                    onClick = {
+                                                        NothingHaptics.tick()
+                                                        downloadsFilter = id
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
 
-                            if (savedFiles.isEmpty()) {
+                            if (filteredSaved.isEmpty()) {
                                 item {
                                     ModulePlaceholder(
                                         code = "ФАЙЛЫ",
-                                        title = "ПОКА ПУСТО",
-                                        desc = "Открой любое видео и нажми СКАЧАТЬ — ролик сохранится в MP4 (со склейкой звука для 1080p+) и появится здесь для просмотра офлайн."
+                                        title = if (savedFiles.isEmpty()) "ПОКА ПУСТО" else "НЕТ ФАЙЛОВ В ФИЛЬТРЕ",
+                                        desc = if (savedFiles.isEmpty()) "Открой любое видео и нажми СКАЧАТЬ — ролик сохранится в MP4 (с русской озвучкой и без спонсоров) для просмотра офлайн." else "Переключи фильтр на «ВСЕ», чтобы увидеть остальные загрузки."
                                     )
                                 }
                             } else {
-                                items(savedFiles, key = { it.path }) { file ->
+                                items(filteredSaved, key = { it.path }) { file ->
+                                    val isAudioFile = file.path.endsWith(".m4a", ignoreCase = true)
                                     Surface(
-                                        shape = RoundedCornerShape(20.dp),
-                                        color = NothingColors.Surface,
-                                        border = BorderStroke(1.dp, NothingColors.Border),
+                                        shape = RoundedCornerShape(22.dp),
+                                        color = if (NothingColors.isLightTheme) NothingColors.Surface else Color(0xEB111117),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            androidx.compose.ui.graphics.Brush.verticalGradient(
+                                                listOf(Color(0x32FFFFFF), NothingColors.Border)
+                                            )
+                                        ),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Column(modifier = Modifier.padding(14.dp)) {
-                                            Text(
-                                                text = file.name,
-                                                color = NothingColors.White,
-                                                fontWeight = FontWeight.SemiBold,
-                                                fontSize = 14.sp,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.Top,
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text(
+                                                    text = file.name,
+                                                    color = NothingColors.White,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = 14.sp,
+                                                    lineHeight = 19.sp,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                                )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(CircleShape)
+                                                        .background(if (isAudioFile) Color(0x2830D158) else NothingColors.Red.copy(alpha = 0.2f))
+                                                        .border(1.dp, if (isAudioFile) Color(0xFF30D158).copy(alpha = 0.6f) else NothingColors.Red.copy(alpha = 0.6f), CircleShape)
+                                                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                                                ) {
+                                                    Text(
+                                                        text = if (isAudioFile) "M4A" else "MP4",
+                                                        color = Color.White,
+                                                        fontFamily = FontFamily.Monospace,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 8.5.sp
+                                                    )
+                                                }
+                                            }
                                             Spacer(modifier = Modifier.height(4.dp))
                                             Text(
                                                 text = "${file.sizeText}  •  ${file.dateText}",
@@ -3232,9 +3412,12 @@ private fun LoginPromptCard(
     onLogin: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = NothingColors.Surface,
-        border = BorderStroke(1.dp, NothingColors.Border),
+        shape = RoundedCornerShape(24.dp),
+        color = if (NothingColors.isLightTheme) NothingColors.Surface else Color(0xE8121219),
+        border = BorderStroke(
+            1.dp,
+            androidx.compose.ui.graphics.Brush.verticalGradient(listOf(NothingColors.Red.copy(alpha = 0.55f), NothingColors.Border))
+        ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
@@ -3266,9 +3449,12 @@ private fun ErrorCard(
     onDiagnostics: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = NothingColors.Surface,
-        border = BorderStroke(1.dp, NothingColors.Red),
+        shape = RoundedCornerShape(24.dp),
+        color = if (NothingColors.isLightTheme) NothingColors.Surface else Color(0xE8161014),
+        border = BorderStroke(
+            1.dp,
+            androidx.compose.ui.graphics.Brush.verticalGradient(listOf(NothingColors.Red, NothingColors.Red.copy(alpha = 0.35f)))
+        ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(18.dp)) {

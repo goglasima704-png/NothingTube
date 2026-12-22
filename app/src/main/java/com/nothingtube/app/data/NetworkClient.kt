@@ -29,12 +29,25 @@ object NetworkClient {
     private val totalLatencyMs = AtomicLong(0L)
     private val timedRequests = AtomicLong(0L)
 
+    private val dnsResultCache = java.util.concurrent.ConcurrentHashMap<String, Pair<List<InetAddress>, Long>>()
+    private const val DNS_CACHE_TTL_MS = 45_000L
+
     private val ipv4FirstDns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
+            val now = System.currentTimeMillis()
+            val cached = dnsResultCache[hostname]
+            if (cached != null && now - cached.second < DNS_CACHE_TTL_MS && cached.first.isNotEmpty()) {
+                return cached.first
+            }
             val addresses = Dns.SYSTEM.lookup(hostname)
             val v4 = addresses.filterIsInstance<Inet4Address>()
             val other = addresses.filter { it !is Inet4Address }
-            return if (v4.isNotEmpty()) v4 + other else addresses
+            val ordered = if (v4.isNotEmpty()) v4 + other else addresses
+            if (ordered.isNotEmpty()) {
+                if (dnsResultCache.size > 160) dnsResultCache.clear()
+                dnsResultCache[hostname] = ordered to now
+            }
+            return ordered
         }
     }
 
@@ -134,6 +147,7 @@ object NetworkClient {
     @Volatile private var lastPrewarmMs = 0L
 
     fun evictAllConnections(prewarm: Boolean = true) {
+        dnsResultCache.clear()
         try {
             okHttpClient.connectionPool.evictAll()
         } catch (_: Throwable) {

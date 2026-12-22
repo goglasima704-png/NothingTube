@@ -4,7 +4,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,9 +17,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,6 +51,7 @@ import coil.request.ImageRequest
 import com.nothingtube.app.data.AppSettings
 import com.nothingtube.app.data.DeArrowManager
 import com.nothingtube.app.data.NothingHaptics
+import com.nothingtube.app.data.UserLibraryManager
 import com.nothingtube.app.ui.theme.NothingColors
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -65,6 +73,7 @@ fun NothingWatchedVideoCard(
     val compactCards by AppSettings.compactFeedCards.collectAsState()
     val antiClickbaitEnabled by AppSettings.antiClickbaitEnabled.collectAsState()
     val turboScroll by com.nothingtube.app.data.DevModeManager.turboScrollEnabled.collectAsState()
+    val watchLater by UserLibraryManager.watchLater.collectAsState()
     val isLight = NothingColors.isLightTheme
 
     var displayTitle = title
@@ -113,16 +122,20 @@ fun NothingWatchedVideoCard(
     }
     val cornerRadius = if (compactCards) 18.dp else 24.dp
     val cardShape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
-    val cardFill = if (isLight) NothingColors.Surface else Color(0xE8111116)
+    val innerThumbShape = remember { RoundedCornerShape(18.dp) }
+    val cardFill = if (isLight) NothingColors.Surface else Color(0xEB101016)
     val cardBorderBrush = remember(isLight) {
         Brush.verticalGradient(
             if (isLight) listOf(Color(0xFFD6D6E2), Color(0xFFE8E8F0))
-            else listOf(Color(0x2EFFFFFF), Color(0x0EFFFFFF))
+            else listOf(Color(0x32FFFFFF), Color(0x0EFFFFFF))
         )
     }
     val resolvedQuickUrl = remember(videoUrl, thumbnailUrl) {
         videoUrl?.takeIf { it.isNotBlank() && !it.startsWith("file://") }
             ?: DeArrowManager.extractVideoId(videoUrl, thumbnailUrl)?.let { "https://www.youtube.com/watch?v=$it" }
+    }
+    val isSavedLater = remember(watchLater, resolvedQuickUrl) {
+        resolvedQuickUrl != null && UserLibraryManager.isInWatchLater(resolvedQuickUrl)
     }
     var showQuickMenu by remember(resolvedQuickUrl) { mutableStateOf(false) }
 
@@ -153,10 +166,11 @@ fun NothingWatchedVideoCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .width(144.dp)
+                        .width(146.dp)
                         .aspectRatio(16f / 9f)
                         .clip(RoundedCornerShape(12.dp))
                         .background(NothingColors.SurfaceElevated)
+                        .border(0.8.dp, Color(0x22FFFFFF), RoundedCornerShape(12.dp))
                 ) {
                     if (thumbRequest != null) {
                         AsyncImage(
@@ -178,6 +192,20 @@ fun NothingWatchedVideoCard(
                             .height(28.dp)
                             .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x88000000))))
                     )
+                    if (isSavedLater) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(5.dp)
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xCC0A0A0F))
+                                .border(1.dp, NothingColors.Red.copy(alpha = 0.7f), CircleShape)
+                        ) {
+                            Icon(Icons.Rounded.Bookmark, contentDescription = null, tint = NothingColors.Red, modifier = Modifier.size(12.dp))
+                        }
+                    }
                     if (duration.isNotBlank()) {
                         Box(
                             modifier = Modifier
@@ -255,14 +283,36 @@ fun NothingWatchedVideoCard(
                         )
                     }
                 }
+                if (resolvedQuickUrl != null) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                NothingHaptics.tick()
+                                showQuickMenu = true
+                            }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "Меню",
+                            tint = NothingColors.TextSecondary,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                }
             }
         } else {
             Column {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(start = 6.dp, end = 6.dp, top = 6.dp)
                         .aspectRatio(16f / 9f)
+                        .clip(innerThumbShape)
                         .background(NothingColors.SurfaceElevated)
+                        .border(0.8.dp, if (isLight) Color(0x18000000) else Color(0x22FFFFFF), innerThumbShape)
                 ) {
                     if (thumbRequest != null) {
                         AsyncImage(
@@ -281,16 +331,34 @@ fun NothingWatchedVideoCard(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .height(48.dp)
-                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x96000000))))
+                            .height(50.dp)
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x9C000000))))
                     )
+                    if (isSavedLater) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(9.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xCC0A0A10))
+                                .border(1.dp, NothingColors.Red.copy(alpha = 0.72f), CircleShape)
+                                .padding(horizontal = 7.dp, vertical = 3.dp)
+                        ) {
+                            Icon(Icons.Rounded.Bookmark, contentDescription = null, tint = NothingColors.Red, modifier = Modifier.size(11.dp))
+                            Text("ПОЗЖЕ", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 8.sp)
+                        }
+                    }
                     if (duration.isNotBlank()) {
-                        Box(
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .padding(end = 10.dp, bottom = if (hasProgress) 12.dp else 10.dp)
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(if (isLive) NothingColors.Red else Color(0xCC0A0A0F))
+                                .background(if (isLive) NothingColors.Red else Color(0xD40A0A0F))
                                 .border(
                                     1.dp,
                                     if (isLive) NothingColors.Red else Color(0x3DFFFFFF),
@@ -298,6 +366,14 @@ fun NothingWatchedVideoCard(
                                 )
                                 .padding(horizontal = 7.dp, vertical = 3.dp)
                         ) {
+                            if (isLive) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(5.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White)
+                                )
+                            }
                             Text(
                                 text = duration,
                                 color = Color.White,
@@ -331,12 +407,12 @@ fun NothingWatchedVideoCard(
                     verticalAlignment = Alignment.Top,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                        .padding(start = 13.dp, end = 6.dp, top = 11.dp, bottom = 12.dp)
                 ) {
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .border(1.dp, if (isLight) Color(0x22000000) else Color(0x30FFFFFF), CircleShape)
+                            .border(1.dp, if (isLight) Color(0x22000000) else Color(0x33FFFFFF), CircleShape)
                     ) {
                         YouTubeAvatar(
                             name = channel,
@@ -345,26 +421,58 @@ fun NothingWatchedVideoCard(
                             fontSize = 14.sp
                         )
                     }
-                    Spacer(modifier = Modifier.width(12.dp))
+                    Spacer(modifier = Modifier.width(11.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = displayTitle,
                             color = NothingColors.White,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 14.5.sp,
-                            lineHeight = 19.5.sp,
+                            lineHeight = 19.sp,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                         Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = if (meta.isNotBlank()) "$channel  •  $meta" else channel,
-                            color = NothingColors.TextSecondary,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = channel,
+                                color = NothingColors.TextSecondary,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (meta.isNotBlank()) {
+                                Text(
+                                    text = "  •  $meta",
+                                    color = NothingColors.TextMuted,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 9.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    if (resolvedQuickUrl != null) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    NothingHaptics.tick()
+                                    showQuickMenu = true
+                                }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "Быстрое меню",
+                                tint = NothingColors.TextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }

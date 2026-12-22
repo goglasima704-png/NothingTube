@@ -428,13 +428,18 @@ internal fun PlayerPortraitFeedSection(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0x14FFFFFF))
+                        .border(1.dp, Color(0x1EFFFFFF), RoundedCornerShape(16.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(12.dp))
                             .clickable(enabled = !data.isLocalFile) {
                                 NothingHaptics.tick()
                                 actions.onOpenChannel(data.resolvedChannelUrl, data.resolvedChannel, resolvedAvatar)

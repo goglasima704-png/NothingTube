@@ -146,7 +146,7 @@ internal fun PlayerAmbientGlowBackdrop(
                     PlayerAmbientBridge.updateLiveAccent(next.center)
                 }
             }
-            delay(480L)
+            delay(520L)
         }
     }
 
@@ -270,6 +270,7 @@ private fun extractAmbientPalette(bmp: Bitmap): AmbientPalette? {
     val midY = (h / 2).coerceIn(1, h - 1)
 
     var nonBlackPixels = 0
+    val hsv = FloatArray(3)
     fun sampleZone(x0: Int, x1: Int, y0: Int, y1: Int): Color {
         var rSum = 0L
         var gSum = 0L
@@ -301,7 +302,6 @@ private fun extractAmbientPalette(bmp: Bitmap): AmbientPalette? {
         val useR = if (cnt > 0L) (rSum / cnt).toInt() else if (allCnt > 0L) (allR / allCnt).toInt() else 48
         val useG = if (cnt > 0L) (gSum / cnt).toInt() else if (allCnt > 0L) (allG / allCnt).toInt() else 34
         val useB = if (cnt > 0L) (bSum / cnt).toInt() else if (allCnt > 0L) (allB / allCnt).toInt() else 54
-        val hsv = FloatArray(3)
         android.graphics.Color.RGBToHSV(useR, useG, useB, hsv)
         hsv[1] = (hsv[1] * 1.45f).coerceIn(0.28f, 0.94f)
         hsv[2] = hsv[2].coerceIn(0.36f, 0.88f)

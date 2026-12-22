@@ -562,20 +562,26 @@ private fun buildExactQualityOptions(
 
 @Composable
 private fun CompactMiniPlayerOverlay(
+    title: String,
     curSec: Float,
     durSec: Float,
     miniControlsVisible: Boolean,
     currentlyPlaying: Boolean,
     isMutedNow: Boolean,
+    canGoNext: Boolean,
+    playbackRate: Float,
     onTapOverlay: () -> Unit,
     onCycleSize: () -> Unit,
+    onCycleSpeed: () -> Unit,
     onClose: () -> Unit,
     onSeekBy: (Float) -> Unit,
+    onNext: () -> Unit,
     onTogglePlay: () -> Unit,
     onToggleMute: () -> Unit,
     onExpand: () -> Unit
 ) {
     val miniFrac = if (durSec > 1f) (curSec / durSec).coerceIn(0f, 1f) else 0f
+    val rateText = if (playbackRate == 1f) "1X" else if (playbackRate % 1f == 0f) "${playbackRate.toInt()}X" else "${playbackRate}X"
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -587,55 +593,65 @@ private fun CompactMiniPlayerOverlay(
     ) {
         androidx.compose.animation.AnimatedVisibility(
             visible = miniControlsVisible || !currentlyPlaying,
-            enter = fadeIn(tween(160)),
-            exit = fadeOut(tween(220)),
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(210)),
             modifier = Modifier.fillMaxSize()
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0x55000000))
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color(0x9E000000), Color(0x44000000), Color(0xA6000000))
+                        )
+                    )
             ) {
-                Box(
-                    contentAlignment = Alignment.Center,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                     modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(6.dp)
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xAA000000))
-                        .clickable(onClick = onCycleSize)
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 5.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AspectRatio,
-                        contentDescription = "Размер окна",
-                        tint = Color.White,
-                        modifier = Modifier.size(15.dp)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(25.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xB80E0E14))
+                            .border(1.dp, Color(0x36FFFFFF), CircleShape)
+                            .clickable(onClick = onCycleSize)
+                    ) {
+                        Icon(Icons.Rounded.AspectRatio, contentDescription = "Размер", tint = Color.White, modifier = Modifier.size(13.dp))
+                    }
+                    Text(
+                        text = title,
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 9.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
-                }
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xAA000000))
-                        .clickable {
-                            NothingHaptics.tick()
-                            onClose()
-                        }
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Закрыть мини-видео",
-                        tint = Color.White,
-                        modifier = Modifier.size(15.dp)
-                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(25.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xB80E0E14))
+                            .border(1.dp, Color(0x36FFFFFF), CircleShape)
+                            .clickable {
+                                NothingHaptics.tick()
+                                onClose()
+                            }
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Закрыть", tint = Color.White, modifier = Modifier.size(14.dp))
+                    }
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
                     modifier = Modifier.align(Alignment.Center)
                 ) {
                     Box(
@@ -643,23 +659,19 @@ private fun CompactMiniPlayerOverlay(
                         modifier = Modifier
                             .size(28.dp)
                             .clip(CircleShape)
-                            .background(Color(0xAA000000))
+                            .background(Color(0xB80E0E14))
+                            .border(1.dp, Color(0x30FFFFFF), CircleShape)
                             .clickable { onSeekBy(-10f) }
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Replay10,
-                            contentDescription = "-10 сек",
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp)
-                        )
+                        Icon(Icons.Rounded.Replay10, contentDescription = "-10 сек", tint = Color.White, modifier = Modifier.size(16.dp))
                     }
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .size(36.dp)
                             .clip(CircleShape)
-                            .background(Color(0xCC0A0A0D))
-                            .border(1.dp, NothingColors.Red, CircleShape)
+                            .background(Color(0xD80A0A10))
+                            .border(1.2.dp, NothingColors.Red, CircleShape)
                             .clickable(onClick = onTogglePlay)
                     ) {
                         Icon(
@@ -674,53 +686,77 @@ private fun CompactMiniPlayerOverlay(
                         modifier = Modifier
                             .size(28.dp)
                             .clip(CircleShape)
-                            .background(Color(0xAA000000))
+                            .background(Color(0xB80E0E14))
+                            .border(1.dp, Color(0x30FFFFFF), CircleShape)
                             .clickable { onSeekBy(10f) }
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Forward10,
-                            contentDescription = "+10 сек",
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp)
-                        )
+                        Icon(Icons.Rounded.Forward10, contentDescription = "+10 сек", tint = Color.White, modifier = Modifier.size(16.dp))
+                    }
+                    if (canGoNext) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xB80E0E14))
+                                .border(1.dp, Color(0x30FFFFFF), CircleShape)
+                                .clickable(onClick = onNext)
+                        ) {
+                            Icon(Icons.Rounded.SkipNext, contentDescription = "Следующее", tint = Color.White, modifier = Modifier.size(15.dp))
+                        }
                     }
                 }
-                Box(
-                    contentAlignment = Alignment.Center,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(start = 6.dp, bottom = 7.dp)
-                        .size(26.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xAA000000))
-                        .clickable(onClick = onToggleMute)
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(start = 6.dp, end = 6.dp, bottom = 7.dp)
                 ) {
-                    Icon(
-                        imageVector = if (isMutedNow) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
-                        contentDescription = "Звук",
-                        tint = if (isMutedNow) NothingColors.Red else Color.White,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 6.dp, bottom = 7.dp)
-                        .size(26.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xAA000000))
-                        .clickable {
-                            NothingHaptics.tick()
-                            onExpand()
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xB80E0E14))
+                                .border(1.dp, if (isMutedNow) NothingColors.Red else Color(0x30FFFFFF), CircleShape)
+                                .clickable(onClick = onToggleMute)
+                        ) {
+                            Icon(
+                                imageVector = if (isMutedNow) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                                contentDescription = "Звук",
+                                tint = if (isMutedNow) NothingColors.Red else Color.White,
+                                modifier = Modifier.size(13.dp)
+                            )
                         }
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Fullscreen,
-                        contentDescription = "Развернуть",
-                        tint = Color.White,
-                        modifier = Modifier.size(15.dp)
-                    )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color(0xB80E0E14))
+                                .border(1.dp, if (playbackRate != 1f) NothingColors.Red else Color(0x30FFFFFF), CircleShape)
+                                .clickable(onClick = onCycleSpeed)
+                                .padding(horizontal = 6.dp, vertical = 3.dp)
+                        ) {
+                            Text(rateText, color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 8.sp)
+                        }
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(25.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xB80E0E14))
+                            .border(1.dp, Color(0x36FFFFFF), CircleShape)
+                            .clickable {
+                                NothingHaptics.tick()
+                                onExpand()
+                            }
+                    ) {
+                        Icon(Icons.Rounded.Fullscreen, contentDescription = "Развернуть", tint = Color.White, modifier = Modifier.size(14.dp))
+                    }
                 }
             }
         }
@@ -884,8 +920,8 @@ fun NothingPlayerScreen(
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
         val fastLoadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(5_000, 30_000, 250, 600)
-            .setBackBuffer(12_000, true)
+            .setBufferDurationsMs(6_000, 45_000, 180, 450)
+            .setBackBuffer(15_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
         ExoPlayer.Builder(context)
@@ -923,8 +959,10 @@ fun NothingPlayerScreen(
         }
     }
 
-    LaunchedEffect(appCfg.targetFps, isFullscreen, exoFirstFrame, webHadReady) {
-        activity?.let { DisplayRefreshManager.applyToActivity(it, appCfg.targetFps) }
+    LaunchedEffect(appCfg.targetFps, isFullscreen, exoFirstFrame, webHadReady, inPip) {
+        if (!inPip) {
+            activity?.let { DisplayRefreshManager.applyToActivity(it, appCfg.targetFps) }
+        }
     }
 
     LaunchedEffect(isFullscreen) {
@@ -998,6 +1036,12 @@ fun NothingPlayerScreen(
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (videoSize.height > 0) {
                     exoLiveHeight = videoSize.height
+                    if (videoSize.width > 0) {
+                        val ratio = videoSize.width.toFloat() / videoSize.height.toFloat()
+                        if (ratio in 0.45f..2.35f) {
+                            MainActivity.pipAspectRatio = android.util.Rational(videoSize.width, videoSize.height)
+                        }
+                    }
                 }
             }
 
@@ -1473,16 +1517,29 @@ fun NothingPlayerScreen(
         onToggleWebMute = { webController.toggleMute() }
     )
 
-    LaunchedEffect(currentlyPlaying, isRoadMode, isMinimized, inPip, appCfg.pipEnabled, pipBoundsRect) {
-        val canPip = appCfg.pipEnabled && currentlyPlaying && !isRoadMode && !isMinimized
+    val pipNextActionRef = remember { arrayOfNulls<() -> Unit>(1) }
+    pipNextActionRef[0] = {
+        if (canGoNext) {
+            onNextVideo(latestCurSec, nextCandidate)
+        }
+    }
+    val pipMutedNow = if (usingExo) exoMuted else webState.isMuted
+
+    LaunchedEffect(currentlyPlaying, isBufferingNow, isRoadMode, isMinimized, inPip, appCfg.pipEnabled, pipBoundsRect, pipMutedNow, canGoNext, resolvedTitle, resolvedChannel) {
+        val activePlayback = currentlyPlaying || isBufferingNow || (usingExo && exoPlayer.playWhenReady)
+        val canPip = appCfg.pipEnabled && !isRoadMode && !isMinimized && (activePlayback || inPip)
         (activity as? MainActivity)?.syncPipState(
             canAutoEnter = canPip,
             isPlaying = currentlyPlaying,
-            sourceRect = pipBoundsRect
+            sourceRect = pipBoundsRect,
+            isMuted = pipMutedNow,
+            canNext = canGoNext,
+            title = resolvedTitle,
+            subtitle = resolvedChannel
         )
     }
 
-    DisposableEffect(usingExo, usingWeb, exoPlayer, webController) {
+    DisposableEffect(usingExo, usingWeb, exoPlayer, webController, videoId) {
         MainActivity.onPipTogglePlayCallback = {
             if (usingExo) {
                 if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
@@ -1498,16 +1555,42 @@ fun NothingPlayerScreen(
                 webController.seekBy(delta)
             }
         }
+        MainActivity.onPipToggleMuteCallback = {
+            if (usingExo) {
+                exoMuted = !exoMuted
+                exoPlayer.volume = if (exoMuted) 0f else 1f
+            } else if (usingWeb) {
+                webController.toggleMute()
+            }
+        }
+        MainActivity.onPipNextCallback = {
+            pipNextActionRef[0]?.invoke()
+        }
+        MainActivity.onPipDismissedCallback = {
+            if (usingExo) {
+                exoPlayer.pause()
+            } else if (usingWeb) {
+                webController.setBackgroundAudioMode(false)
+                webController.pauseForBackground()
+            }
+            if (com.nothingtube.app.data.YandexVotManager.state.value.videoId == videoId) {
+                com.nothingtube.app.data.YandexVotManager.stop()
+            }
+        }
         onDispose {
             MainActivity.onPipTogglePlayCallback = null
             MainActivity.onPipSeekByCallback = null
+            MainActivity.onPipToggleMuteCallback = null
+            MainActivity.onPipNextCallback = null
+            MainActivity.onPipDismissedCallback = null
+            MainActivity.pipAspectRatio = android.util.Rational(16, 9)
             (activity as? MainActivity)?.syncPipState(false, false, null)
         }
     }
 
-    LaunchedEffect(inPip, isRoadMode, usingWeb, usingExo) {
+    LaunchedEffect(inPip, isRoadMode, appCfg.pipEnabled, isMinimized, usingWeb, usingExo) {
         if (usingWeb) {
-            webController.setBackgroundAudioMode(isRoadMode || inPip)
+            webController.setBackgroundAudioMode(isRoadMode || inPip || (appCfg.pipEnabled && !isMinimized))
             webController.setPipMode(inPip)
         }
         if (inPip) {
@@ -1623,12 +1706,16 @@ fun NothingPlayerScreen(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_STOP -> {
-                    if (!curRoadMode && !curInPip) {
+                    if (!curRoadMode) {
                         wasPlayingBeforeStop = curPlayingState
                         if (curUsingExo) {
                             exoPlayer.pause()
                         } else if (curUsingWeb) {
+                            webController.setBackgroundAudioMode(false)
                             webController.pauseForBackground()
+                        }
+                        if (com.nothingtube.app.data.YandexVotManager.state.value.videoId == videoId) {
+                            com.nothingtube.app.data.YandexVotManager.stop()
                         }
                     }
                 }
@@ -1927,9 +2014,9 @@ fun NothingPlayerScreen(
             modifier = if (compactMini) {
                 Modifier
                     .width(animMiniWidth)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(18.dp))
                     .background(Color.Black)
-                    .border(1.dp, Color(0x55FFFFFF), RoundedCornerShape(16.dp))
+                    .border(1.2.dp, Brush.verticalGradient(listOf(NothingColors.Red.copy(alpha = 0.72f), Color(0x40FFFFFF))), RoundedCornerShape(18.dp))
             } else {
                 Modifier
                     .fillMaxSize()
@@ -2435,13 +2522,33 @@ fun NothingPlayerScreen(
                         modifier = Modifier.align(Alignment.BottomStart)
                     )
                 }
+                if (inPip && durSec > 1f) {
+                    val pipFrac = (curSec / durSec).coerceIn(0f, 1f)
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .height(2.5.dp)
+                            .background(Color(0x40FFFFFF))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(pipFrac)
+                                .height(2.5.dp)
+                                .background(NothingColors.Red)
+                        )
+                    }
+                }
                 if (compactMini) {
                     CompactMiniPlayerOverlay(
+                        title = resolvedTitle,
                         curSec = curSec,
                         durSec = durSec,
                         miniControlsVisible = miniControlsVisible,
                         currentlyPlaying = currentlyPlaying,
                         isMutedNow = isMutedNow,
+                        canGoNext = canGoNext,
+                        playbackRate = playbackRate,
                         onTapOverlay = {
                             if (miniControlsVisible) {
                                 onExpand()
@@ -2459,6 +2566,17 @@ fun NothingPlayerScreen(
                                 else -> 178f
                             }
                         },
+                        onCycleSpeed = {
+                            miniTouchNonce++
+                            NothingHaptics.tick()
+                            val nextRate = when {
+                                playbackRate < 1.2f -> 1.5f
+                                playbackRate < 1.8f -> 2.0f
+                                else -> 1.0f
+                            }
+                            playbackRate = nextRate
+                            if (usingExo) exoPlayer.setPlaybackSpeed(nextRate) else webController.setPlaybackRate(nextRate)
+                        },
                         onClose = onClose,
                         onSeekBy = { delta ->
                             miniTouchNonce++
@@ -2468,6 +2586,11 @@ fun NothingPlayerScreen(
                             } else {
                                 webController.seekBy(delta)
                             }
+                        },
+                        onNext = {
+                            miniTouchNonce++
+                            NothingHaptics.tick()
+                            if (canGoNext) onNextVideo(curSec, nextCandidate)
                         },
                         onTogglePlay = {
                             miniTouchNonce++
@@ -4413,10 +4536,13 @@ private fun HudCircleButton(
             .size(size)
             .alpha(if (enabled) 1f else 0.38f)
             .clip(CircleShape)
-            .background(Color(0xB80A0A0D))
+            .background(
+                Brush.verticalGradient(listOf(Color(0xCC181822), Color(0xB80A0A0F)))
+            )
             .border(
                 1.dp,
-                if (accentBorder) NothingColors.Red else Color(0x44FFFFFF),
+                if (accentBorder) Brush.verticalGradient(listOf(NothingColors.Red, NothingColors.Red.copy(alpha = 0.55f)))
+                else Brush.verticalGradient(listOf(Color(0x52FFFFFF), Color(0x20FFFFFF))),
                 CircleShape
             )
             .clickable(enabled = enabled, onClick = onClick)
