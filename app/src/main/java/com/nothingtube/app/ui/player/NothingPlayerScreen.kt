@@ -1128,7 +1128,7 @@ fun NothingPlayerScreen(
                 val nextDur = d / 1000f
                 if (nextDur != exoDurationSec) exoDurationSec = nextDur
             }
-            delay(if (exoIsPlaying) (if (appCfg.liteModeEnabled) 450L else 250L) else 700L)
+            delay(if (exoIsPlaying) (if (appCfg.liteModeEnabled || isMinimized) 480L else 250L) else 750L)
         }
     }
 
@@ -3740,7 +3740,7 @@ private fun NothingPlayerHud(
         if (!visible) return@LaunchedEffect
         while (true) {
             bufferedSec = currentGetBuffered().coerceAtLeast(0f)
-            delay(400L)
+            delay(700L)
         }
     }
 
@@ -4100,6 +4100,7 @@ private fun NothingPlayerHud(
                     } else {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.weight(1f)
                         ) {
                             HudCircleButton(
@@ -4110,9 +4111,50 @@ private fun NothingPlayerHud(
                                 accentBorder = false,
                                 onClick = onCollapse
                             )
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Brush.verticalGradient(listOf(Color(0xCC181822), Color(0xB80A0A0F))))
+                                    .border(1.dp, NothingColors.Red.copy(alpha = 0.78f), CircleShape)
+                                    .clickable { onOpenQuality() }
+                                    .padding(horizontal = 9.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    text = qualityBadge,
+                                    color = Color.White,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 9.5.sp,
+                                    letterSpacing = 0.6.sp,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (isFullscreen) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Brush.verticalGradient(listOf(Color(0xCC181822), Color(0xB80A0A0F))))
+                                    .border(1.dp, NothingColors.Red.copy(alpha = 0.78f), CircleShape)
+                                    .clickable { onOpenQuality() }
+                                    .padding(horizontal = 9.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    text = qualityBadge,
+                                    color = Color.White,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 9.5.sp,
+                                    letterSpacing = 0.6.sp,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                         if (showCaptionsQuickBtn && hudShowCaptions) {
                             HudCircleButton(
                                 icon = Icons.Rounded.ClosedCaption,
@@ -4323,30 +4365,6 @@ private fun NothingPlayerHud(
                                 letterSpacing = 0.8.sp,
                                 maxLines = 1
                             )
-                            val bufAheadSec = (bufferedSec - currentSec).toInt()
-                            val qPillText = if (isFullscreen && bufAheadSec >= 3) {
-                                "$qualityBadge • +${bufAheadSec}с"
-                            } else {
-                                qualityBadge
-                            }
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(Color(0x990A0A0D))
-                                    .border(1.dp, NothingColors.Red.copy(alpha = 0.75f), CircleShape)
-                                    .clickable { onOpenQuality() }
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            ) {
-                                Text(
-                                    text = qPillText,
-                                    color = Color.White,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 8.5.sp,
-                                    maxLines = 1
-                                )
-                            }
                             if (activeChapter != null && hudShowChapter) {
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Row(

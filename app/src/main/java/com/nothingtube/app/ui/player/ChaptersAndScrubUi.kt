@@ -4,8 +4,16 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -206,8 +214,17 @@ internal fun ChaptersSheetOverlay(
     onDismiss: () -> Unit
 ) {
     val config = LocalConfiguration.current
+    val density = LocalDensity.current
     val videoHeightDp = (config.screenWidthDp * 9f / 16f).dp
+    val dismissThresholdPx = with(density) { 96.dp.toPx() }
     val activeChapter = remember(chapters, currentSec) { findCurrentChapter(chapters, currentSec) }
+    var dragPx by remember { mutableFloatStateOf(0f) }
+    var dragging by remember { mutableStateOf(false) }
+    val animOffsetPx by animateFloatAsState(
+        targetValue = dragPx,
+        animationSpec = if (dragging) tween(0) else spring(dampingRatio = 0.78f, stiffness = 420f),
+        label = "chaptersDragY"
+    )
 
     Box(
         contentAlignment = if (isFullscreen) Alignment.Center else Alignment.BottomCenter,
@@ -232,12 +249,13 @@ internal fun ChaptersSheetOverlay(
             .navigationBarsPadding()
     ) {
         Surface(
-            shape = if (!isFullscreen) RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp) else RoundedCornerShape(22.dp),
-            color = NothingColors.Surface,
-            border = if (!isFullscreen) null else BorderStroke(1.dp, NothingColors.Border),
+            shape = if (!isFullscreen) RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp) else RoundedCornerShape(22.dp),
+            color = if (NothingColors.isLightTheme) Color(0xFAFFFFFF) else Color(0xEE0D0D13),
+            border = BorderStroke(1.dp, Brush.verticalGradient(listOf(NothingColors.Red.copy(alpha = 0.55f), NothingColors.Border))),
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 520.dp)
+                .graphicsLayer { translationY = animOffsetPx }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -245,15 +263,46 @@ internal fun ChaptersSheetOverlay(
                 )
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                Box(
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .padding(top = 8.dp)
-                        .width(38.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(NothingColors.Border)
-                )
+                        .fillMaxWidth()
+                        .pointerInput(dismissThresholdPx) {
+                            detectVerticalDragGestures(
+                                onDragStart = { dragging = true },
+                                onDragEnd = {
+                                    dragging = false
+                                    if (dragPx >= dismissThresholdPx) onDismiss() else dragPx = 0f
+                                },
+                                onDragCancel = {
+                                    dragging = false
+                                    dragPx = 0f
+                                }
+                            ) { change, dragAmount ->
+                                change.consume()
+                                dragPx = (dragPx + dragAmount).coerceAtLeast(0f)
+                            }
+                        }
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = onDismiss
+                            )
+                            .padding(top = 10.dp, bottom = 4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(44.dp)
+                                .height(4.5.dp)
+                                .clip(CircleShape)
+                                .background(if (dragging) NothingColors.Red else Color(0x55FFFFFF))
+                        )
+                    }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -291,7 +340,8 @@ internal fun ChaptersSheetOverlay(
                         )
                     }
                 }
-                Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(NothingColors.Border))
+                }
+                Box(modifier = Modifier.fillMaxWidth().height(0.8.dp).background(NothingColors.Border))
                 LazyColumn(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),

@@ -978,7 +978,7 @@ internal fun PlayerSecondaryModalsHost(
         val dateStr = state.ruMeta?.uploadDate?.takeIf { it.isNotBlank() }
             ?: state.initialVideo.metaText.substringAfter(" • ", "").ifBlank { "—" }
         val avatar = state.directDetails?.avatarUrl ?: state.initialVideo.avatarUrl
-        VideoDescriptionSheet(
+        LiquidVideoDescriptionSheet(
             title = state.resolvedTitle,
             channelName = state.resolvedChannel,
             avatarUrl = avatar,

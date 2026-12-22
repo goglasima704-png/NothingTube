@@ -26,6 +26,7 @@ import org.json.JSONObject
 import java.security.SecureRandom
 import java.util.Collections
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 data class FriendEntry(
@@ -116,12 +117,15 @@ object SocialFriendsManager {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val random = SecureRandom()
     private val dismissedInviteIds = Collections.synchronizedSet(HashSet<String>())
+    private val lastDmRoomRaw = ConcurrentHashMap<String, String>()
+    private val lastPushedReadMsgTs = ConcurrentHashMap<String, Long>()
 
     @Volatile private var prefs: SharedPreferences? = null
     @Volatile private var isForeground: Boolean = false
     @Volatile private var pollJob: Job? = null
     @Volatile private var lastPresencePushMs: Long = 0L
     @Volatile private var lastFriendsStatusMs: Long = 0L
+    @Volatile private var lastMailboxRaw: String = ""
 
     private val _myFriendCode = MutableStateFlow("")
     val myFriendCode: StateFlow<String> = _myFriendCode.asStateFlow()
@@ -141,8 +145,20 @@ object SocialFriendsManager {
     private val _dmReadTs = MutableStateFlow<DmReadTsMap>(emptyMap())
     val dmReadTs: StateFlow<DmReadTsMap> = _dmReadTs.asStateFlow()
 
+    private val _peerDmReadTs = MutableStateFlow<DmReadTsMap>(emptyMap())
+    val peerDmReadTs: StateFlow<DmReadTsMap> = _peerDmReadTs.asStateFlow()
+
     private val _unreadDmFriendsCount = MutableStateFlow(0)
     val unreadDmFriendsCount: StateFlow<Int> = _unreadDmFriendsCount.asStateFlow()
+
+    private val apiClient: OkHttpClient by lazy {
+        NetworkClient.okHttpClient.newBuilder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .writeTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(10, TimeUnit.SECONDS)
+            .build()
+    }
 
     private fun recomputeUnreadCount() {
         val myCode = _myFriendCode.value
@@ -160,17 +176,30 @@ object SocialFriendsManager {
 
     fun markDmRead(friendCode: String) {
         val clean = friendCode.trim().uppercase(Locale.US)
-        if (clean.length != 6) return
-        val lastTs = _dmMessages.value[clean]?.lastOrNull()?.timestampMs ?: WatchPartyManager.estimatedServerNowMs()
+        val myCode = _myFriendCode.value
+        if (clean.length != 6 || myCode.length != 6) return
+        val latestMsgTs = _dmMessages.value[clean]?.lastOrNull()?.timestampMs ?: 0L
+        val target = maxOf(_dmReadTs.value[clean] ?: 0L, latestMsgTs, WatchPartyManager.estimatedServerNowMs())
         val next = _dmReadTs.value.toMutableMap()
-        val prev = next[clean] ?: 0L
-        val target = maxOf(prev, lastTs, WatchPartyManager.estimatedServerNowMs())
         next[clean] = target
         _dmReadTs.value = next
         val obj = JSONObject()
         for ((k, v) in next) obj.put(k, v)
         prefs?.edit()?.putString(KEY_DM_READ_TS, obj.toString())?.apply()
         recomputeUnreadCount()
+
+        val prevPushed = lastPushedReadMsgTs[clean] ?: -1L
+        if (prevPushed < 0L || latestMsgTs > prevPushed) {
+            lastPushedReadMsgTs[clean] = maxOf(latestMsgTs, 1L)
+            val roomId = dmRoomId(clean)
+            scope.launch {
+                try {
+                    val body = JSONObject().put("ts", JSONObject().put(".sv", "timestamp"))
+                    executeJson("PUT", "$DB_BASE_URL/rooms/$roomId/readBy/$myCode.json", body)
+                } catch (_: Throwable) {
+                }
+            }
+        }
     }
 
     fun isFriendUnread(friendCode: String): Boolean {
@@ -189,15 +218,6 @@ object SocialFriendsManager {
             }
         }.awaitAll()
         recomputeUnreadCount()
-    }
-
-    private val apiClient: OkHttpClient by lazy {
-        NetworkClient.okHttpClient.newBuilder()
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(8, TimeUnit.SECONDS)
-            .writeTimeout(8, TimeUnit.SECONDS)
-            .callTimeout(10, TimeUnit.SECONDS)
-            .build()
     }
 
     fun init(context: Context) {
@@ -289,7 +309,7 @@ object SocialFriendsManager {
         val roomId = dmRoomId(cleanCode)
         try {
             val req = Request.Builder()
-                .url("$DB_BASE_URL/rooms/$roomId/messages.json")
+                .url("$DB_BASE_URL/rooms/$roomId.json")
                 .header("Accept", "application/json")
                 .get()
                 .build()
@@ -297,18 +317,42 @@ object SocialFriendsManager {
                 if (!resp.isSuccessful) return@withContext _dmMessages.value[cleanCode].orEmpty()
                 resp.body?.string()?.trim().orEmpty()
             }
+            if (raw.isNotEmpty() && raw == lastDmRoomRaw[cleanCode]) {
+                return@withContext _dmMessages.value[cleanCode].orEmpty()
+            }
             if (raw.isBlank() || raw == "null" || !raw.startsWith("{")) {
+                lastDmRoomRaw[cleanCode] = raw
+                if (_dmMessages.value[cleanCode] != null) {
+                    val map = _dmMessages.value.toMutableMap()
+                    map[cleanCode] = emptyList()
+                    _dmMessages.value = map
+                }
+                return@withContext emptyList()
+            }
+            lastDmRoomRaw[cleanCode] = raw
+            val roomRoot = JSONObject(raw)
+            val peerTs = roomRoot.optJSONObject("readBy")
+                ?.optJSONObject(cleanCode)
+                ?.optLong("ts", 0L) ?: 0L
+            if (peerTs > 0L && _peerDmReadTs.value[cleanCode] != peerTs) {
+                val pMap = _peerDmReadTs.value.toMutableMap()
+                pMap[cleanCode] = peerTs
+                _peerDmReadTs.value = pMap
+            }
+
+            val msgsObj = roomRoot.optJSONObject("messages")
+            if (msgsObj == null) {
                 val map = _dmMessages.value.toMutableMap()
                 map[cleanCode] = emptyList()
                 _dmMessages.value = map
+                recomputeUnreadCount()
                 return@withContext emptyList()
             }
-            val root = JSONObject(raw)
             val out = ArrayList<DirectMessage>()
-            val keys = root.keys()
+            val keys = msgsObj.keys()
             while (keys.hasNext()) {
                 val k = keys.next()
-                val o = root.optJSONObject(k) ?: continue
+                val o = msgsObj.optJSONObject(k) ?: continue
                 val txt = o.optString("text", "").trim()
                 val vid = o.optString("videoId", "").trim()
                 if (txt.isBlank() && vid.length != 11) continue
@@ -371,6 +415,7 @@ object SocialFriendsManager {
         val curMap = _dmMessages.value.toMutableMap()
         curMap[cleanCode] = (curMap[cleanCode].orEmpty() + localMsg).sortedBy { it.timestampMs }.takeLast(80)
         _dmMessages.value = curMap
+        lastDmRoomRaw.remove(cleanCode)
         try {
             val body = JSONObject().apply {
                 put("senderCode", myCode)
@@ -456,6 +501,7 @@ object SocialFriendsManager {
             )
             upsertLocalFriend(entry)
             _incomingRequests.value = _incomingRequests.value.filterNot { it.fromCode == req.fromCode }
+            lastMailboxRaw = ""
             try {
                 deletePath("/rooms/USR${_myFriendCode.value}/friendReqs/${req.fromCode}.json")
                 refreshFriendsPresence()
@@ -466,6 +512,7 @@ object SocialFriendsManager {
 
     fun declineFriendRequest(fromCode: String) {
         _incomingRequests.value = _incomingRequests.value.filterNot { it.fromCode == fromCode }
+        lastMailboxRaw = ""
         scope.launch {
             try {
                 deletePath("/rooms/USR${_myFriendCode.value}/friendReqs/$fromCode.json")
@@ -530,6 +577,7 @@ object SocialFriendsManager {
     fun dismissInvite(inviteId: String) {
         dismissedInviteIds.add(inviteId)
         _incomingInvites.value = _incomingInvites.value.filterNot { it.id == inviteId }
+        lastMailboxRaw = ""
         scope.launch {
             try {
                 deletePath("/rooms/USR${_myFriendCode.value}/invites/$inviteId.json")
@@ -583,6 +631,8 @@ object SocialFriendsManager {
             if (!resp.isSuccessful) return
             resp.body?.string()?.trim().orEmpty()
         }
+        if (raw.isNotEmpty() && raw == lastMailboxRaw) return
+        lastMailboxRaw = raw
         if (raw.isBlank() || raw == "null" || !raw.startsWith("{")) return
         val root = JSONObject(raw)
         val nowServer = WatchPartyManager.estimatedServerNowMs()

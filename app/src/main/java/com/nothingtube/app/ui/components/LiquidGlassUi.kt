@@ -263,14 +263,14 @@ fun LiquidGlassFloatingNavBar(
     var isHoldingDrag by remember { mutableStateOf(false) }
     var dragX by remember { mutableStateOf(0f) }
     var hoverIdx by remember { mutableStateOf(-1) }
-    val dragSlopPx = with(density) { 10.dp.toPx() }
+    val dragSlopPx = with(density) { 7.dp.toPx() }
 
     val dropletStretch = remember { Animatable(1f) }
     LaunchedEffect(selectedIdx, liteMode) {
-        if (!liteMode) {
+        if (!liteMode && !isHoldingDrag) {
             dropletStretch.snapTo(1f)
-            dropletStretch.animateTo(1.16f, tween(90))
-            dropletStretch.animateTo(1f, spring(dampingRatio = 0.56f, stiffness = 420f))
+            dropletStretch.animateTo(1.15f, tween(85))
+            dropletStretch.animateTo(1f, spring(dampingRatio = 0.58f, stiffness = 420f))
         }
     }
 
@@ -337,7 +337,7 @@ fun LiquidGlassFloatingNavBar(
                         var holdActivated = false
                         var released = false
 
-                        val waitResult = withTimeoutOrNull(210L) {
+                        val waitResult = withTimeoutOrNull(145L) {
                             while (true) {
                                 val ev = awaitPointerEvent()
                                 val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
@@ -374,6 +374,11 @@ fun LiquidGlassFloatingNavBar(
                             lastIdx = ((lastX / w) * count).toInt().coerceIn(0, count - 1)
                             hoverIdx = lastIdx
                             NothingHaptics.tap()
+                            currentItems.getOrNull(lastIdx)?.let { item ->
+                                if (item.first != currentActiveTab) {
+                                    currentOnSelect(item.first)
+                                }
+                            }
 
                             while (true) {
                                 val ev = awaitPointerEvent()
@@ -384,7 +389,11 @@ fun LiquidGlassFloatingNavBar(
                                     isHoldingDrag = false
                                     hoverIdx = -1
                                     ch.consume()
-                                    currentItems.getOrNull(finalIdx)?.let { currentOnSelect(it.first) }
+                                    currentItems.getOrNull(finalIdx)?.let { item ->
+                                        if (item.first != currentActiveTab) {
+                                            currentOnSelect(item.first)
+                                        }
+                                    }
                                     break
                                 }
                                 dragX = lastX
@@ -393,6 +402,11 @@ fun LiquidGlassFloatingNavBar(
                                     lastIdx = curIdx
                                     hoverIdx = curIdx
                                     NothingHaptics.tick()
+                                    currentItems.getOrNull(curIdx)?.let { item ->
+                                        if (item.first != currentActiveTab) {
+                                            currentOnSelect(item.first)
+                                        }
+                                    }
                                 }
                                 ch.consume()
                             }
