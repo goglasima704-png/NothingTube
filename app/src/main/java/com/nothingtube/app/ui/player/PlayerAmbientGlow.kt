@@ -90,15 +90,18 @@ internal fun PlayerAmbientGlowBackdrop(
     isVideoReady: Boolean = false,
     usingExo: Boolean = false,
     videoBoundsRect: Rect? = null,
+    enabled: Boolean = true,
+    intensity: Float = 0.58f,
+    liveCapture: Boolean = true,
     modifier: Modifier = Modifier
 ) {
+    if (!enabled) return
     val context = LocalContext.current
     val activity = context as? Activity
     val latestBounds by rememberUpdatedState(videoBoundsRect)
     var palette by remember(thumbnailUrl) { mutableStateOf(AmbientPalette()) }
     val sampleBitmap = remember { Bitmap.createBitmap(24, 14, Bitmap.Config.ARGB_8888) }
 
-    // Начальная палитра по обложке, пока не пошёл первый живой кадр
     LaunchedEffect(thumbnailUrl) {
         val url = thumbnailUrl?.trim().orEmpty()
         if (url.isBlank()) return@LaunchedEffect
@@ -126,10 +129,9 @@ internal fun PlayerAmbientGlowBackdrop(
         }
     }
 
-    // Живой Ambilight: захват актуальных кадров видео каждые ~480 мс
-    LaunchedEffect(thumbnailUrl, isPlaying, isVideoReady, usingExo) {
-        if (!isPlaying || !isVideoReady || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return@LaunchedEffect
-        delay(300L)
+    LaunchedEffect(thumbnailUrl, isPlaying, isVideoReady, usingExo, liveCapture) {
+        if (!liveCapture || !isPlaying || !isVideoReady || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return@LaunchedEffect
+        delay(350L)
         while (isActive) {
             val copied = copyLiveVideoFrame(
                 usingExo = usingExo,
@@ -146,7 +148,7 @@ internal fun PlayerAmbientGlowBackdrop(
                     PlayerAmbientBridge.updateLiveAccent(next.center)
                 }
             }
-            delay(520L)
+            delay(540L)
         }
     }
 
@@ -154,7 +156,9 @@ internal fun PlayerAmbientGlowBackdrop(
     val centerColor by animateColorAsState(palette.center, tween(650), label = "ambCenter")
     val rightColor by animateColorAsState(palette.right, tween(650), label = "ambRight")
     val topColor by animateColorAsState(palette.top, tween(650), label = "ambTop")
-    val glowAlpha by animateFloatAsState(if (isPlaying) 0.58f else 0.30f, tween(550), label = "ambAlpha")
+    val safeIntensity = intensity.coerceIn(0.15f, 1.0f)
+    val targetAlpha = if (isPlaying) safeIntensity else (safeIntensity * 0.52f)
+    val glowAlpha by animateFloatAsState(targetAlpha, tween(520), label = "ambAlpha")
 
     Canvas(modifier = modifier) {
         val w = size.width

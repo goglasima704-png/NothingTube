@@ -544,7 +544,13 @@ private fun NothingTubeApp() {
     val antiClickbaitThumbs by AppSettings.antiClickbaitThumbs.collectAsState()
     val antiClickbaitApi by AppSettings.antiClickbaitDeArrowApi.collectAsState()
     val nightAudioEnabled by AppSettings.nightAudioEnabled.collectAsState()
-    var showLaunchSplash by remember { mutableStateOf(!AppSessionCache.hasShownSplash && startupAnimationEnabled) }
+    val topGlowEnabled by AppSettings.topGlowEnabled.collectAsState()
+    val wallpaperPath by AppSettings.wallpaperPath.collectAsState()
+    val wallpaperDim by AppSettings.wallpaperDim.collectAsState()
+    val liteModeEnabled by AppSettings.liteModeEnabled.collectAsState()
+    val miniPlayerStyle by AppSettings.miniPlayerStyle.collectAsState()
+    var showAppearanceStudio by remember { mutableStateOf(false) }
+    var showLaunchSplash by remember { mutableStateOf(!AppSessionCache.hasShownSplash && startupAnimationEnabled && !liteModeEnabled) }
     var splashContentRevealed by remember { mutableStateOf(!showLaunchSplash) }
     var showUiCustomizerDialog by remember { mutableStateOf(false) }
     var showSponsorBlockDialog by remember { mutableStateOf(false) }
@@ -556,6 +562,8 @@ private fun NothingTubeApp() {
     val watchPartyState by com.nothingtube.app.data.WatchPartyManager.state.collectAsState()
     val incomingInvites by com.nothingtube.app.data.SocialFriendsManager.incomingInvites.collectAsState()
     val incomingFriendReqs by com.nothingtube.app.data.SocialFriendsManager.incomingRequests.collectAsState()
+    val unreadDmFriends by com.nothingtube.app.data.SocialFriendsManager.unreadDmFriendsCount.collectAsState()
+    val chatsBadgeCount = unreadDmFriends + incomingInvites.size + incomingFriendReqs.size
     var devTapCount by remember { mutableStateOf(0) }
     var devLastTapMs by remember { mutableStateOf(0L) }
     val devOverlayEnabled by com.nothingtube.app.data.DevModeManager.devOverlayEnabled.collectAsState()
@@ -692,7 +700,8 @@ private fun NothingTubeApp() {
             AppSessionCache.feedScrollOffset = feedListState.firstVisibleItemScrollOffset
         }
     }
-    LaunchedEffect(feedListState.firstVisibleItemIndex, feedItems.size, extraFeedItems.size) {
+    LaunchedEffect(feedListState.firstVisibleItemIndex, feedItems.size, extraFeedItems.size, liteModeEnabled) {
+        if (liteModeEnabled) return@LaunchedEffect
         val firstIdx = feedListState.firstVisibleItemIndex.coerceAtLeast(0)
         val pool = if (extraFeedItems.isEmpty()) feedItems else feedItems + extraFeedItems
         if (pool.isNotEmpty()) {
@@ -729,16 +738,16 @@ private fun NothingTubeApp() {
         searchSuggestions = SearchSuggestionsApi.fetchSuggestions(q)
     }
 
-    BackHandler(enabled = isSearchOpen && activeVideo == null && activeChannelName == null && activeShortsItems.isEmpty() && !showLoginScreen) {
+    BackHandler(enabled = isSearchOpen && (activeVideo == null || isPlayerMinimized) && activeChannelName == null && activeShortsItems.isEmpty() && !showLoginScreen) {
         isSearchOpen = false
         keyboardController?.hide()
     }
 
-    BackHandler(enabled = !isSearchOpen && selectedTab != "feed" && activeVideo == null && activeChannelName == null && activeShortsItems.isEmpty() && !showLoginScreen) {
+    BackHandler(enabled = !isSearchOpen && selectedTab != "feed" && (activeVideo == null || isPlayerMinimized) && activeChannelName == null && activeShortsItems.isEmpty() && !showLoginScreen) {
         selectedTab = "feed"
     }
 
-    BackHandler(enabled = !isSearchOpen && selectedTab == "feed" && activeVideo == null && activeChannelName == null && activeShortsItems.isEmpty() && !showLoginScreen && !showNotificationsScreen && !showGestureZonesDialog && !showSponsorBlockDialog && !showUiCustomizerDialog && !showDpiDialog && !showBackupDialog && !showPlayerOverlayDialog) {
+    BackHandler(enabled = !isSearchOpen && selectedTab == "feed" && (activeVideo == null || isPlayerMinimized) && activeChannelName == null && activeShortsItems.isEmpty() && !showLoginScreen && !showNotificationsScreen && !showGestureZonesDialog && !showSponsorBlockDialog && !showUiCustomizerDialog && !showDpiDialog && !showBackupDialog && !showPlayerOverlayDialog && !showAppearanceStudio) {
         AppSessionCache.feedScrollIndex = feedListState.firstVisibleItemIndex
         AppSessionCache.feedScrollOffset = feedListState.firstVisibleItemScrollOffset
         (context as? android.app.Activity)?.moveTaskToBack(true)
@@ -1137,32 +1146,7 @@ private fun NothingTubeApp() {
         }
     }
 
-    if (activeVideo != null && (!isPlayerMinimized || isInPipMode)) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            sharedPlayer(activeVideo!!)
-            if (!isInPipMode) {
-                com.nothingtube.app.ui.player.GlobalWatchInviteBanner(
-                    onAcceptInvite = { invite ->
-                        activeChannelUrl = null
-                        activeChannelName = null
-                        activeShortsItems = emptyList()
-                        activeVideoStartSec = 0f
-                        videoBackStack = emptyList()
-                        videoForwardStack = emptyList()
-                        activeVideo = invite.toVideoCard()
-                        isPlayerMinimized = false
-                        com.nothingtube.app.data.WatchPartyManager.joinRoomAsync(invite.roomCode)
-                    },
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .statusBarsPadding()
-                        .padding(top = 8.dp, start = 12.dp, end = 12.dp)
-                        .zIndex(180f)
-                )
-            }
-        }
-        return
-    }
+    // Плеер теперь рендерится в единой точке главного Box ниже — без пересоздания SurfaceView при сворачивании
 
     if (activeShortsItems.isNotEmpty()) {
         ShortsPlayerScreen(
@@ -1207,110 +1191,27 @@ private fun NothingTubeApp() {
         return
     }
 
-    if (showNotificationsScreen) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            NotificationsScreen(
-                items = notificationsList,
-                isLoading = notificationsLoading,
-                isLoggedIn = isLoggedIn,
-                onBack = { showNotificationsScreen = false },
-                onSearch = {
-                    showNotificationsScreen = false
-                    isSearchOpen = true
-                    showSearchSuggestions = true
-                },
-                onRefresh = { notifRefreshNonce++ },
-                onOpenLogin = {
-                    showNotificationsScreen = false
-                    showLoginScreen = true
-                },
-                onClickItem = { entry ->
-                    NotificationsApi.markRead(context, entry.id)
-                    NotificationsApi.markRead(context, entry.videoId)
-                    notificationsList = notificationsList.map {
-                        if (it.id == entry.id || it.videoId == entry.videoId) it.copy(isUnread = false) else it
-                    }
-                    showNotificationsScreen = false
-                    val card = VideoCardItem(
-                        id = entry.videoUrl,
-                        url = entry.videoUrl,
-                        title = entry.title,
-                        channel = entry.channelName,
-                        avatarUrl = entry.avatarUrl,
-                        thumbnailUrl = entry.thumbnailUrl,
-                        durationText = "",
-                        metaText = entry.timeText,
-                        isLive = false,
-                        channelUrl = entry.channelUrl,
-                        isShort = entry.isShort
-                    )
-                    if (entry.isShort) {
-                        activeVideo = null
-                        isPlayerMinimized = false
-                        activeShortsItems = listOf(card)
-                        activeShortsIndex = 0
-                    } else {
-                        activeShortsItems = emptyList()
-                        activeVideoStartSec = WatchHistoryManager.getSavedPositionSec(card.url)
-                        videoBackStack = emptyList()
-                        videoForwardStack = emptyList()
-                        activeVideo = card
-                        isPlayerMinimized = false
-                    }
-                }
-            )
-            if (activeVideo != null && isPlayerMinimized && !isInPipMode) {
-                Box(modifier = Modifier.align(miniPlayerAlignment).zIndex(50f)) {
-                    sharedPlayer(activeVideo!!)
-                }
-            }
-        }
-        return
-    }
-
-    if (activeChannelName != null) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            ChannelScreen(
-                channelUrl = activeChannelUrl,
-                channelName = activeChannelName!!,
-                initialAvatarUrl = activeChannelAvatar,
-                sourceVideoUrl = activeChannelSourceVideo,
-                onBack = {
-                    activeChannelUrl = null
-                    activeChannelName = null
-                    activeChannelAvatar = null
-                    activeChannelSourceVideo = null
-                },
-                onSelectVideo = { video ->
-                    activeVideoStartSec = WatchHistoryManager.getSavedPositionSec(video.url)
-                    videoBackStack = emptyList()
-                    videoForwardStack = emptyList()
-                    activeVideo = video
-                    isPlayerMinimized = false
-                },
-                onOpenShorts = { list, idx ->
-                    activeVideo = null
-                    isPlayerMinimized = false
-                    activeShortsItems = list
-                    activeShortsIndex = idx
-                }
-            )
-            if (activeVideo != null && isPlayerMinimized && !isInPipMode) {
-                Box(modifier = Modifier.align(miniPlayerAlignment).zIndex(50f)) {
-                    sharedPlayer(activeVideo!!)
-                }
-            }
-        }
-        return
-    }
-
+    val hasCustomWall = wallpaperPath.isNotBlank() && java.io.File(wallpaperPath).exists()
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(NothingColors.Black)
-            .then(if (turboScrollEnabled) Modifier else Modifier.nothingDotGrid(spacing = 24.dp, dotRadius = 0.8.dp))
+            .then(if (turboScrollEnabled || liteModeEnabled || hasCustomWall) Modifier else Modifier.nothingDotGrid(spacing = 24.dp, dotRadius = 0.8.dp))
     ) {
-        if (!turboScrollEnabled && !NothingColors.isLightTheme && selectedTab != "shorts") {
+        if (hasCustomWall && selectedTab != "shorts") {
+            coil.compose.AsyncImage(
+                model = java.io.File(wallpaperPath),
+                contentDescription = null,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background((if (NothingColors.isLightTheme) Color.White else Color.Black).copy(alpha = wallpaperDim))
+            )
+        }
+        if (topGlowEnabled && !turboScrollEnabled && !liteModeEnabled && !NothingColors.isLightTheme && selectedTab != "shorts") {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1326,10 +1227,106 @@ private fun NothingTubeApp() {
                     )
             )
         }
-        if (activeVideo != null && isPlayerMinimized && !isInPipMode) {
-            Box(modifier = Modifier.align(miniPlayerAlignment).zIndex(50f)) {
+        if (showNotificationsScreen) {
+            Box(modifier = Modifier.fillMaxSize().zIndex(40f)) {
+                NotificationsScreen(
+                    items = notificationsList,
+                    isLoading = notificationsLoading,
+                    isLoggedIn = isLoggedIn,
+                    onBack = { showNotificationsScreen = false },
+                    onSearch = {
+                        showNotificationsScreen = false
+                        isSearchOpen = true
+                        showSearchSuggestions = true
+                    },
+                    onRefresh = { notifRefreshNonce++ },
+                    onOpenLogin = {
+                        showNotificationsScreen = false
+                        showLoginScreen = true
+                    },
+                    onClickItem = { entry ->
+                        NotificationsApi.markRead(context, entry.id)
+                        NotificationsApi.markRead(context, entry.videoId)
+                        notificationsList = notificationsList.map {
+                            if (it.id == entry.id || it.videoId == entry.videoId) it.copy(isUnread = false) else it
+                        }
+                        showNotificationsScreen = false
+                        val card = VideoCardItem(
+                            id = entry.videoUrl,
+                            url = entry.videoUrl,
+                            title = entry.title,
+                            channel = entry.channelName,
+                            avatarUrl = entry.avatarUrl,
+                            thumbnailUrl = entry.thumbnailUrl,
+                            durationText = "",
+                            metaText = entry.timeText,
+                            isLive = false,
+                            channelUrl = entry.channelUrl,
+                            isShort = entry.isShort
+                        )
+                        if (entry.isShort) {
+                            activeVideo = null
+                            isPlayerMinimized = false
+                            activeShortsItems = listOf(card)
+                            activeShortsIndex = 0
+                        } else {
+                            activeShortsItems = emptyList()
+                            activeVideoStartSec = WatchHistoryManager.getSavedPositionSec(card.url)
+                            videoBackStack = emptyList()
+                            videoForwardStack = emptyList()
+                            activeVideo = card
+                            isPlayerMinimized = false
+                        }
+                    }
+                )
+            }
+        }
+        if (activeChannelName != null) {
+            Box(modifier = Modifier.fillMaxSize().zIndex(42f)) {
+                ChannelScreen(
+                    channelUrl = activeChannelUrl,
+                    channelName = activeChannelName!!,
+                    initialAvatarUrl = activeChannelAvatar,
+                    sourceVideoUrl = activeChannelSourceVideo,
+                    onBack = {
+                        activeChannelUrl = null
+                        activeChannelName = null
+                        activeChannelAvatar = null
+                        activeChannelSourceVideo = null
+                    },
+                    onSelectVideo = { video ->
+                        activeVideoStartSec = WatchHistoryManager.getSavedPositionSec(video.url)
+                        videoBackStack = emptyList()
+                        videoForwardStack = emptyList()
+                        activeVideo = video
+                        isPlayerMinimized = false
+                    },
+                    onOpenShorts = { list, idx ->
+                        activeVideo = null
+                        isPlayerMinimized = false
+                        activeShortsItems = list
+                        activeShortsIndex = idx
+                    }
+                )
+            }
+        }
+        if (activeVideo != null) {
+            val expandedNow = !isPlayerMinimized || isInPipMode
+            val miniAlign = if (miniPlayerStyle == "docked") Alignment.BottomCenter else miniPlayerAlignment
+            Box(
+                modifier = if (expandedNow) {
+                    Modifier.fillMaxSize().zIndex(95f)
+                } else {
+                    Modifier.align(miniAlign).zIndex(55f)
+                }
+            ) {
                 sharedPlayer(activeVideo!!)
             }
+        }
+        if (showAppearanceStudio) {
+            com.nothingtube.app.ui.components.AppearanceStudioDialog(
+                onDismiss = { showAppearanceStudio = false }
+            )
         }
         if (showGestureZonesDialog) {
             GestureZoneSettingsDialog(onDismiss = { showGestureZonesDialog = false })
@@ -1857,7 +1854,8 @@ private fun NothingTubeApp() {
                             hiddenTabs = hiddenNavTabs,
                             style = navBarStyle,
                             isTopBar = true,
-                            onSelectTab = { selectedTab = it }
+                            onSelectTab = { selectedTab = it },
+                            chatsBadgeCount = chatsBadgeCount
                         )
                     }
                 }
@@ -1871,7 +1869,7 @@ private fun NothingTubeApp() {
                 AnimatedContent(
                     targetState = selectedTab,
                     transitionSpec = {
-                        if (!tabTransitionsEnabled) {
+                        if (!tabTransitionsEnabled || liteModeEnabled) {
                             EnterTransition.None togetherWith ExitTransition.None
                         } else {
                             val fromIdx = navTabOrder.indexOf(initialState).takeIf { it >= 0 } ?: 0
@@ -2027,7 +2025,7 @@ private fun NothingTubeApp() {
 
                         LazyColumn(
                             state = feedListState,
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 104.dp),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = if (activeVideo != null && isPlayerMinimized) 186.dp else 108.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
@@ -2187,9 +2185,37 @@ private fun NothingTubeApp() {
                         }
                     }
 
+                    "chats" -> {
+                        com.nothingtube.app.ui.chat.FriendsChatScreen(
+                            currentVideo = activeVideo,
+                            hasMiniPlayer = activeVideo != null && isPlayerMinimized,
+                            onOpenVideo = { card, startSec ->
+                                activeChannelUrl = null
+                                activeChannelName = null
+                                activeShortsItems = emptyList()
+                                activeVideoStartSec = startSec
+                                videoBackStack = emptyList()
+                                videoForwardStack = emptyList()
+                                activeVideo = card
+                                isPlayerMinimized = false
+                            },
+                            onJoinRoom = { code, card ->
+                                activeChannelUrl = null
+                                activeChannelName = null
+                                activeShortsItems = emptyList()
+                                activeVideoStartSec = 0f
+                                videoBackStack = emptyList()
+                                videoForwardStack = emptyList()
+                                activeVideo = card
+                                isPlayerMinimized = false
+                                com.nothingtube.app.data.WatchPartyManager.joinRoomAsync(code)
+                            }
+                        )
+                    }
+
                     "downloads" -> {
                         LazyColumn(
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 104.dp),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = if (activeVideo != null && isPlayerMinimized) 186.dp else 108.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier
                                 .fillMaxSize()
@@ -2542,6 +2568,56 @@ private fun NothingTubeApp() {
                     }
 
                     else -> {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = if (NothingColors.isLightTheme) NothingColors.Surface else Color(0xEB13131B),
+                            border = BorderStroke(
+                                1.dp,
+                                androidx.compose.ui.graphics.Brush.verticalGradient(
+                                    listOf(NothingColors.Red.copy(alpha = 0.72f), NothingColors.Border)
+                                )
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+                                .clip(RoundedCornerShape(20.dp))
+                                .clickable {
+                                    NothingHaptics.tap()
+                                    showAppearanceStudio = true
+                                }
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                    Text(
+                                        text = "Оформление, Обои, Ambilight и Lite",
+                                        color = NothingColors.White,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.5.sp
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = "Акцентные цвета, свои обои, настройка подсветки и режим для старых телефонов",
+                                        color = NothingColors.TextSecondary,
+                                        fontSize = 11.sp,
+                                        lineHeight = 14.sp
+                                    )
+                                }
+                                NothingPillTag(
+                                    text = "ОТКРЫТЬ",
+                                    accent = true,
+                                    onClick = {
+                                        NothingHaptics.tap()
+                                        showAppearanceStudio = true
+                                    }
+                                )
+                            }
+                        }
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         SettingsScreen(
                             appVersion = appVersion,
                             isLoggedIn = isLoggedIn,
@@ -2565,6 +2641,8 @@ private fun NothingTubeApp() {
                                 }
                             }
                         )
+                        }
+                        }
                         if (false) LazyColumn(
                             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 104.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -3395,11 +3473,12 @@ private fun NothingTubeApp() {
                 style = navBarStyle,
                 isTopBar = false,
                 onSelectTab = { selectedTab = it },
+                chatsBadgeCount = chatsBadgeCount,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .padding(bottom = if (navBarStyle == "dock") 0.dp else 14.dp)
-                    .staggeredEntrance(startupAnimationEnabled, 3, 48f, 560, 0, startWhen = splashContentRevealed)
+                    .staggeredEntrance(startupAnimationEnabled && !liteModeEnabled, 3, 48f, 560, 0, startWhen = splashContentRevealed)
             )
         }
     }

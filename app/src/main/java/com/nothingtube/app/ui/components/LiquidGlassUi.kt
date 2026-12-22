@@ -2,7 +2,6 @@ package com.nothingtube.app.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -14,6 +13,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
@@ -49,13 +50,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -86,11 +86,12 @@ fun buildOrderedNavItems(
     hidden: Set<String>
 ): List<Triple<String, String, ImageVector>> {
     val catalog = mapOf(
-        "feed" to Triple("feed", "ЛЕНТА", Icons.Rounded.Home),
-        "shorts" to Triple("shorts", "SHORTS", Icons.Rounded.PlayArrow),
-        "downloads" to Triple("downloads", "ФАЙЛЫ", Icons.Rounded.Download),
-        "profile" to Triple("profile", "ПРОФИЛЬ", Icons.Rounded.Person),
-        "system" to Triple("system", "СИСТЕМА", Icons.Rounded.Tune)
+        "feed" to Triple("feed", "Лента", Icons.Rounded.Home),
+        "chats" to Triple("chats", "Чаты", Icons.Rounded.ChatBubbleOutline),
+        "shorts" to Triple("shorts", "Shorts", Icons.Rounded.PlayArrow),
+        "downloads" to Triple("downloads", "Файлы", Icons.Rounded.Download),
+        "profile" to Triple("profile", "Профиль", Icons.Rounded.Person),
+        "system" to Triple("system", "Настр.", Icons.Rounded.Tune)
     )
     val result = order.mapNotNull { id ->
         if (id in hidden && id != "feed" && id != "system") null else catalog[id]
@@ -106,7 +107,8 @@ fun CustomMainNavBar(
     style: String,
     isTopBar: Boolean = false,
     onSelectTab: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    chatsBadgeCount: Int = 0
 ) {
     val items = remember(tabOrder, hiddenTabs) { buildOrderedNavItems(tabOrder, hiddenTabs) }
     val isLight = NothingColors.isLightTheme
@@ -127,51 +129,54 @@ fun CustomMainNavBar(
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = if (isTopBar) 6.dp else 8.dp)
+                        .padding(horizontal = 6.dp, vertical = if (isTopBar) 6.dp else 7.dp)
                 ) {
                     items.forEach { (id, label, icon) ->
                         val selected = id == activeTab
                         val pillBg by animateColorAsState(
                             targetValue = if (selected) accentColor.copy(alpha = if (isLight) 0.14f else 0.22f) else Color.Transparent,
-                            animationSpec = tween(240),
+                            animationSpec = tween(220),
                             label = "dockBg"
                         )
                         val iconTint by animateColorAsState(
                             targetValue = if (selected) accentColor else NothingColors.TextSecondary,
-                            animationSpec = tween(220),
+                            animationSpec = tween(200),
                             label = "dockTint"
                         )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
                             modifier = Modifier
                                 .weight(1f)
-                                .animateContentSize(spring(dampingRatio = 0.85f, stiffness = 320f))
-                                .clip(CircleShape)
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(pillBg)
                                 .clickable {
                                     if (id != activeTab) NothingHaptics.tick()
                                     onSelectTab(id)
                                 }
-                                .padding(vertical = 8.dp, horizontal = 4.dp)
+                                .padding(vertical = 6.dp, horizontal = 2.dp)
                         ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = label,
-                                tint = iconTint,
-                                modifier = Modifier.size(19.dp)
-                            )
-                            if (selected) {
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = label,
-                                    color = NothingColors.White,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 9.sp,
-                                    maxLines = 1
-                                )
+                            Box {
+                                Icon(icon, contentDescription = label, tint = iconTint, modifier = Modifier.size(19.dp))
+                                if (id == "chats" && chatsBadgeCount > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(accentColor)
+                                    )
+                                }
                             }
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = label,
+                                color = if (selected) NothingColors.White else NothingColors.TextSecondary,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                fontSize = 9.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -189,14 +194,14 @@ fun CustomMainNavBar(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                 ) {
                     items.forEach { (id, label, icon) ->
                         val selected = id == activeTab
                         val compBg by animateColorAsState(
                             targetValue = if (selected) NothingColors.SurfaceElevated else Color.Transparent,
-                            animationSpec = tween(240),
+                            animationSpec = tween(220),
                             label = "compBg"
                         )
                         Row(
@@ -210,14 +215,20 @@ fun CustomMainNavBar(
                                     if (id != activeTab) NothingHaptics.tick()
                                     onSelectTab(id)
                                 }
-                                .padding(horizontal = if (selected) 11.dp else 9.dp, vertical = 7.dp)
+                                .padding(horizontal = if (selected) 10.dp else 8.dp, vertical = 7.dp)
                         ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = label,
-                                tint = if (selected) NothingColors.White else NothingColors.TextSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            Box {
+                                Icon(icon, contentDescription = label, tint = if (selected) NothingColors.White else NothingColors.TextSecondary, modifier = Modifier.size(18.dp))
+                                if (id == "chats" && chatsBadgeCount > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(accentColor)
+                                    )
+                                }
+                            }
                             if (selected) {
                                 Spacer(modifier = Modifier.width(5.dp))
                                 Box(
@@ -232,8 +243,7 @@ fun CustomMainNavBar(
                                     color = NothingColors.White,
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 10.sp,
-                                    letterSpacing = 0.8.sp
+                                    fontSize = 10.sp
                                 )
                             }
                         }
@@ -246,7 +256,8 @@ fun CustomMainNavBar(
                 items = items,
                 activeTab = activeTab,
                 onSelectTab = onSelectTab,
-                modifier = modifier
+                modifier = modifier,
+                chatsBadgeCount = chatsBadgeCount
             )
         }
     }
@@ -257,7 +268,8 @@ fun LiquidGlassFloatingNavBar(
     items: List<Triple<String, String, ImageVector>>,
     activeTab: String,
     onSelectTab: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    chatsBadgeCount: Int = 0
 ) {
     val density = LocalDensity.current
     val currentOnSelect by rememberUpdatedState(onSelectTab)
@@ -276,7 +288,7 @@ fun LiquidGlassFloatingNavBar(
 
     val activeVisualIdx = if (isHoldingDrag && hoverIdx in items.indices) hoverIdx else selectedIdx
     val slotWidthPx = if (barWidthPx > 0f) barWidthPx / count.toFloat() else 0f
-    val pillWidthPx = (slotWidthPx * 1.12f).coerceAtMost(barWidthPx)
+    val pillWidthPx = (slotWidthPx * 1.06f).coerceAtMost(barWidthPx)
     val maxOffsetPx = (barWidthPx - pillWidthPx).coerceAtLeast(0f)
     val targetOffsetPx = if (isHoldingDrag && barWidthPx > 0f) {
         (dragX - pillWidthPx / 2f).coerceIn(0f, maxOffsetPx)
@@ -295,22 +307,22 @@ fun LiquidGlassFloatingNavBar(
         label = "glassPillOffset"
     )
     val pillScale by animateFloatAsState(
-        targetValue = if (isHoldingDrag) 1.08f else 1f,
+        targetValue = if (isHoldingDrag) 1.06f else 1f,
         animationSpec = spring(dampingRatio = 0.78f, stiffness = 320f),
         label = "glassPillScale"
     )
 
-    val barBg = if (isLight) Color(0xFAFFFFFF) else Color(0xED101016)
+    val barBg = if (isLight) Color(0xFAFFFFFF) else Color(0xF0101016)
     val barBorderBrush = Brush.verticalGradient(
         listOf(
             if (isLight) Color(0xFFFFFFFF) else Color(0x42FFFFFF),
             if (isLight) accentColor.copy(alpha = 0.30f) else accentColor.copy(alpha = 0.36f)
         )
     )
-    val glassFillTop = if (isLight) Color(0xFFFFFFFF) else accentColor.copy(alpha = 0.26f)
-    val glassFillBottom = if (isLight) accentColor.copy(alpha = 0.12f) else Color(0x1DFFFFFF)
+    val glassFillTop = if (isLight) Color(0xFFFFFFFF) else accentColor.copy(alpha = 0.28f)
+    val glassFillBottom = if (isLight) accentColor.copy(alpha = 0.14f) else Color(0x1EFFFFFF)
     val glassRim = if (isLight) accentColor.copy(alpha = 0.45f) else accentColor.copy(alpha = 0.72f)
-    val barWidthDp = (count * 64).coerceIn(184, 322).dp
+    val barWidthDp = (count * 65).coerceIn(220, 348).dp
 
     Surface(
         shape = CircleShape,
@@ -322,7 +334,7 @@ fun LiquidGlassFloatingNavBar(
         Box(
             modifier = Modifier
                 .width(barWidthDp)
-                .height(54.dp)
+                .height(60.dp)
                 .padding(5.dp)
                 .onSizeChanged { if (it.width > 0) barWidthPx = it.width.toFloat() }
                 .pointerInput(count) {
@@ -431,15 +443,16 @@ fun LiquidGlassFloatingNavBar(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxSize()
             ) {
-                items.forEachIndexed { idx, (_, label, icon) ->
+                items.forEachIndexed { idx, (id, label, icon) ->
                     val highlighted = idx == activeVisualIdx
                     val itemScale by animateFloatAsState(
-                        targetValue = if (highlighted && isHoldingDrag) 1.14f else if (highlighted) 1.04f else 0.96f,
+                        targetValue = if (highlighted && isHoldingDrag) 1.1f else if (highlighted) 1.03f else 0.96f,
                         animationSpec = spring(dampingRatio = 0.82f, stiffness = 320f),
                         label = "navItemScale"
                     )
-                    Box(
-                        contentAlignment = Alignment.Center,
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
@@ -448,26 +461,32 @@ fun LiquidGlassFloatingNavBar(
                                 scaleY = itemScale
                             }
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
+                        Box {
                             Icon(
                                 imageVector = icon,
                                 contentDescription = label,
                                 tint = if (highlighted) NothingColors.White else NothingColors.TextSecondary,
-                                modifier = Modifier.size(19.dp)
+                                modifier = Modifier.size(18.dp)
                             )
-                            if (highlighted) {
-                                Spacer(modifier = Modifier.width(4.dp))
+                            if (id == "chats" && chatsBadgeCount > 0) {
                                 Box(
                                     modifier = Modifier
-                                        .size(4.5.dp)
+                                        .align(Alignment.TopEnd)
+                                        .size(7.dp)
                                         .clip(CircleShape)
                                         .background(accentColor)
                                 )
                             }
                         }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = label,
+                            color = if (highlighted) NothingColors.White else NothingColors.TextSecondary,
+                            fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Medium,
+                            fontSize = 8.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }

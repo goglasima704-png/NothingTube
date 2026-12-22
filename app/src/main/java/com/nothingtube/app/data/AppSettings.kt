@@ -82,8 +82,16 @@ object AppSettings {
     private const val KEY_TARGET_FPS = "display_target_fps"
     private const val KEY_SAFE_DTAP_ZONE = "gest_safe_dtap_zone"
     private const val KEY_ACCENT_COLOR = "ui_accent_color"
+    private const val KEY_AMBILIGHT_ENABLED = "ui_ambilight_enabled"
+    private const val KEY_AMBILIGHT_INTENSITY = "ui_ambilight_intensity"
+    private const val KEY_AMBILIGHT_LIVE = "ui_ambilight_live"
+    private const val KEY_TOP_GLOW_ENABLED = "ui_top_glow_enabled"
+    private const val KEY_WALLPAPER_PATH = "ui_wallpaper_path"
+    private const val KEY_WALLPAPER_DIM = "ui_wallpaper_dim"
+    private const val KEY_LITE_MODE = "perf_lite_mode"
+    private const val KEY_MINI_STYLE = "ui_mini_player_style"
 
-    val defaultNavTabOrder = listOf("feed", "shorts", "downloads", "profile", "system")
+    val defaultNavTabOrder = listOf("feed", "chats", "shorts", "downloads", "profile", "system")
     val defaultSbCategories = setOf("sponsor", "selfpromo")
     val allSbCategories = listOf(
         "sponsor",
@@ -303,6 +311,30 @@ object AppSettings {
     private val _accentColor = MutableStateFlow("red")
     val accentColor: StateFlow<String> = _accentColor.asStateFlow()
 
+    private val _ambilightEnabled = MutableStateFlow(true)
+    val ambilightEnabled: StateFlow<Boolean> = _ambilightEnabled.asStateFlow()
+
+    private val _ambilightIntensity = MutableStateFlow(0.58f)
+    val ambilightIntensity: StateFlow<Float> = _ambilightIntensity.asStateFlow()
+
+    private val _ambilightLiveMode = MutableStateFlow(true)
+    val ambilightLiveMode: StateFlow<Boolean> = _ambilightLiveMode.asStateFlow()
+
+    private val _topGlowEnabled = MutableStateFlow(true)
+    val topGlowEnabled: StateFlow<Boolean> = _topGlowEnabled.asStateFlow()
+
+    private val _wallpaperPath = MutableStateFlow("")
+    val wallpaperPath: StateFlow<String> = _wallpaperPath.asStateFlow()
+
+    private val _wallpaperDim = MutableStateFlow(0.68f)
+    val wallpaperDim: StateFlow<Float> = _wallpaperDim.asStateFlow()
+
+    private val _liteModeEnabled = MutableStateFlow(false)
+    val liteModeEnabled: StateFlow<Boolean> = _liteModeEnabled.asStateFlow()
+
+    private val _miniPlayerStyle = MutableStateFlow("docked")
+    val miniPlayerStyle: StateFlow<String> = _miniPlayerStyle.asStateFlow()
+
     fun init(context: Context) {
         if (prefs == null) {
             val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -340,7 +372,7 @@ object AppSettings {
             val hiddenCsv = sp.getString(KEY_HIDDEN_NAV_TABS, "") ?: ""
             _hiddenNavTabs.value = hiddenCsv.split(",")
                 .map { it.trim() }
-                .filter { it in listOf("shorts", "downloads", "profile") }
+                .filter { it in listOf("chats", "shorts", "downloads", "profile") }
                 .toSet()
             val pos = sp.getString(KEY_NAV_BAR_POSITION, "bottom") ?: "bottom"
             _navBarPosition.value = if (pos in listOf("bottom", "top")) pos else "bottom"
@@ -413,7 +445,61 @@ object AppSettings {
             _safeDoubleTapZone.value = sp.getBoolean(KEY_SAFE_DTAP_ZONE, true)
             val savedAccent = sp.getString(KEY_ACCENT_COLOR, "red") ?: "red"
             _accentColor.value = if (savedAccent in listOf("red", "emerald", "ice", "violet", "amber", "ambilight")) savedAccent else "red"
+            _ambilightEnabled.value = sp.getBoolean(KEY_AMBILIGHT_ENABLED, true)
+            _ambilightIntensity.value = sp.getFloat(KEY_AMBILIGHT_INTENSITY, 0.58f).coerceIn(0.15f, 1.0f)
+            _ambilightLiveMode.value = sp.getBoolean(KEY_AMBILIGHT_LIVE, true)
+            _topGlowEnabled.value = sp.getBoolean(KEY_TOP_GLOW_ENABLED, true)
+            _wallpaperPath.value = sp.getString(KEY_WALLPAPER_PATH, "") ?: ""
+            _wallpaperDim.value = sp.getFloat(KEY_WALLPAPER_DIM, 0.68f).coerceIn(0.25f, 0.92f)
+            _liteModeEnabled.value = sp.getBoolean(KEY_LITE_MODE, false)
+            val savedMiniStyle = sp.getString(KEY_MINI_STYLE, "docked") ?: "docked"
+            _miniPlayerStyle.value = if (savedMiniStyle in listOf("docked", "floating")) savedMiniStyle else "docked"
         }
+    }
+
+    fun setAmbilightEnabled(enabled: Boolean) {
+        _ambilightEnabled.value = enabled
+        prefs?.edit()?.putBoolean(KEY_AMBILIGHT_ENABLED, enabled)?.apply()
+    }
+
+    fun setAmbilightIntensity(intensity: Float) {
+        val safe = intensity.coerceIn(0.15f, 1.0f)
+        _ambilightIntensity.value = safe
+        prefs?.edit()?.putFloat(KEY_AMBILIGHT_INTENSITY, safe)?.apply()
+    }
+
+    fun setAmbilightLiveMode(live: Boolean) {
+        _ambilightLiveMode.value = live
+        prefs?.edit()?.putBoolean(KEY_AMBILIGHT_LIVE, live)?.apply()
+    }
+
+    fun setTopGlowEnabled(enabled: Boolean) {
+        _topGlowEnabled.value = enabled
+        prefs?.edit()?.putBoolean(KEY_TOP_GLOW_ENABLED, enabled)?.apply()
+    }
+
+    fun setWallpaperPath(path: String) {
+        val clean = path.trim()
+        _wallpaperPath.value = clean
+        prefs?.edit()?.putString(KEY_WALLPAPER_PATH, clean)?.apply()
+    }
+
+    fun setWallpaperDim(dim: Float) {
+        val safe = dim.coerceIn(0.25f, 0.92f)
+        _wallpaperDim.value = safe
+        prefs?.edit()?.putFloat(KEY_WALLPAPER_DIM, safe)?.apply()
+    }
+
+    fun setLiteModeEnabled(enabled: Boolean) {
+        _liteModeEnabled.value = enabled
+        prefs?.edit()?.putBoolean(KEY_LITE_MODE, enabled)?.apply()
+        NetworkClient.log("Режим Lite (для слабых устройств): ${if (enabled) "ВКЛ" else "ВЫКЛ"}")
+    }
+
+    fun setMiniPlayerStyle(style: String) {
+        val safe = if (style in listOf("docked", "floating")) style else "docked"
+        _miniPlayerStyle.value = safe
+        prefs?.edit()?.putString(KEY_MINI_STYLE, safe)?.apply()
     }
 
     fun setAccentColor(id: String) {
@@ -443,6 +529,10 @@ object AppSettings {
     private fun parseNavOrder(csv: String?): List<String> {
         if (csv.isNullOrBlank()) return defaultNavTabOrder
         val parsed = csv.split(",").map { it.trim() }.filter { it in defaultNavTabOrder }.distinct().toMutableList()
+        if ("chats" !in parsed) {
+            val feedIdx = parsed.indexOf("feed")
+            if (feedIdx >= 0) parsed.add(feedIdx + 1, "chats") else parsed.add(0, "chats")
+        }
         for (tab in defaultNavTabOrder) {
             if (tab !in parsed) parsed.add(tab)
         }
@@ -834,6 +924,12 @@ object AppSettings {
         setPlayerShowSubtitles(true)
         setPlayerShowNightAudio(true)
         setAccentColor("red")
+        setAmbilightEnabled(true)
+        setAmbilightIntensity(0.58f)
+        setAmbilightLiveMode(true)
+        setTopGlowEnabled(true)
+        setMiniPlayerStyle("docked")
+        setLiteModeEnabled(false)
     }
 
     fun hapticProfileLabel(profile: String): String = when (profile) {
@@ -946,6 +1042,13 @@ object AppSettings {
             put(KEY_TARGET_FPS, _targetFps.value)
             put(KEY_SAFE_DTAP_ZONE, _safeDoubleTapZone.value)
             put(KEY_ACCENT_COLOR, _accentColor.value)
+            put(KEY_AMBILIGHT_ENABLED, _ambilightEnabled.value)
+            put(KEY_AMBILIGHT_INTENSITY, _ambilightIntensity.value.toDouble())
+            put(KEY_AMBILIGHT_LIVE, _ambilightLiveMode.value)
+            put(KEY_TOP_GLOW_ENABLED, _topGlowEnabled.value)
+            put(KEY_WALLPAPER_DIM, _wallpaperDim.value.toDouble())
+            put(KEY_LITE_MODE, _liteModeEnabled.value)
+            put(KEY_MINI_STYLE, _miniPlayerStyle.value)
         }
         val root = JSONObject().apply {
             put("app", "NothingTube")
@@ -1009,7 +1112,7 @@ object AppSettings {
                 count++
             }
             if (s.has(KEY_HIDDEN_NAV_TABS)) {
-                val hidden = s.optString(KEY_HIDDEN_NAV_TABS, "").split(",").map { it.trim() }.filter { it in listOf("shorts", "downloads", "profile") }.toSet()
+                val hidden = s.optString(KEY_HIDDEN_NAV_TABS, "").split(",").map { it.trim() }.filter { it in listOf("chats", "shorts", "downloads", "profile") }.toSet()
                 _hiddenNavTabs.value = hidden
                 prefs?.edit()?.putString(KEY_HIDDEN_NAV_TABS, hidden.joinToString(","))?.apply()
                 count++
@@ -1059,6 +1162,13 @@ object AppSettings {
             if (s.has(KEY_TARGET_FPS)) { setTargetFps(s.optInt(KEY_TARGET_FPS, 120)); count++ }
             if (s.has(KEY_SAFE_DTAP_ZONE)) { setSafeDoubleTapZone(s.optBoolean(KEY_SAFE_DTAP_ZONE, true)); count++ }
             if (s.has(KEY_ACCENT_COLOR)) { setAccentColor(s.optString(KEY_ACCENT_COLOR, "red")); count++ }
+            if (s.has(KEY_AMBILIGHT_ENABLED)) { setAmbilightEnabled(s.optBoolean(KEY_AMBILIGHT_ENABLED, true)); count++ }
+            if (s.has(KEY_AMBILIGHT_INTENSITY)) { setAmbilightIntensity(s.optDouble(KEY_AMBILIGHT_INTENSITY, 0.58).toFloat()); count++ }
+            if (s.has(KEY_AMBILIGHT_LIVE)) { setAmbilightLiveMode(s.optBoolean(KEY_AMBILIGHT_LIVE, true)); count++ }
+            if (s.has(KEY_TOP_GLOW_ENABLED)) { setTopGlowEnabled(s.optBoolean(KEY_TOP_GLOW_ENABLED, true)); count++ }
+            if (s.has(KEY_WALLPAPER_DIM)) { setWallpaperDim(s.optDouble(KEY_WALLPAPER_DIM, 0.68).toFloat()); count++ }
+            if (s.has(KEY_LITE_MODE)) { setLiteModeEnabled(s.optBoolean(KEY_LITE_MODE, false)); count++ }
+            if (s.has(KEY_MINI_STYLE)) { setMiniPlayerStyle(s.optString(KEY_MINI_STYLE, "docked")); count++ }
 
             if (includeLibrary) {
                 val lib = root.optJSONObject("library")

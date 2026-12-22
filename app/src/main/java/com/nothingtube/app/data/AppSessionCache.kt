@@ -49,7 +49,7 @@ object AppSessionCache {
         try {
             val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val tab = sp.getString(KEY_LAST_TAB, "feed") ?: "feed"
-            selectedTab = if (tab in listOf("feed", "shorts", "downloads", "profile", "system")) tab else "feed"
+            selectedTab = if (tab in listOf("feed", "chats", "shorts", "downloads", "profile", "system")) tab else "feed"
             val cat = sp.getString(KEY_LAST_CATEGORY, "РЕКОМЕНДАЦИИ") ?: "РЕКОМЕНДАЦИИ"
             selectedCategory = if (cat in listOf("РЕКОМЕНДАЦИИ", "ТЕХНО", "МУЗЫКА", "ИГРЫ", "ДИЗАЙН")) cat else "РЕКОМЕНДАЦИИ"
         } catch (_: Throwable) {

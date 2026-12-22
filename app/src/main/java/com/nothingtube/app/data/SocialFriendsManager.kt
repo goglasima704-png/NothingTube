@@ -74,6 +74,7 @@ data class DirectMessage(
 }
 
 typealias DmThreadMap = Map<String, List<DirectMessage>>
+typealias DmReadTsMap = Map<String, Long>
 
 data class WatchInvite(
     val id: String,
@@ -108,6 +109,7 @@ object SocialFriendsManager {
     private const val PREFS_NAME = "nothingtube_friends_v1"
     private const val KEY_MY_CODE = "my_friend_code"
     private const val KEY_FRIENDS_JSON = "friends_list_json"
+    private const val KEY_DM_READ_TS = "dm_read_ts_json"
     private const val CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
@@ -136,6 +138,59 @@ object SocialFriendsManager {
     private val _dmMessages = MutableStateFlow<DmThreadMap>(emptyMap())
     val dmMessages: StateFlow<DmThreadMap> = _dmMessages.asStateFlow()
 
+    private val _dmReadTs = MutableStateFlow<DmReadTsMap>(emptyMap())
+    val dmReadTs: StateFlow<DmReadTsMap> = _dmReadTs.asStateFlow()
+
+    private val _unreadDmFriendsCount = MutableStateFlow(0)
+    val unreadDmFriendsCount: StateFlow<Int> = _unreadDmFriendsCount.asStateFlow()
+
+    private fun recomputeUnreadCount() {
+        val myCode = _myFriendCode.value
+        val reads = _dmReadTs.value
+        var count = 0
+        for ((friendCode, msgs) in _dmMessages.value) {
+            val last = msgs.lastOrNull() ?: continue
+            val seenAt = reads[friendCode] ?: 0L
+            if (last.senderCode != myCode && last.timestampMs > seenAt) {
+                count++
+            }
+        }
+        _unreadDmFriendsCount.value = count
+    }
+
+    fun markDmRead(friendCode: String) {
+        val clean = friendCode.trim().uppercase(Locale.US)
+        if (clean.length != 6) return
+        val lastTs = _dmMessages.value[clean]?.lastOrNull()?.timestampMs ?: WatchPartyManager.estimatedServerNowMs()
+        val next = _dmReadTs.value.toMutableMap()
+        val prev = next[clean] ?: 0L
+        val target = maxOf(prev, lastTs, WatchPartyManager.estimatedServerNowMs())
+        next[clean] = target
+        _dmReadTs.value = next
+        val obj = JSONObject()
+        for ((k, v) in next) obj.put(k, v)
+        prefs?.edit()?.putString(KEY_DM_READ_TS, obj.toString())?.apply()
+        recomputeUnreadCount()
+    }
+
+    fun isFriendUnread(friendCode: String): Boolean {
+        val clean = friendCode.trim().uppercase(Locale.US)
+        val last = _dmMessages.value[clean]?.lastOrNull() ?: return false
+        val seen = _dmReadTs.value[clean] ?: 0L
+        return last.senderCode != _myFriendCode.value && last.timestampMs > seen
+    }
+
+    suspend fun refreshAllDmPreviews() = coroutineScope {
+        val cur = _friends.value.take(15)
+        if (cur.isEmpty()) return@coroutineScope
+        cur.map { f ->
+            async(Dispatchers.IO) {
+                try { fetchDirectMessages(f.code) } catch (_: Throwable) {}
+            }
+        }.awaitAll()
+        recomputeUnreadCount()
+    }
+
     private val apiClient: OkHttpClient by lazy {
         NetworkClient.okHttpClient.newBuilder()
             .connectTimeout(6, TimeUnit.SECONDS)
@@ -158,6 +213,20 @@ object SocialFriendsManager {
             }
             _myFriendCode.value = savedCode
             _friends.value = decodeFriends(sp.getString(KEY_FRIENDS_JSON, null))
+            val rawRead = sp.getString(KEY_DM_READ_TS, null)
+            if (!rawRead.isNullOrBlank()) {
+                try {
+                    val obj = JSONObject(rawRead)
+                    val m = LinkedHashMap<String, Long>()
+                    val ks = obj.keys()
+                    while (ks.hasNext()) {
+                        val k = ks.next()
+                        m[k] = obj.optLong(k, 0L)
+                    }
+                    _dmReadTs.value = m
+                } catch (_: Throwable) {
+                }
+            }
         }
         onAppForeground()
     }
@@ -262,6 +331,7 @@ object SocialFriendsManager {
             val map = _dmMessages.value.toMutableMap()
             map[cleanCode] = sorted
             _dmMessages.value = map
+            recomputeUnreadCount()
             sorted
         } catch (_: Throwable) {
             _dmMessages.value[cleanCode].orEmpty()

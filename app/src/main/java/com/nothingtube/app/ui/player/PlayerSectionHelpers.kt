@@ -109,7 +109,12 @@ internal data class PlayerAppSettings(
     val sbCategories: Set<String>,
     val miniPlayerCorner: String,
     val nightAudioEnabled: Boolean,
-    val targetFps: Int
+    val targetFps: Int,
+    val ambilightEnabled: Boolean = true,
+    val ambilightIntensity: Float = 0.58f,
+    val ambilightLiveMode: Boolean = true,
+    val liteModeEnabled: Boolean = false,
+    val miniPlayerStyle: String = "docked"
 )
 
 @Composable
@@ -128,6 +133,11 @@ internal fun rememberPlayerAppSettings(): PlayerAppSettings {
     val miniPlayerCorner by AppSettings.miniPlayerCorner.collectAsState()
     val nightAudioEnabled by AppSettings.nightAudioEnabled.collectAsState()
     val targetFps by AppSettings.targetFps.collectAsState()
+    val ambilightEnabled by AppSettings.ambilightEnabled.collectAsState()
+    val ambilightIntensity by AppSettings.ambilightIntensity.collectAsState()
+    val ambilightLiveMode by AppSettings.ambilightLiveMode.collectAsState()
+    val liteModeEnabled by AppSettings.liteModeEnabled.collectAsState()
+    val miniPlayerStyle by AppSettings.miniPlayerStyle.collectAsState()
     return PlayerAppSettings(
         autoSkipAds = autoSkipAds,
         subtitleSizeSp = subtitleSizeSp,
@@ -142,7 +152,12 @@ internal fun rememberPlayerAppSettings(): PlayerAppSettings {
         sbCategories = sbCategories,
         miniPlayerCorner = miniPlayerCorner,
         nightAudioEnabled = nightAudioEnabled,
-        targetFps = targetFps
+        targetFps = targetFps,
+        ambilightEnabled = ambilightEnabled,
+        ambilightIntensity = ambilightIntensity,
+        ambilightLiveMode = ambilightLiveMode,
+        liteModeEnabled = liteModeEnabled,
+        miniPlayerStyle = miniPlayerStyle
     )
 }
 

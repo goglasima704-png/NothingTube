@@ -73,6 +73,8 @@ fun NothingWatchedVideoCard(
     val compactCards by AppSettings.compactFeedCards.collectAsState()
     val antiClickbaitEnabled by AppSettings.antiClickbaitEnabled.collectAsState()
     val turboScroll by com.nothingtube.app.data.DevModeManager.turboScrollEnabled.collectAsState()
+    val liteMode by AppSettings.liteModeEnabled.collectAsState()
+    val fastMode = turboScroll || liteMode
     val watchLater by UserLibraryManager.watchLater.collectAsState()
     val isLight = NothingColors.isLightTheme
 
@@ -110,13 +112,13 @@ fun NothingWatchedVideoCard(
 
     val hasProgress = watchProgress > 0.005f
     val clampedProgress = if (hasProgress) watchProgress.coerceIn(0.03f, 1f) else 0f
-    val thumbRequest = remember(effectiveThumbUrl, compactCards, turboScroll) {
+    val thumbRequest = remember(effectiveThumbUrl, compactCards, fastMode, liteMode) {
         if (effectiveThumbUrl.isNullOrBlank()) null
         else ImageRequest.Builder(context)
             .data(effectiveThumbUrl)
-            .size(if (compactCards) 360 else 720, if (compactCards) 202 else 405)
+            .size(if (compactCards) 320 else if (liteMode) 480 else 720, if (compactCards) 180 else if (liteMode) 270 else 405)
             .precision(coil.size.Precision.INEXACT)
-            .crossfade(if (turboScroll) 0 else 70)
+            .crossfade(if (fastMode) 0 else 70)
             .allowHardware(true)
             .build()
     }
@@ -433,27 +435,13 @@ fun NothingWatchedVideoCard(
                             overflow = TextOverflow.Ellipsis
                         )
                         Spacer(modifier = Modifier.height(4.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = channel,
-                                color = NothingColors.TextSecondary,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            if (meta.isNotBlank()) {
-                                Text(
-                                    text = "  •  $meta",
-                                    color = NothingColors.TextMuted,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 9.5.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
+                        Text(
+                            text = if (meta.isNotBlank()) "$channel  •  $meta" else channel,
+                            color = NothingColors.TextSecondary,
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     if (resolvedQuickUrl != null) {
                         Box(

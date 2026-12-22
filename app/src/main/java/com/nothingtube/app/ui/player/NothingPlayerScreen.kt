@@ -1689,8 +1689,10 @@ fun NothingPlayerScreen(
         if (usingWeb) {
             val miniNow = isMinimized && !inPip
             webController.setMiniMode(miniNow)
-            delay(90L)
-            webController.refit()
+            if (!miniNow) {
+                delay(60L)
+                webController.refit()
+            }
         }
     }
 
@@ -1926,8 +1928,9 @@ fun NothingPlayerScreen(
     val dragScale = (1f - (animatedDragY / 1600f)).coerceIn(0.92f, 1f)
 
     val compactMini = isMinimized && !inPip
+    val isDockedMini = compactMini && appCfg.miniPlayerStyle == "docked"
     LaunchedEffect(compactMini) {
-        if (compactMini) miniControlsVisible = true
+        if (compactMini) miniControlsVisible = false
     }
     LaunchedEffect(compactMini, miniControlsVisible, miniTouchNonce, currentlyPlaying) {
         if (compactMini && miniControlsVisible && currentlyPlaying) {
@@ -1960,8 +1963,12 @@ fun NothingPlayerScreen(
     }
 
     Box(
-        modifier = if (compactMini) {
-            Modifier
+        modifier = when {
+            isDockedMini -> Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 12.dp, end = 12.dp, bottom = 84.dp)
+            compactMini -> Modifier
                 .then(if (isMiniTop) Modifier.statusBarsPadding().padding(top = 66.dp) else Modifier.navigationBarsPadding().padding(bottom = 86.dp))
                 .padding(start = if (isMiniLeft) 12.dp else 0.dp, end = if (isMiniLeft) 0.dp else 12.dp)
                 .offset { IntOffset(kotlin.math.round(miniOffsetX).toInt(), kotlin.math.round(miniOffsetY).toInt()) }
@@ -1987,8 +1994,7 @@ fun NothingPlayerScreen(
                         miniOffsetY = (miniOffsetY + dragAmount.y).coerceIn(minYBound, maxYBound)
                     }
                 }
-        } else {
-            Modifier
+            else -> Modifier
                 .fillMaxSize()
                 .background(if (inPip) Color.Black else NothingColors.Black)
         }
@@ -2000,33 +2006,44 @@ fun NothingPlayerScreen(
                 isVideoReady = isVideoReady,
                 usingExo = usingExo,
                 videoBoundsRect = pipBoundsRect,
+                enabled = appCfg.ambilightEnabled,
+                intensity = appCfg.ambilightIntensity,
+                liveCapture = appCfg.ambilightLiveMode && !appCfg.liteModeEnabled,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        translationY = animatedDragY + enterOffsetY
-                        alpha = enterAlpha
+                        translationY = animatedDragY + if (appCfg.liteModeEnabled) 0f else enterOffsetY
+                        alpha = if (appCfg.liteModeEnabled) 1f else enterAlpha
                         scaleX = dragScale
                         scaleY = dragScale
                     }
             )
         }
         Column(
-            modifier = if (compactMini) {
-                Modifier
+            modifier = when {
+                isDockedMini -> Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color(0xF2121218))
+                    .border(1.dp, Brush.verticalGradient(listOf(NothingColors.Red.copy(alpha = 0.65f), Color(0x2AFFFFFF))), RoundedCornerShape(18.dp))
+                    .clickable {
+                        NothingHaptics.tick()
+                        onExpand()
+                    }
+                compactMini -> Modifier
                     .width(animMiniWidth)
                     .clip(RoundedCornerShape(18.dp))
                     .background(Color.Black)
                     .border(1.2.dp, Brush.verticalGradient(listOf(NothingColors.Red.copy(alpha = 0.72f), Color(0x40FFFFFF))), RoundedCornerShape(18.dp))
-            } else {
-                Modifier
+                else -> Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        translationY = animatedDragY + enterOffsetY
-                        alpha = enterAlpha
+                        translationY = animatedDragY + if (appCfg.liteModeEnabled) 0f else enterOffsetY
+                        alpha = if (appCfg.liteModeEnabled) 1f else enterAlpha
                         scaleX = dragScale
                         scaleY = dragScale
                     }
-                    .nothingDotGrid(spacing = 24.dp, dotRadius = 0.8.dp)
+                    .then(if (appCfg.liteModeEnabled) Modifier else Modifier.nothingDotGrid(spacing = 24.dp, dotRadius = 0.8.dp))
                     .then(if (isFullscreen || inPip) Modifier else Modifier.statusBarsPadding().navigationBarsPadding())
             }
         ) {
@@ -2040,6 +2057,7 @@ fun NothingPlayerScreen(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = when {
+                    isDockedMini -> Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 7.dp)
                     compactMini -> Modifier.width(animMiniWidth)
                     isFullscreen || inPip -> Modifier.fillMaxSize()
                     else -> Modifier.fillMaxWidth()
@@ -2047,6 +2065,7 @@ fun NothingPlayerScreen(
             ) {
             BoxWithConstraints(
                 modifier = (when {
+                    isDockedMini -> Modifier.width(102.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp))
                     compactMini -> Modifier.width(animMiniWidth).aspectRatio(16f / 9f)
                     isFullscreen || inPip -> Modifier.fillMaxSize()
                     else -> Modifier
@@ -2539,7 +2558,7 @@ fun NothingPlayerScreen(
                         )
                     }
                 }
-                if (compactMini) {
+                if (compactMini && !isDockedMini) {
                     CompactMiniPlayerOverlay(
                         title = resolvedTitle,
                         curSec = curSec,
@@ -2615,7 +2634,86 @@ fun NothingPlayerScreen(
                     )
                 }
             }
-
+            if (isDockedMini) {
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = resolvedTitle,
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = resolvedChannel,
+                        color = Color(0xFFA0A0AE),
+                        fontSize = 10.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(NothingColors.Red.copy(alpha = 0.22f))
+                        .border(1.dp, NothingColors.Red.copy(alpha = 0.7f), CircleShape)
+                        .clickable {
+                            NothingHaptics.tap()
+                            if (usingExo) {
+                                if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                            } else {
+                                webController.togglePlayPause()
+                            }
+                        }
+                ) {
+                    Icon(
+                        imageVector = if (currentlyPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (currentlyPlaying) "Пауза" else "Пуск",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x20FFFFFF))
+                        .clickable {
+                            NothingHaptics.tick()
+                            onClose()
+                        }
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Закрыть",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+            }
+            if (isDockedMini && durSec > 1f) {
+                val dockedFrac = (curSec / durSec).coerceIn(0f, 1f)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.5.dp)
+                        .background(Color(0x33FFFFFF))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(dockedFrac)
+                            .height(2.5.dp)
+                            .background(NothingColors.Red)
+                    )
+                }
             }
 
             if (!isFullscreen && !compactMini && !inPip) {
