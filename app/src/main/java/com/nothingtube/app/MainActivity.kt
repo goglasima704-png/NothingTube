@@ -619,13 +619,24 @@ private fun NothingTubeApp() {
     LaunchedEffect(selectedTab, selectedCategory) {
         AppSessionCache.saveNavState(context, selectedTab, selectedCategory)
     }
-    var activeVideo by remember { mutableStateOf<VideoCardItem?>(null) }
-    var isPlayerMinimized by remember { mutableStateOf(false) }
-    LaunchedEffect(activeVideo?.url) {
-        if (activeVideo != null) {
-            isPlayerMinimized = false
-        } else {
+    val restoredSession = remember { AppSessionCache.consumeRestoredActiveVideo() }
+    var activeVideo by remember { mutableStateOf<VideoCardItem?>(restoredSession?.video) }
+    var isPlayerMinimized by remember { mutableStateOf(restoredSession?.minimized ?: false) }
+    var activeVideoStartSec by remember { mutableStateOf(restoredSession?.positionSec ?: 0f) }
+    var prevActiveUrl by remember { mutableStateOf(restoredSession?.video?.url) }
+    LaunchedEffect(activeVideo?.url, isPlayerMinimized) {
+        val cur = activeVideo
+        if (cur == null) {
+            prevActiveUrl = null
             ActiveVideoWebHolder.releaseAll()
+            AppSessionCache.saveActiveVideo(context, null, 0f, false)
+        } else {
+            if (prevActiveUrl != cur.url) {
+                prevActiveUrl = cur.url
+                isPlayerMinimized = false
+            }
+            val pos = WatchHistoryManager.getSavedPositionSec(cur.url).coerceAtLeast(activeVideoStartSec)
+            AppSessionCache.saveActiveVideo(context, cur, pos, isPlayerMinimized)
         }
     }
     androidx.compose.runtime.DisposableEffect(Unit) {
@@ -637,7 +648,6 @@ private fun NothingTubeApp() {
             isPlayerMinimized = false
         }
     }
-    var activeVideoStartSec by remember { mutableStateOf(0f) }
     var videoBackStack by remember { mutableStateOf<List<Pair<VideoCardItem, Float>>>(emptyList()) }
     var videoForwardStack by remember { mutableStateOf<List<Pair<VideoCardItem, Float>>>(emptyList()) }
     val incomingYouTubeLink by IncomingLinkHandler.pendingLink.collectAsState()
@@ -717,6 +727,19 @@ private fun NothingTubeApp() {
                     NothingImageLoader.prefetchThumbnails(context, urls)
                 }
             }
+        }
+    }
+    val topFeedUrl0 = feedItems.getOrNull(0)?.url
+    val topFeedUrl1 = feedItems.getOrNull(1)?.url
+    LaunchedEffect(topFeedUrl0, topFeedUrl1, liteModeEnabled) {
+        if (liteModeEnabled) return@LaunchedEffect
+        if (!topFeedUrl0.isNullOrBlank()) {
+            delay(400L)
+            YouTubeRepository.prefetchStreamAsync(topFeedUrl0)
+        }
+        if (!topFeedUrl1.isNullOrBlank()) {
+            delay(900L)
+            YouTubeRepository.prefetchStreamAsync(topFeedUrl1)
         }
     }
     val searchListState = rememberLazyListState()

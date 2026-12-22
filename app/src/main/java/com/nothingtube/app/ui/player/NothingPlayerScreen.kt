@@ -919,7 +919,7 @@ fun NothingPlayerScreen(
             .build()
         val isLite = AppSettings.liteModeEnabled.value
         val fastLoadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(if (isLite) 8_000 else 18_000, if (isLite) 25_000 else 65_000, 120, 240)
+            .setBufferDurationsMs(if (isLite) 6_000 else 16_000, if (isLite) 22_000 else 60_000, 80, 180)
             .setBackBuffer(if (isLite) 6_000 else 16_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
@@ -1081,7 +1081,7 @@ fun NothingPlayerScreen(
 
     LaunchedEffect(initialVideo.url, directLoading, directDetails, useWebFallback) {
         if (!isLocalFile && directLoading && directDetails == null && !useWebFallback && !videoId.isNullOrBlank()) {
-            delay(1_300L)
+            delay(2_200L)
             if (directDetails == null && !useWebFallback) {
                 NetworkClient.log("Быстрый старт: запуск WebView без ожидания")
                 useWebFallback = true
@@ -1451,6 +1451,12 @@ fun NothingPlayerScreen(
                 if (!isLocalFile && cur >= 2f) {
                     WatchHistoryManager.saveProgress(latestHistoryVideo, cur, latestDurSec)
                 }
+                com.nothingtube.app.data.AppSessionCache.saveActiveVideo(
+                    context,
+                    latestHistoryVideo,
+                    cur,
+                    com.nothingtube.app.data.AppSessionCache.lastActiveMinimized
+                )
             }
         }
     }
@@ -1706,14 +1712,19 @@ fun NothingPlayerScreen(
     val curRoadMode by rememberUpdatedState(isRoadMode)
     val curInPip by rememberUpdatedState(inPip)
     val curPlayingState by rememberUpdatedState(currentlyPlaying)
+    val curIsMinimized by rememberUpdatedState(isMinimized)
     var wasPlayingBeforeStop by remember { mutableStateOf(false) }
     DisposableEffect(context) {
         val lifecycle = (context as? LifecycleOwner)?.lifecycle
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_STOP -> {
+                    if (!isLocalFile && latestCurSec >= 1f) {
+                        WatchHistoryManager.saveProgress(latestHistoryVideo, latestCurSec, latestDurSec)
+                    }
+                    com.nothingtube.app.data.AppSessionCache.saveActiveVideo(context, latestHistoryVideo, latestCurSec, curIsMinimized)
                     if (!curRoadMode) {
-                        wasPlayingBeforeStop = curPlayingState
+                        wasPlayingBeforeStop = curPlayingState || (curUsingExo && exoPlayer.playWhenReady)
                         if (curUsingExo) {
                             exoPlayer.pause()
                         } else if (curUsingWeb) {
@@ -1732,7 +1743,11 @@ fun NothingPlayerScreen(
                         if (exoPlayer.playbackState == androidx.media3.common.Player.STATE_IDLE) {
                             exoPlayer.prepare()
                         }
-                        if (shouldResume && !exoPlayer.isPlaying) exoPlayer.play()
+                        if (shouldResume) {
+                            if (!exoPlayer.isPlaying) exoPlayer.play()
+                        } else if (exoPlayer.currentPosition > 0L) {
+                            exoPlayer.seekTo(exoPlayer.currentPosition)
+                        }
                     } else if (curUsingWeb) {
                         webController.onAppResumed(shouldResume)
                     }
@@ -2102,6 +2117,14 @@ fun NothingPlayerScreen(
                     1f
                 }
 
+                if (!initialVideo.thumbnailUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = initialVideo.thumbnailUrl,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
                 if (usingExo) {
                     AndroidView(
                         factory = { ctx ->
@@ -2111,6 +2134,8 @@ fun NothingPlayerScreen(
                                 player = exoPlayer
                                 useController = false
                                 keepScreenOn = true
+                                setKeepContentOnPlayerReset(true)
+                                setShutterBackgroundColor(AndroidColor.TRANSPARENT)
                                 subtitleView?.setStyle(
                                     CaptionStyleCompat(
                                         AndroidColor.WHITE,

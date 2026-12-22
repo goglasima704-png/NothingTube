@@ -317,11 +317,11 @@ internal fun PlayerPortraitFeedSection(
     LaunchedEffect(firstPrefetchUrl, secondPrefetchUrl, data.isLocalFile) {
         if (data.isLocalFile) return@LaunchedEffect
         if (!firstPrefetchUrl.isNullOrBlank()) {
-            delay(1_600L)
+            delay(450L)
             YouTubeRepository.prefetchStreamAsync(firstPrefetchUrl)
         }
         if (!secondPrefetchUrl.isNullOrBlank()) {
-            delay(1_800L)
+            delay(1_200L)
             YouTubeRepository.prefetchStreamAsync(secondPrefetchUrl)
         }
     }
@@ -666,17 +666,6 @@ internal fun PlayerPortraitFeedSection(
                                         context.startActivity(Intent.createChooser(shareIntent, "Поделиться видео"))
                                     } catch (_: Throwable) {
                                     }
-                                }
-                            )
-                        }
-                        item {
-                            ActionChip(
-                                icon = Icons.Rounded.Refresh,
-                                label = "ОБНОВИТЬ",
-                                accent = false,
-                                onClick = {
-                                    NothingHaptics.tick()
-                                    actions.onReloadStream()
                                 }
                             )
                         }

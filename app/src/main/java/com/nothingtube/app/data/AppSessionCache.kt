@@ -12,10 +12,20 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+data class SavedActiveVideo(
+    val video: VideoCardItem,
+    val positionSec: Float,
+    val minimized: Boolean
+)
+
 object AppSessionCache {
     private const val PREFS_NAME = "nothingtube_session_v1"
     private const val KEY_LAST_TAB = "last_tab"
     private const val KEY_LAST_CATEGORY = "last_category"
+    private const val KEY_ACTIVE_VIDEO_JSON = "last_active_video_json"
+
+    @Volatile var restoredActiveVideo: SavedActiveVideo? = null
+    @Volatile var lastActiveMinimized: Boolean = false
 
     @Volatile var hasShownSplash: Boolean = false
     @Volatile var selectedTab: String = "feed"
@@ -52,7 +62,76 @@ object AppSessionCache {
             selectedTab = if (tab in listOf("feed", "chats", "shorts", "downloads", "profile", "system")) tab else "feed"
             val cat = sp.getString(KEY_LAST_CATEGORY, "РЕКОМЕНДАЦИИ") ?: "РЕКОМЕНДАЦИИ"
             selectedCategory = if (cat in listOf("РЕКОМЕНДАЦИИ", "ТЕХНО", "МУЗЫКА", "ИГРЫ", "ДИЗАЙН")) cat else "РЕКОМЕНДАЦИИ"
+            restoredActiveVideo = decodeActiveVideo(sp.getString(KEY_ACTIVE_VIDEO_JSON, null))
+            lastActiveMinimized = restoredActiveVideo?.minimized ?: false
         } catch (_: Throwable) {
+        }
+    }
+
+    fun consumeRestoredActiveVideo(): SavedActiveVideo? {
+        val res = restoredActiveVideo
+        restoredActiveVideo = null
+        return res
+    }
+
+    fun saveActiveVideo(context: Context, video: VideoCardItem?, positionSec: Float, minimized: Boolean) {
+        lastActiveMinimized = minimized
+        try {
+            val ed = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            if (video == null || video.url.isBlank()) {
+                ed.remove(KEY_ACTIVE_VIDEO_JSON).apply()
+                return
+            }
+            val obj = org.json.JSONObject().apply {
+                put("id", video.id)
+                put("url", video.url)
+                put("title", video.title)
+                put("channel", video.channel)
+                put("avatarUrl", video.avatarUrl ?: "")
+                put("thumbnailUrl", video.thumbnailUrl ?: "")
+                put("durationText", video.durationText)
+                put("metaText", video.metaText)
+                put("isLive", video.isLive)
+                put("channelUrl", video.channelUrl ?: "")
+                put("isShort", video.isShort)
+                put("posSec", positionSec.coerceAtLeast(0f).toDouble())
+                put("minimized", minimized)
+            }
+            ed.putString(KEY_ACTIVE_VIDEO_JSON, obj.toString()).apply()
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun decodeActiveVideo(raw: String?): SavedActiveVideo? {
+        if (raw.isNullOrBlank()) return null
+        return try {
+            val o = org.json.JSONObject(raw)
+            val url = o.optString("url", "").trim()
+            if (url.isBlank()) return null
+            if (url.startsWith("file://")) {
+                val path = url.removePrefix("file://")
+                if (!java.io.File(path).exists()) return null
+            }
+            val card = VideoCardItem(
+                id = o.optString("id", url).ifBlank { url },
+                url = url,
+                title = o.optString("title", "Видео").ifBlank { "Видео" },
+                channel = o.optString("channel", "YouTube").ifBlank { "YouTube" },
+                avatarUrl = o.optString("avatarUrl", "").takeIf { it.isNotBlank() },
+                thumbnailUrl = o.optString("thumbnailUrl", "").takeIf { it.isNotBlank() },
+                durationText = o.optString("durationText", ""),
+                metaText = o.optString("metaText", ""),
+                isLive = o.optBoolean("isLive", false),
+                channelUrl = o.optString("channelUrl", "").takeIf { it.isNotBlank() },
+                isShort = o.optBoolean("isShort", false)
+            )
+            SavedActiveVideo(
+                video = card,
+                positionSec = o.optDouble("posSec", 0.0).toFloat().coerceAtLeast(0f),
+                minimized = o.optBoolean("minimized", false)
+            )
+        } catch (_: Throwable) {
+            null
         }
     }
 

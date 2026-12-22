@@ -49,12 +49,9 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
@@ -128,8 +125,6 @@ fun SettingsScreen(
     var page by remember { mutableStateOf("main") }
     var statusNote by remember { mutableStateOf<String?>(null) }
     var confirmLogout by remember { mutableStateOf(false) }
-    var diagRunning by remember { mutableStateOf(false) }
-    var diagLines by remember { mutableStateOf<List<String>>(emptyList()) }
     var cacheMb by remember { mutableStateOf(NothingImageLoader.getDiskCacheSizeBytes(context) / (1024.0 * 1024.0)) }
 
     BackHandler(enabled = page != "main") {
@@ -207,221 +202,189 @@ fun SettingsScreen(
                 val themeMode by AppSettings.themeMode.collectAsState()
                 val accentId by AppSettings.accentColor.collectAsState()
                 val customArgb by AppSettings.customAccentArgb.collectAsState()
-                val topGlow by AppSettings.topGlowEnabled.collectAsState()
                 val wallpaperPath by AppSettings.wallpaperPath.collectAsState()
                 val wallpaperDim by AppSettings.wallpaperDim.collectAsState()
-                val activeArgb = if (accentId == "custom") customArgb else AppSettings.accentColorArgb(accentId)
-                val hasWall = wallpaperPath.isNotBlank() && File(wallpaperPath).exists()
-                SettingsSubPageScaffold(
-                    title = "Цвета, тема и обои",
-                    onBack = { page = "main" }
-                ) {
-
-                item {
-                    CleanSectionHeader("Акцентный цвет")
-                    CleanGroupedCard {
-                        Box(modifier = Modifier.padding(14.dp)) {
-                            FullColorPalettePicker(
-                                selectedAccentId = accentId,
-                                currentArgb = activeArgb,
-                                liveColor = liveAccent,
-                                onPickCustomArgb = { AppSettings.setCustomAccentArgb(it) },
-                                onSelectPreset = { AppSettings.setAccentColor(it) }
-                            )
-                        }
-                    }
-                }
-
-                item {
-                    CleanSectionHeader("Тема")
-                    CleanGroupedCard {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(14.dp)) {
-                            SmoothSegmentedControl(
-                                options = listOf("system" to "Системная", "dark" to "Тёмная", "light" to "Светлая"),
-                                selectedId = themeMode,
-                                onSelect = { AppSettings.setThemeMode(it) }
-                            )
-                        }
-                        CleanDivider()
-                        CleanSwitchRow(
-                            title = "Мягкое свечение сверху",
-                            subtitle = "Небольшой цветовой градиент в шапке ленты",
-                            checked = topGlow,
-                            onCheckedChange = { AppSettings.setTopGlowEnabled(it) }
-                        )
-                    }
-                }
-
-                item {
-                    CleanSectionHeader("Фоновые обои")
-                    CleanGroupedCard {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(14.dp)) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(136.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(NothingColors.SurfaceElevated)
-                                    .border(0.8.dp, NothingColors.Border, RoundedCornerShape(14.dp))
-                            ) {
-                                if (hasWall) {
-                                    AsyncImage(
-                                        model = File(wallpaperPath),
-                                        contentDescription = "Обои",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                    Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = wallpaperDim)))
-                                    Text("Предпросмотр фона", color = Color.White, fontWeight = FontWeight.Medium, fontSize = 12.sp)
-                                } else {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Icon(Icons.Rounded.Image, contentDescription = null, tint = NothingColors.TextMuted, modifier = Modifier.size(28.dp))
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Text("Стандартный фон", color = NothingColors.TextSecondary, fontSize = 12.sp)
-                                    }
-                                }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(liveAccent)
-                                        .bounceClickable(scaleDown = 0.96f) { pickWallpaper.launch("image/*") }
-                                        .padding(vertical = 11.dp)
-                                ) {
-                                    Text("Выбрать из галереи", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                }
-                                if (hasWall) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .size(42.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(NothingColors.SurfaceElevated)
-                                            .border(0.8.dp, NothingColors.Border, RoundedCornerShape(12.dp))
-                                            .bounceClickable(scaleDown = 0.92f) {
-                                                try { File(wallpaperPath).delete() } catch (_: Throwable) {}
-                                                AppSettings.setWallpaperPath("")
-                                                statusNote = "Обои сброшены"
-                                            }
-                                    ) {
-                                        Icon(Icons.Rounded.Delete, contentDescription = "Удалить", tint = NothingColors.Red, modifier = Modifier.size(18.dp))
-                                    }
-                                }
-                            }
-                            if (hasWall) {
-                                Column {
-                                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                                        Text("Затемнение", color = NothingColors.TextSecondary, fontSize = 12.sp)
-                                        Text("${(wallpaperDim * 100f).roundToInt()}%", color = NothingColors.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                                    }
-                                    Slider(
-                                        value = wallpaperDim,
-                                        onValueChange = { AppSettings.setWallpaperDim(it) },
-                                        valueRange = 0.25f..0.92f,
-                                        colors = SliderDefaults.colors(
-                                            thumbColor = Color.White,
-                                            activeTrackColor = liveAccent,
-                                            inactiveTrackColor = NothingColors.Border
-                                        )
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-                }
-            }
-
-            "layout" -> {
                 val ambEnabled by AppSettings.ambilightEnabled.collectAsState()
                 val ambIntensity by AppSettings.ambilightIntensity.collectAsState()
                 val ambLive by AppSettings.ambilightLiveMode.collectAsState()
                 val miniStyle by AppSettings.miniPlayerStyle.collectAsState()
                 val navStyle by AppSettings.navBarStyle.collectAsState()
                 val compactCards by AppSettings.compactFeedCards.collectAsState()
+                val activeArgb = if (accentId == "custom") customArgb else AppSettings.accentColorArgb(accentId)
+                val hasWall = wallpaperPath.isNotBlank() && File(wallpaperPath).exists()
+
                 SettingsSubPageScaffold(
-                    title = "Подсветка и интерфейс",
+                    title = "Оформление",
                     onBack = { page = "main" }
                 ) {
-
-                item {
-                    CleanSectionHeader("Подсветка вокруг видео (Ambilight)")
-                    CleanGroupedCard {
-                        CleanSwitchRow(
-                            title = "Включить подсветку",
-                            subtitle = "Мягкое свечение в цвет ролика под плеером",
-                            checked = ambEnabled,
-                            onCheckedChange = { AppSettings.setAmbilightEnabled(it) }
-                        )
-                        AnimatedVisibility(visible = ambEnabled, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                            Column {
-                                CleanDivider()
-                                CleanSwitchRow(
-                                    title = "Живое переливание по кадрам",
-                                    subtitle = "Если выключить, цвет берётся только с обложки (меньше нагрузка)",
-                                    checked = ambLive,
-                                    onCheckedChange = { AppSettings.setAmbilightLiveMode(it) }
+                    item {
+                        CleanSectionHeader("Акцентный цвет")
+                        CleanGroupedCard {
+                            Box(modifier = Modifier.padding(14.dp)) {
+                                FullColorPalettePicker(
+                                    selectedAccentId = accentId,
+                                    currentArgb = activeArgb,
+                                    liveColor = liveAccent,
+                                    onPickCustomArgb = { AppSettings.setCustomAccentArgb(it) },
+                                    onSelectPreset = { AppSettings.setAccentColor(it) }
                                 )
-                                CleanDivider()
-                                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                                        Text("Яркость подсветки", color = NothingColors.White, fontSize = 13.5.sp)
-                                        Text("${(ambIntensity * 100f).roundToInt()}%", color = NothingColors.TextSecondary, fontSize = 12.sp)
-                                    }
-                                    Slider(
-                                        value = ambIntensity,
-                                        onValueChange = { AppSettings.setAmbilightIntensity(it) },
-                                        valueRange = 0.15f..1.0f,
-                                        colors = SliderDefaults.colors(
-                                            thumbColor = Color.White,
-                                            activeTrackColor = liveAccent,
-                                            inactiveTrackColor = NothingColors.Border
-                                        )
+                            }
+                        }
+                    }
+
+                    item {
+                        CleanSectionHeader("Тема и панели")
+                        CleanGroupedCard {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
+                                SmoothSegmentedControl(
+                                    options = listOf("system" to "Авто", "dark" to "Тёмная", "light" to "Светлая"),
+                                    selectedId = themeMode,
+                                    onSelect = { AppSettings.setThemeMode(it) }
+                                )
+                                Text("Мини-плеер", color = NothingColors.TextSecondary, fontSize = 12.sp)
+                                SmoothSegmentedControl(
+                                    options = listOf("docked" to "Полоса снизу", "floating" to "Плавающее окно"),
+                                    selectedId = miniStyle,
+                                    onSelect = { AppSettings.setMiniPlayerStyle(it) }
+                                )
+                                Text("Нижняя панель", color = NothingColors.TextSecondary, fontSize = 12.sp)
+                                SmoothSegmentedControl(
+                                    options = listOf("liquid" to "Стекло", "dock" to "Док", "compact" to "Компакт"),
+                                    selectedId = navStyle,
+                                    onSelect = { AppSettings.setNavBarStyle(it) }
+                                )
+                            }
+                            CleanDivider()
+                            CleanSwitchRow(
+                                title = "Компактные карточки ленты",
+                                subtitle = "Больше видео помещается на экране",
+                                checked = compactCards,
+                                onCheckedChange = { AppSettings.setCompactFeedCards(it) }
+                            )
+                        }
+                    }
+
+                    item {
+                        CleanSectionHeader("Подсветка Ambilight")
+                        CleanGroupedCard {
+                            CleanSwitchRow(
+                                title = "Подсветка вокруг видео",
+                                subtitle = "Мягкое свечение в цвет ролика",
+                                checked = ambEnabled,
+                                onCheckedChange = { AppSettings.setAmbilightEnabled(it) }
+                            )
+                            AnimatedVisibility(visible = ambEnabled, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                                Column {
+                                    CleanDivider()
+                                    CleanSwitchRow(
+                                        title = "Живое переливание по кадрам",
+                                        subtitle = "Выключи для экономии заряда (цвет только с обложки)",
+                                        checked = ambLive,
+                                        onCheckedChange = { AppSettings.setAmbilightLiveMode(it) }
                                     )
+                                    CleanDivider()
+                                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                        Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                            Text("Яркость подсветки", color = NothingColors.White, fontSize = 13.5.sp)
+                                            Text("${(ambIntensity * 100f).roundToInt()}%", color = NothingColors.TextSecondary, fontSize = 12.sp)
+                                        }
+                                        Slider(
+                                            value = ambIntensity,
+                                            onValueChange = { AppSettings.setAmbilightIntensity(it) },
+                                            valueRange = 0.15f..1.0f,
+                                            colors = SliderDefaults.colors(
+                                                thumbColor = Color.White,
+                                                activeTrackColor = liveAccent,
+                                                inactiveTrackColor = NothingColors.Border
+                                            )
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
-                }
 
-                item {
-                    CleanSectionHeader("Стиль элементов")
-                    CleanGroupedCard {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(14.dp)) {
-                            Text("Свёрнутый мини-плеер", color = NothingColors.TextSecondary, fontSize = 12.sp)
-                            SmoothSegmentedControl(
-                                options = listOf("docked" to "Полоса снизу", "floating" to "Плавающее окно"),
-                                selectedId = miniStyle,
-                                onSelect = { AppSettings.setMiniPlayerStyle(it) }
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text("Нижняя навигация", color = NothingColors.TextSecondary, fontSize = 12.sp)
-                            SmoothSegmentedControl(
-                                options = listOf("liquid" to "Стекло", "dock" to "Док", "compact" to "Компакт"),
-                                selectedId = navStyle,
-                                onSelect = { AppSettings.setNavBarStyle(it) }
-                            )
+                    item {
+                        CleanSectionHeader("Фоновые обои")
+                        CleanGroupedCard {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(14.dp)) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(128.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(NothingColors.SurfaceElevated)
+                                        .border(0.8.dp, NothingColors.Border, RoundedCornerShape(14.dp))
+                                ) {
+                                    if (hasWall) {
+                                        AsyncImage(
+                                            model = File(wallpaperPath),
+                                            contentDescription = "Обои",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                        Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = wallpaperDim)))
+                                        Text("Предпросмотр фона", color = Color.White, fontWeight = FontWeight.Medium, fontSize = 12.sp)
+                                    } else {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Icon(Icons.Rounded.Image, contentDescription = null, tint = NothingColors.TextMuted, modifier = Modifier.size(28.dp))
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text("Стандартный фон", color = NothingColors.TextSecondary, fontSize = 12.sp)
+                                        }
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(liveAccent)
+                                            .bounceClickable(scaleDown = 0.96f) { pickWallpaper.launch("image/*") }
+                                            .padding(vertical = 11.dp)
+                                    ) {
+                                        Text("Выбрать из галереи", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                    }
+                                    if (hasWall) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .size(42.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(NothingColors.SurfaceElevated)
+                                                .border(0.8.dp, NothingColors.Border, RoundedCornerShape(12.dp))
+                                                .bounceClickable(scaleDown = 0.92f) {
+                                                    try { File(wallpaperPath).delete() } catch (_: Throwable) {}
+                                                    AppSettings.setWallpaperPath("")
+                                                    statusNote = "Обои сброшены"
+                                                }
+                                        ) {
+                                            Icon(Icons.Rounded.Delete, contentDescription = "Удалить", tint = NothingColors.Red, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                                if (hasWall) {
+                                    Column {
+                                        Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                            Text("Затемнение", color = NothingColors.TextSecondary, fontSize = 12.sp)
+                                            Text("${(wallpaperDim * 100f).roundToInt()}%", color = NothingColors.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                        }
+                                        Slider(
+                                            value = wallpaperDim,
+                                            onValueChange = { AppSettings.setWallpaperDim(it) },
+                                            valueRange = 0.25f..0.92f,
+                                            colors = SliderDefaults.colors(
+                                                thumbColor = Color.White,
+                                                activeTrackColor = liveAccent,
+                                                inactiveTrackColor = NothingColors.Border
+                                            )
+                                        )
+                                    }
+                                }
+                            }
                         }
-                        CleanDivider()
-                        CleanSwitchRow(
-                            title = "Компактные карточки в ленте",
-                            subtitle = "Больше видео помещается на одном экране",
-                            checked = compactCards,
-                            onCheckedChange = { AppSettings.setCompactFeedCards(it) }
-                        )
-                        CleanDivider()
-                        CleanNavRow(
-                            icon = Icons.Rounded.Tune,
-                            title = "Конструктор вкладок и блоков",
-                            value = "Настроить",
-                            onClick = onOpenUiCustomizer
-                        )
                     }
-                }
                 }
             }
 
@@ -432,366 +395,227 @@ fun SettingsScreen(
                 val aiStrength by AppSettings.aiEnhanceStrength.collectAsState()
                 val nightAudio by AppSettings.nightAudioEnabled.collectAsState()
                 val autoYtRu by AppSettings.autoYtRuDub.collectAsState()
-                val allowYandex by AppSettings.allowYandexVotFallback.collectAsState()
-                val subSize by AppSettings.subtitleSizeSp.collectAsState()
-                val subAlign by AppSettings.subtitleAlign.collectAsState()
-                SettingsSubPageScaffold(
-                    title = "Качество и звук",
-                    onBack = { page = "main" }
-                ) {
-
-                item {
-                    CleanSectionHeader("Качество видео по умолчанию")
-                    CleanGroupedCard {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
-                            Text("По Wi-Fi", color = NothingColors.TextSecondary, fontSize = 12.sp)
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(listOf(0 to "Авто", 2160 to "4K", 1440 to "2K", 1080 to "1080p", 720 to "720p", 480 to "480p")) { (h, lbl) ->
-                                    NothingPillTag(text = lbl, accent = wifiQ == h, onClick = { AppSettings.setWifiQualityHeight(h) })
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text("По мобильной сети (4G/5G)", color = NothingColors.TextSecondary, fontSize = 12.sp)
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(listOf(0 to "Авто", 1080 to "1080p", 720 to "720p", 480 to "480p", 360 to "360p", 240 to "240p")) { (h, lbl) ->
-                                    NothingPillTag(text = lbl, accent = mobileQ == h, onClick = { AppSettings.setMobileQualityHeight(h) })
-                                }
-                            }
-                        }
-                    }
-                }
-
-                item {
-                    CleanSectionHeader("Картинка и звук")
-                    CleanGroupedCard {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(14.dp)) {
-                            Text("Обработка картинки (GPU)", color = NothingColors.TextSecondary, fontSize = 12.sp)
-                            SmoothSegmentedControl(
-                                options = listOf("off" to "Оригинал", "auto" to "Кино", "sharp" to "Чёткость", "vivid" to "Яркий"),
-                                selectedId = aiMode,
-                                onSelect = { AppSettings.setAiEnhanceMode(it) }
-                            )
-                            AnimatedVisibility(visible = aiMode != "off", enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                                Column(modifier = Modifier.padding(top = 6.dp)) {
-                                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                                        Text("Интенсивность", color = NothingColors.TextSecondary, fontSize = 12.sp)
-                                        Text("${(aiStrength * 100f).roundToInt()}%", color = NothingColors.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                                    }
-                                    Slider(
-                                        value = aiStrength,
-                                        onValueChange = { AppSettings.setAiEnhanceStrength(it) },
-                                        valueRange = 0.2f..1.0f,
-                                        colors = SliderDefaults.colors(
-                                            thumbColor = Color.White,
-                                            activeTrackColor = liveAccent,
-                                            inactiveTrackColor = NothingColors.Border
-                                        )
-                                    )
-                                }
-                            }
-                        }
-                        CleanDivider()
-                        CleanSwitchRow(
-                            title = "Ночной режим звука",
-                            subtitle = "Выравнивает тихую речь и приглушает резкие крики",
-                            checked = nightAudio,
-                            onCheckedChange = { AppSettings.setNightAudioEnabled(it) }
-                        )
-                        CleanDivider()
-                        CleanSwitchRow(
-                            title = "Оригинальная русская озвучка YouTube",
-                            subtitle = "Автоматически включает официальный дубляж YouTube на иностранных видео",
-                            checked = autoYtRu,
-                            onCheckedChange = { AppSettings.setAutoYtRuDub(it) }
-                        )
-                        CleanDivider()
-                        CleanSwitchRow(
-                            title = "Резервный перевод Яндекса",
-                            subtitle = "Запускать нейроперевод автоматически, если у YouTube нет русской дорожки",
-                            checked = allowYandex,
-                            onCheckedChange = { AppSettings.setAllowYandexVotFallback(it) }
-                        )
-                    }
-                }
-
-                item {
-                    CleanSectionHeader("Субтитры")
-                    CleanGroupedCard {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
-                            Text("Размер шрифта", color = NothingColors.TextSecondary, fontSize = 12.sp)
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(listOf(12, 16, 20, 24, 28)) { sz ->
-                                    NothingPillTag(text = "$sz", accent = subSize == sz, onClick = { AppSettings.setSubtitleSizeSp(sz) })
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text("Выравнивание", color = NothingColors.TextSecondary, fontSize = 12.sp)
-                            SmoothSegmentedControl(
-                                options = listOf("left" to "Слева", "center" to "По центру", "right" to "Справа"),
-                                selectedId = subAlign,
-                                onSelect = { AppSettings.setSubtitleAlign(it) }
-                            )
-                        }
-                    }
-                }
-                }
-            }
-
-            "player" -> {
-                val miniOn by AppSettings.miniPlayerEnabled.collectAsState()
-                val pipOn by AppSettings.pipEnabled.collectAsState()
-                val swipeOn by AppSettings.swipeGesturesEnabled.collectAsState()
-                SettingsSubPageScaffold(
-                    title = "Управление и окна",
-                    onBack = { page = "main" }
-                ) {
-
-                item {
-                    CleanSectionHeader("Фоновые окна")
-                    CleanGroupedCard {
-                        CleanSwitchRow(
-                            title = "Мини-плеер в приложении",
-                            subtitle = "Сворачивает видео вниз при переходе в ленту или чаты",
-                            checked = miniOn,
-                            onCheckedChange = {
-                                AppSettings.setMiniPlayerEnabled(it)
-                                if (!it) onMiniPlayerDisabled()
-                            }
-                        )
-                        CleanDivider()
-                        CleanSwitchRow(
-                            title = "Картинка в картинке (PiP)",
-                            subtitle = "Маленькое окно поверх других приложений при выходе",
-                            checked = pipOn,
-                            onCheckedChange = { AppSettings.setPipEnabled(it) }
-                        )
-                    }
-                }
-
-                item {
-                    CleanSectionHeader("Жесты и кнопки")
-                    CleanGroupedCard {
-                        CleanSwitchRow(
-                            title = "Свайпы яркости и громкости",
-                            subtitle = "Работают в горизонтальном полноэкранном режиме",
-                            checked = swipeOn,
-                            onCheckedChange = { AppSettings.setSwipeGesturesEnabled(it) }
-                        )
-                        CleanDivider()
-                        CleanNavRow(
-                            icon = Icons.Rounded.Tune,
-                            title = "Зоны яркости и громкости",
-                            value = "Изменить",
-                            onClick = onOpenGestureZones
-                        )
-                        CleanDivider()
-                        CleanNavRow(
-                            icon = Icons.Rounded.Settings,
-                            title = "Кнопки и жесты плеера",
-                            value = "Конструктор",
-                            onClick = onOpenPlayerOverlayCustomizer
-                        )
-                    }
-                }
-                }
-            }
-
-            "adblock" -> {
                 val autoSkip by AppSettings.autoSkipAds.collectAsState()
                 val sbEnabled by AppSettings.sbEnabled.collectAsState()
                 val sbCats by AppSettings.sbCategories.collectAsState()
-                val antiCb by AppSettings.antiClickbaitEnabled.collectAsState()
-                val antiTitles by AppSettings.antiClickbaitTitles.collectAsState()
-                val antiThumbs by AppSettings.antiClickbaitThumbs.collectAsState()
-                val antiApi by AppSettings.antiClickbaitDeArrowApi.collectAsState()
+                val subSize by AppSettings.subtitleSizeSp.collectAsState()
+                val subAlign by AppSettings.subtitleAlign.collectAsState()
+
                 SettingsSubPageScaffold(
-                    title = "Антиреклама и лента",
+                    title = "Видео и звук",
                     onBack = { page = "main" }
                 ) {
-
-                item {
-                    CleanSectionHeader("SponsorBlock и реклама")
-                    CleanGroupedCard {
-                        CleanSwitchRow(
-                            title = "Автопропуск рекламы",
-                            subtitle = "Перематывает встроенную рекламу и спонсорские вставки",
-                            checked = autoSkip,
-                            onCheckedChange = { AppSettings.setAutoSkipAds(it) }
-                        )
-                        CleanDivider()
-                        CleanNavRow(
-                            icon = Icons.Rounded.Block,
-                            title = "Категории SponsorBlock",
-                            value = if (sbEnabled) "Активно: ${sbCats.size}" else "Выкл",
-                            onClick = onOpenSponsorBlock
-                        )
-                    }
-                }
-
-                item {
-                    CleanSectionHeader("Анти-кликбейт (DeArrow)")
-                    CleanGroupedCard {
-                        CleanSwitchRow(
-                            title = "Убирать кликбейт в ленте",
-                            subtitle = "Очищает кричащие заголовки и заменяет обложки на кадр из видео",
-                            checked = antiCb,
-                            onCheckedChange = { AppSettings.setAntiClickbaitEnabled(it) }
-                        )
-                        AnimatedVisibility(visible = antiCb, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                            Column {
-                                CleanDivider()
-                                CleanSwitchRow("Очищать заголовки", "Убирает CAPS LOCK и лишние символы", antiTitles) { AppSettings.setAntiClickbaitTitles(it) }
-                                CleanDivider()
-                                CleanSwitchRow("Кадр вместо обложки", "Показывает реальный момент из ролика", antiThumbs) { AppSettings.setAntiClickbaitThumbs(it) }
-                                CleanDivider()
-                                CleanSwitchRow("База DeArrow", "Подгружает проверенные названия сообщества", antiApi) { AppSettings.setAntiClickbaitDeArrowApi(it) }
+                    item {
+                        CleanSectionHeader("Качество по умолчанию")
+                        CleanGroupedCard {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
+                                Text("По Wi-Fi", color = NothingColors.TextSecondary, fontSize = 12.sp)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(listOf(0 to "Авто", 2160 to "4K", 1440 to "2K", 1080 to "1080p", 720 to "720p", 480 to "480p")) { (h, lbl) ->
+                                        NothingPillTag(text = lbl, accent = wifiQ == h, onClick = { AppSettings.setWifiQualityHeight(h) })
+                                    }
+                                }
+                                Text("По 4G / 5G", color = NothingColors.TextSecondary, fontSize = 12.sp)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(listOf(0 to "Авто", 1080 to "1080p", 720 to "720p", 480 to "480p", 360 to "360p")) { (h, lbl) ->
+                                        NothingPillTag(text = lbl, accent = mobileQ == h, onClick = { AppSettings.setMobileQualityHeight(h) })
+                                    }
+                                }
                             }
                         }
                     }
-                }
+
+                    item {
+                        CleanSectionHeader("Картинка и звук")
+                        CleanGroupedCard {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(14.dp)) {
+                                Text("Обработка картинки (GPU)", color = NothingColors.TextSecondary, fontSize = 12.sp)
+                                SmoothSegmentedControl(
+                                    options = listOf("off" to "Оригинал", "auto" to "Кино", "sharp" to "Чёткость", "vivid" to "Яркий"),
+                                    selectedId = aiMode,
+                                    onSelect = { AppSettings.setAiEnhanceMode(it) }
+                                )
+                                AnimatedVisibility(visible = aiMode != "off", enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                                    Column(modifier = Modifier.padding(top = 6.dp)) {
+                                        Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                            Text("Интенсивность", color = NothingColors.TextSecondary, fontSize = 12.sp)
+                                            Text("${(aiStrength * 100f).roundToInt()}%", color = NothingColors.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                        }
+                                        Slider(
+                                            value = aiStrength,
+                                            onValueChange = { AppSettings.setAiEnhanceStrength(it) },
+                                            valueRange = 0.2f..1.0f,
+                                            colors = SliderDefaults.colors(
+                                                thumbColor = Color.White,
+                                                activeTrackColor = liveAccent,
+                                                inactiveTrackColor = NothingColors.Border
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                            CleanDivider()
+                            CleanSwitchRow(
+                                title = "Русская озвучка YouTube",
+                                subtitle = "Автоматически включает официальный русский дубляж",
+                                checked = autoYtRu,
+                                onCheckedChange = { AppSettings.setAutoYtRuDub(it) }
+                            )
+                            CleanDivider()
+                            CleanSwitchRow(
+                                title = "Ночной режим звука",
+                                subtitle = "Выравнивает тихую речь и приглушает резкие крики",
+                                checked = nightAudio,
+                                onCheckedChange = { AppSettings.setNightAudioEnabled(it) }
+                            )
+                        }
+                    }
+
+                    item {
+                        CleanSectionHeader("Реклама и субтитры")
+                        CleanGroupedCard {
+                            CleanSwitchRow(
+                                title = "Автопропуск рекламы",
+                                subtitle = "Пропускает спонсорские вставки SponsorBlock",
+                                checked = autoSkip,
+                                onCheckedChange = { AppSettings.setAutoSkipAds(it) }
+                            )
+                            CleanDivider()
+                            CleanNavRow(
+                                icon = Icons.Rounded.Block,
+                                title = "Категории SponsorBlock",
+                                value = if (sbEnabled) "Активно: ${sbCats.size}" else "Выкл",
+                                onClick = onOpenSponsorBlock
+                            )
+                            CleanDivider()
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
+                                Text("Размер субтитров", color = NothingColors.TextSecondary, fontSize = 12.sp)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(listOf(12, 16, 20, 24, 28)) { sz ->
+                                        NothingPillTag(text = "$sz", accent = subSize == sz, onClick = { AppSettings.setSubtitleSizeSp(sz) })
+                                    }
+                                }
+                                SmoothSegmentedControl(
+                                    options = listOf("left" to "Слева", "center" to "По центру", "right" to "Справа"),
+                                    selectedId = subAlign,
+                                    onSelect = { AppSettings.setSubtitleAlign(it) }
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
             else -> {
+                val miniOn by AppSettings.miniPlayerEnabled.collectAsState()
+                val pipOn by AppSettings.pipEnabled.collectAsState()
+                val swipeOn by AppSettings.swipeGesturesEnabled.collectAsState()
                 val targetFps by AppSettings.targetFps.collectAsState()
                 val availFps by DisplayRefreshManager.availableTargets.collectAsState()
-                val tabTrans by AppSettings.tabTransitionsEnabled.collectAsState()
-                val startAnim by AppSettings.startupAnimationEnabled.collectAsState()
-                val haptic by AppSettings.hapticProfile.collectAsState()
+
                 SettingsSubPageScaffold(
-                    title = "Скорость и оптимизация",
+                    title = "Окна и скорость",
                     onBack = { page = "main" }
                 ) {
-
-                item {
-                    CleanSectionHeader("Производительность")
-                    CleanGroupedCard {
-                        CleanSwitchRow(
-                            title = "Лёгкий режим (для старых телефонов)",
-                            subtitle = "Убирает тяжёлые эффекты, живой захват Ambilight и снижает расход RAM",
-                            checked = liteMode,
-                            onCheckedChange = { AppSettings.applyPerformancePreset(it) }
-                        )
-                        CleanDivider()
-                        CleanNavRow(
-                            icon = Icons.Rounded.AutoAwesome,
-                            title = "Мастер быстрой настройки",
-                            subtitle = "Выбрать версию (Обычная / Lite) и стиль заново",
-                            onClick = { AppSettings.setOnboardingCompleted(false) }
-                        )
-                        CleanDivider()
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(14.dp)) {
-                            Text("Частота кадров экрана", color = NothingColors.TextSecondary, fontSize = 12.sp)
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(availFps) { hz ->
-                                    NothingPillTag(text = AppSettings.fpsLabel(hz), accent = targetFps == hz, onClick = { AppSettings.setTargetFps(hz) })
+                    item {
+                        CleanSectionHeader("Окна и жесты")
+                        CleanGroupedCard {
+                            CleanSwitchRow(
+                                title = "Мини-плеер в приложении",
+                                subtitle = "Сворачивает видео вниз при переходе по вкладкам",
+                                checked = miniOn,
+                                onCheckedChange = {
+                                    AppSettings.setMiniPlayerEnabled(it)
+                                    if (!it) onMiniPlayerDisabled()
                                 }
-                            }
+                            )
+                            CleanDivider()
+                            CleanSwitchRow(
+                                title = "Картинка в картинке (PiP)",
+                                subtitle = "Маленькое окно поверх других приложений",
+                                checked = pipOn,
+                                onCheckedChange = { AppSettings.setPipEnabled(it) }
+                            )
+                            CleanDivider()
+                            CleanSwitchRow(
+                                title = "Свайпы яркости и громкости",
+                                subtitle = "В горизонтальном полном экране",
+                                checked = swipeOn,
+                                onCheckedChange = { AppSettings.setSwipeGesturesEnabled(it) }
+                            )
                         }
                     }
-                }
 
-                item {
-                    CleanSectionHeader("Анимации и отклик")
-                    CleanGroupedCard {
-                        CleanSwitchRow(
-                            title = "Плавные переходы вкладок",
-                            subtitle = "Анимация сдвига при переключении экранов",
-                            checked = tabTrans,
-                            onCheckedChange = { AppSettings.setTabTransitionsEnabled(it) }
-                        )
-                        CleanDivider()
-                        CleanSwitchRow(
-                            title = "Анимация при запуске",
-                            subtitle = "Плавное появление элементов при открытии клиента",
-                            checked = startAnim,
-                            onCheckedChange = { AppSettings.setStartupAnimationEnabled(it) }
-                        )
-                        CleanDivider()
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(14.dp)) {
-                            Text("Тактильный отклик (вибрация)", color = NothingColors.TextSecondary, fontSize = 12.sp)
-                            SmoothSegmentedControl(
-                                options = listOf("off" to "Выкл", "soft" to "Мягкий", "standard" to "Обычный", "crisp" to "Чёткий"),
-                                selectedId = haptic,
-                                onSelect = {
-                                    AppSettings.setHapticProfile(it)
-                                    NothingHaptics.preview(it)
+                    item {
+                        CleanSectionHeader("Производительность")
+                        CleanGroupedCard {
+                            CleanSwitchRow(
+                                title = "Лёгкий режим (Lite)",
+                                subtitle = "Для старых и слабых телефонов: минимум RAM и эффектов",
+                                checked = liteMode,
+                                onCheckedChange = { AppSettings.applyPerformancePreset(it) }
+                            )
+                            CleanDivider()
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(14.dp)) {
+                                Text("Частота кадров экрана", color = NothingColors.TextSecondary, fontSize = 12.sp)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(availFps) { hz ->
+                                        NothingPillTag(text = AppSettings.fpsLabel(hz), accent = targetFps == hz, onClick = { AppSettings.setTargetFps(hz) })
+                                    }
+                                }
+                            }
+                            CleanDivider()
+                            CleanNavRow(
+                                icon = Icons.Rounded.AutoAwesome,
+                                title = "Мастер быстрой настройки",
+                                subtitle = "Выбрать Обычную / Lite версию и стиль заново",
+                                onClick = { AppSettings.setOnboardingCompleted(false) }
+                            )
+                        }
+                    }
+
+                    item {
+                        CleanSectionHeader("Память и кэш")
+                        CleanGroupedCard {
+                            CleanActionRow(
+                                title = "Кэш обложек",
+                                subtitle = String.format(Locale.US, "Занято %.1f МБ", cacheMb),
+                                actionLabel = "Очистить",
+                                onAction = {
+                                    NothingImageLoader.clearAllCaches(context)
+                                    cacheMb = 0.0
+                                    NothingHaptics.confirm()
+                                    statusNote = "Кэш обложек очищен"
+                                }
+                            )
+                            CleanDivider()
+                            CleanActionRow(
+                                title = "Кэш потоков и DNS",
+                                subtitle = "Сбросить при смене сети или зависании",
+                                actionLabel = "Сбросить",
+                                onAction = {
+                                    YouTubeRepository.clearStreamCache()
+                                    NothingDpiProxy.clearDnsCache()
+                                    SponsorBlockApi.clearCache()
+                                    NetworkClient.evictAllConnections(prewarm = true)
+                                    NothingHaptics.confirm()
+                                    statusNote = "Сетевые кэши обновлены"
                                 }
                             )
                         }
                     }
-                }
 
-                item {
-                    CleanSectionHeader("Кэш и сеть")
-                    CleanGroupedCard {
-                        CleanActionRow(
-                            title = "Кэш обложек",
-                            subtitle = String.format(Locale.US, "Занято %.1f МБ на диске", cacheMb),
-                            actionLabel = "Очистить",
-                            onAction = {
-                                NothingImageLoader.clearAllCaches(context)
-                                cacheMb = 0.0
-                                NothingHaptics.confirm()
-                                statusNote = "Кэш обложек очищен"
-                            }
-                        )
-                        CleanDivider()
-                        CleanActionRow(
-                            title = "Кэш потоков и DNS",
-                            subtitle = "Ускоряет переподключение при смене сети",
-                            actionLabel = "Сбросить",
-                            onAction = {
-                                YouTubeRepository.clearStreamCache()
-                                NothingDpiProxy.clearDnsCache()
-                                SponsorBlockApi.clearCache()
-                                NetworkClient.evictAllConnections(prewarm = true)
-                                NothingHaptics.confirm()
-                                statusNote = "Сетевые кэши обновлены"
-                            }
-                        )
-                        CleanDivider()
-                        CleanActionRow(
-                            title = "Диагностика соединения",
-                            subtitle = "Проверка задержки до серверов YouTube",
-                            actionLabel = if (diagRunning) "..." else "Тест",
-                            onAction = {
-                                if (!diagRunning) {
-                                    diagRunning = true
-                                    scope.launch {
-                                        diagLines = NetworkClient.runDiagnostics()
-                                        diagRunning = false
-                                    }
-                                }
-                            }
-                        )
-                        if (diagLines.isNotEmpty()) {
-                            CleanDivider()
-                            Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.padding(14.dp)) {
-                                diagLines.forEach { line ->
-                                    Text(
-                                        text = line,
-                                        color = if (line.contains("ОШИБКА")) NothingColors.Red else Color(0xFF30D158),
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 10.5.sp
-                                    )
-                                }
-                            }
+                    if (!statusNote.isNullOrBlank()) {
+                        item {
+                            Text(
+                                text = statusNote ?: "",
+                                color = Color(0xFF30D158),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            )
                         }
                     }
-                }
-
-                if (!statusNote.isNullOrBlank()) {
-                    item {
-                        Text(
-                            text = statusNote ?: "",
-                            color = Color(0xFF30D158),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(horizontal = 4.dp)
-                        )
-                    }
-                }
                 }
             }
         }
@@ -814,9 +638,6 @@ private fun SettingsMainPage(
     val themeMode by AppSettings.themeMode.collectAsState()
     val wifiQ by AppSettings.wifiQualityHeight.collectAsState()
     val mobileQ by AppSettings.mobileQualityHeight.collectAsState()
-    val pipOn by AppSettings.pipEnabled.collectAsState()
-    val sbOn by AppSettings.sbEnabled.collectAsState()
-    val sbCats by AppSettings.sbCategories.collectAsState()
     val liteMode by AppSettings.liteModeEnabled.collectAsState()
     val targetFps by AppSettings.targetFps.collectAsState()
     val dpiMode by AppSettings.dpiBypassMode.collectAsState()
@@ -856,73 +677,44 @@ private fun SettingsMainPage(
         }
 
         item {
-            CleanSectionHeader("Оформление")
+            CleanSectionHeader("Основное")
             CleanGroupedCard {
                 CleanNavRow(
                     icon = Icons.Rounded.Palette,
-                    title = "Цвета, тема и обои",
-                    subtitle = "$themeText • ${AppSettings.accentColorLabel(accentId)}",
+                    title = "Оформление",
+                    subtitle = "$themeText • ${AppSettings.accentColorLabel(accentId)} • Обои и Ambilight",
                     swatchColor = liveAccent,
                     onClick = { onOpenPage("appearance") }
                 )
                 CleanDivider()
                 CleanNavRow(
-                    icon = Icons.Rounded.AutoAwesome,
-                    title = "Подсветка и интерфейс",
-                    subtitle = "Ambilight, мини-плеер, навигация",
-                    onClick = { onOpenPage("layout") }
-                )
-            }
-        }
-
-        item {
-            CleanSectionHeader("Видео и плеер")
-            CleanGroupedCard {
-                CleanNavRow(
                     icon = Icons.Rounded.VideoLibrary,
-                    title = "Качество и звук",
+                    title = "Видео и звук",
+                    subtitle = "Качество, картинка, озвучка, реклама",
                     value = "${AppSettings.qualityHeightLabel(wifiQ)} / ${AppSettings.qualityHeightLabel(mobileQ)}",
                     onClick = { onOpenPage("video") }
                 )
                 CleanDivider()
                 CleanNavRow(
-                    icon = Icons.Rounded.PlayArrow,
-                    title = "Управление и окна",
-                    value = if (pipOn) "PiP вкл" else "Обычный",
-                    onClick = { onOpenPage("player") }
-                )
-                CleanDivider()
-                CleanNavRow(
-                    icon = Icons.Rounded.Block,
-                    title = "Антиреклама и лента",
-                    value = if (sbOn) "${sbCats.size} катег." else "Выкл",
-                    onClick = { onOpenPage("adblock") }
+                    icon = Icons.Rounded.Speed,
+                    title = "Окна и скорость",
+                    subtitle = "PiP, мини-плеер, Lite-режим и кэш",
+                    value = if (liteMode) "Lite" else AppSettings.fpsLabel(targetFps),
+                    onClick = { onOpenPage("speed") }
                 )
             }
         }
 
         item {
-            CleanSectionHeader("Скорость и сеть")
+            CleanSectionHeader("Сеть и система")
             CleanGroupedCard {
-                CleanNavRow(
-                    icon = Icons.Rounded.Speed,
-                    title = "Скорость и оптимизация",
-                    value = if (liteMode) "Lite" else AppSettings.fpsLabel(targetFps),
-                    onClick = { onOpenPage("speed") }
-                )
-                CleanDivider()
                 CleanNavRow(
                     icon = Icons.Rounded.Public,
                     title = "Сеть и обход DPI",
                     value = if (vpnActive) "VPN" else AppSettings.dpiModeLabel(dpiMode),
                     onClick = onOpenDpiDialog
                 )
-            }
-        }
-
-        item {
-            CleanSectionHeader("Аккаунт и система")
-            CleanGroupedCard {
+                CleanDivider()
                 CleanNavRow(
                     icon = Icons.Rounded.Person,
                     title = "Аккаунт Google",

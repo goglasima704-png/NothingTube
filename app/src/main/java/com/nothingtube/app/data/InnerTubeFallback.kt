@@ -87,6 +87,30 @@ object InnerTubeFallback {
 
     private val profiles = listOf(
         ClientProfile(
+            label = "ANDROID_VR",
+            name = "ANDROID_VR",
+            version = "1.65.10",
+            clientId = "28",
+            userAgent = VR_UA,
+            deviceMake = "Oculus",
+            deviceModel = "Quest 3",
+            osName = "Android",
+            osVersion = "12L",
+            androidSdk = 32
+        ),
+        ClientProfile(
+            label = "IOS",
+            name = "IOS",
+            version = "20.10.4",
+            clientId = "5",
+            userAgent = IOS_UA,
+            deviceMake = "Apple",
+            deviceModel = "iPhone16,2",
+            osName = "iPhone",
+            osVersion = "18.3.2.22D82",
+            preferHls = true
+        ),
+        ClientProfile(
             label = "TV_AUTH",
             name = "TVHTML5",
             version = "7.20260218.19.00",
@@ -104,30 +128,6 @@ object InnerTubeFallback {
             referer = "https://www.youtube.com/tv",
             isEmbed = true,
             supportsWebAuth = true
-        ),
-        ClientProfile(
-            label = "IOS",
-            name = "IOS",
-            version = "20.10.4",
-            clientId = "5",
-            userAgent = IOS_UA,
-            deviceMake = "Apple",
-            deviceModel = "iPhone16,2",
-            osName = "iPhone",
-            osVersion = "18.3.2.22D82",
-            preferHls = true
-        ),
-        ClientProfile(
-            label = "ANDROID_VR",
-            name = "ANDROID_VR",
-            version = "1.65.10",
-            clientId = "28",
-            userAgent = VR_UA,
-            deviceMake = "Oculus",
-            deviceModel = "Quest 3",
-            osName = "Android",
-            osVersion = "12L",
-            androidSdk = 32
         ),
         ClientProfile(
             label = "VISIONOS",
@@ -186,9 +186,10 @@ object InnerTubeFallback {
 
     private suspend fun probeStreamErrorSuspend(url: String, userAgent: String, isHls: Boolean): String? {
         val hostKey = try { URI(url).host.orEmpty() } catch (_: Throwable) { "" }
+        val cdnKey = if (hostKey.endsWith(".googlevideo.com", true)) "cdn:${userAgent.hashCode()}" else ""
         val now = System.currentTimeMillis()
         if (hostKey.isNotBlank()) {
-            val verifiedAt = verifiedMediaHosts[hostKey]
+            val verifiedAt = verifiedMediaHosts[hostKey] ?: if (cdnKey.isNotBlank()) verifiedMediaHosts[cdnKey] else null
             if (verifiedAt != null && now - verifiedAt < 180_000L) return null
         }
         return try {
@@ -200,14 +201,16 @@ object InnerTubeFallback {
             if (!isHls) {
                 b.header("Range", "bytes=0-255")
             }
-            val result = withTimeoutOrNull(1_800L) {
+            val result = withTimeoutOrNull(1_100L) {
                 NetworkClient.executeCancellable(NetworkClient.probeHttpClient, b.build()).use { resp ->
                     if (resp.code == 200 || resp.code == 206) null else "Stream HTTP ${resp.code}"
                 }
             } ?: "Stream Timeout"
             if (result == null && hostKey.isNotBlank()) {
                 if (verifiedMediaHosts.size > 64) verifiedMediaHosts.clear()
-                verifiedMediaHosts[hostKey] = System.currentTimeMillis()
+                val okAt = System.currentTimeMillis()
+                verifiedMediaHosts[hostKey] = okAt
+                if (cdnKey.isNotBlank()) verifiedMediaHosts[cdnKey] = okAt
             }
             result
         } catch (ce: CancellationException) {
@@ -535,8 +538,8 @@ object InnerTubeFallback {
         val jobs = activeProfiles.mapIndexed { idx, profile ->
             launch(Dispatchers.IO) {
                 try {
-                    if (idx > 0 && !preferred.isNullOrBlank()) {
-                        delay(35L)
+                    if (idx > 1 && !preferred.isNullOrBlank()) {
+                        delay(15L)
                     }
                     val res = fetchSingleProfile(videoUrl, videoId, profile)
                     lastWorkingProfileLabel = profile.label
