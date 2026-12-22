@@ -556,7 +556,7 @@ internal fun PlayerPortraitFeedSection(
                             val votActive = votForThis && votState.enabled
                             val votLbl = when {
                                 votForThis && votState.isLoading -> "RU..."
-                                votActive && !votState.audioUrl.isNullOrBlank() -> "RU ВКЛ"
+                                votActive && (votState.isNativeInline || !votState.audioUrl.isNullOrBlank()) -> if (votState.isOfficialYtDub) "RU YT" else "RU ВКЛ"
                                 votForThis && !votState.errorText.isNullOrBlank() -> "RU ПОВТОР"
                                 else -> "RU ОЗВУЧКА"
                             }

@@ -40,16 +40,39 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import com.nothingtube.app.data.InnerTubeFallback
 import com.nothingtube.app.data.NetworkClient
 import com.nothingtube.app.data.YandexVotManager
 import com.nothingtube.app.ui.theme.NothingColors
 import kotlinx.coroutines.delay
+import java.util.Locale
 import kotlin.math.abs
+
+private fun isExoPlayingRussianAudio(player: ExoPlayer): Boolean {
+    return try {
+        player.currentTracks.groups.any { group ->
+            group.type == C.TRACK_TYPE_AUDIO && group.isSelected &&
+                (0 until group.length).any { idx ->
+                    if (!group.isTrackSelected(idx)) return@any false
+                    val fmt = group.getTrackFormat(idx)
+                    val lang = fmt.language.orEmpty().lowercase(Locale.US)
+                    val label = fmt.label.orEmpty().lowercase(Locale.US)
+                    lang == "ru" || lang.startsWith("ru-") || lang.startsWith("ru_") || lang == "rus" ||
+                        label.contains("рус") || label.contains("russian")
+                }
+        }
+    } catch (_: Throwable) {
+        false
+    }
+}
 
 @OptIn(UnstableApi::class)
 @Composable
 internal fun VotDubPlayerBridge(
+    exoPlayer: ExoPlayer,
+    isMasterHls: Boolean,
     videoId: String?,
     title: String,
     isLocalFile: Boolean,
@@ -70,6 +93,7 @@ internal fun VotDubPlayerBridge(
     val latestCurSec by rememberUpdatedState(curSec)
     val latestPlaying by rememberUpdatedState(currentlyPlaying)
     val latestBuffering by rememberUpdatedState(isBuffering)
+    val latestReady by rememberUpdatedState(isVideoReady)
     val latestRate by rememberUpdatedState(playbackRate)
     val latestMuted by rememberUpdatedState(isMutedNow)
     val latestUsingExo by rememberUpdatedState(usingExo)
@@ -83,10 +107,20 @@ internal fun VotDubPlayerBridge(
         !videoId.isNullOrBlank() &&
         vot.videoId == videoId &&
         vot.enabled &&
+        !vot.isNativeInline &&
         !vot.audioUrl.isNullOrBlank()
 
-    LaunchedEffect(videoId, title, isLocalFile, isVideoReady) {
+    // Проверяем, не играет ли ExoPlayer уже родную русскую дорожку YouTube, иначе автозапуск для английских видео
+    LaunchedEffect(videoId, title, isLocalFile, isVideoReady, usingExo, isMasterHls) {
         if (isLocalFile || videoId.isNullOrBlank()) return@LaunchedEffect
+        if (usingExo && isVideoReady) {
+            val nativeRuAlready = isExoPlayingRussianAudio(exoPlayer) ||
+                (!isMasterHls && InnerTubeFallback.didSelectRussianAudioFor(videoId))
+            if (nativeRuAlready) {
+                YandexVotManager.markNativeAlreadyPlaying(videoId)
+                return@LaunchedEffect
+            }
+        }
         if (title.isNotBlank() && title != "Видео YouTube") {
             YandexVotManager.maybeAutoStartForVideo(videoId, title, durSec)
         }
@@ -122,17 +156,22 @@ internal fun VotDubPlayerBridge(
         }
     }
 
-    LaunchedEffect(votActiveForCurrent, vot.audioUrl) {
+    LaunchedEffect(votActiveForCurrent, vot.audioUrl, vot.isHls, vot.audioUserAgent) {
         val url = vot.audioUrl
         if (votActiveForCurrent && !url.isNullOrBlank()) {
             try {
-                val factory = OkHttpDataSource.Factory(NetworkClient.streamingHttpClient)
-                val src = ProgressiveMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(url))
+                val ua = vot.audioUserAgent.ifBlank { NetworkClient.USER_AGENT }
+                val factory = OkHttpDataSource.Factory(NetworkClient.streamingHttpClient).setUserAgent(ua)
+                val src = if (vot.isHls) {
+                    HlsMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(url))
+                } else {
+                    ProgressiveMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(url))
+                }
                 audioPlayer.setMediaSource(src)
                 audioPlayer.prepare()
                 audioPlayer.seekTo((latestCurSec * 1000f).toLong().coerceAtLeast(0L))
                 audioPlayer.setPlaybackSpeed(latestRate)
-                audioPlayer.volume = if (latestMuted) 0f else 1f
+                audioPlayer.volume = if (latestMuted && !mutedWebByVot) 0f else 1f
                 audioPlayer.playWhenReady = latestPlaying && !latestBuffering
             } catch (t: Throwable) {
                 NetworkClient.log("VOT player ERR: ${t.message}")
@@ -146,13 +185,15 @@ internal fun VotDubPlayerBridge(
         }
     }
 
-    LaunchedEffect(votActiveForCurrent, usingExo, usingWeb, isMutedNow) {
+    // Приглушение оригинала: для официального дубляжа YT глушим оригинал в 0, для закадрового Яндекса оставляем 18%
+    LaunchedEffect(votActiveForCurrent, vot.isOfficialYtDub, usingExo, usingWeb, isMutedNow, isVideoReady) {
         if (votActiveForCurrent) {
             if (usingExo) {
-                latestSetExoVol(if (isMutedNow) 0f else 0.18f)
+                val bgVol = if (isMutedNow || vot.isOfficialYtDub) 0f else 0.18f
+                latestSetExoVol(bgVol)
                 audioPlayer.volume = if (isMutedNow) 0f else 1f
             } else if (usingWeb) {
-                if (!isMutedNow && !mutedWebByVot) {
+                if (isVideoReady && !isMutedNow) {
                     mutedWebByVot = true
                     latestToggleWebMute()
                 }
@@ -173,10 +214,19 @@ internal fun VotDubPlayerBridge(
 
     LaunchedEffect(votActiveForCurrent, vot.audioUrl) {
         if (!votActiveForCurrent) return@LaunchedEffect
+        var lastMuteRetryMs = 0L
         while (true) {
             val shouldPlay = latestPlaying && !latestBuffering
             if (audioPlayer.playWhenReady != shouldPlay) {
                 audioPlayer.playWhenReady = shouldPlay
+            }
+            if (latestUsingWeb && latestReady && !latestMuted) {
+                val now = System.currentTimeMillis()
+                if (now - lastMuteRetryMs > 1_600L) {
+                    lastMuteRetryMs = now
+                    mutedWebByVot = true
+                    latestToggleWebMute()
+                }
             }
             if (abs(audioPlayer.playbackParameters.speed - latestRate) > 0.03f) {
                 audioPlayer.setPlaybackSpeed(latestRate)
@@ -203,14 +253,14 @@ internal fun VotVideoStatusBadge(
 ) {
     val vot by YandexVotManager.state.collectAsState()
     val match = !videoId.isNullOrBlank() && vot.videoId == videoId
-    val show = match && (vot.isLoading || (vot.enabled && !vot.audioUrl.isNullOrBlank()) || !vot.errorText.isNullOrBlank())
+    val isReady = vot.enabled && !vot.isLoading && (vot.isNativeInline || !vot.audioUrl.isNullOrBlank())
+    val show = match && (vot.isLoading || isReady || !vot.errorText.isNullOrBlank())
     AnimatedVisibility(
         visible = show,
         enter = fadeIn(),
         exit = fadeOut(),
         modifier = modifier
     ) {
-        val isReady = vot.enabled && !vot.audioUrl.isNullOrBlank() && !vot.isLoading
         val borderColor = when {
             !vot.errorText.isNullOrBlank() -> NothingColors.Red
             isReady -> Color(0xFF30D158).copy(alpha = 0.85f)
@@ -241,10 +291,12 @@ internal fun VotVideoStatusBadge(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
             }
+            val shortErr = vot.errorText?.take(22).orEmpty()
             Text(
                 text = when {
                     vot.isLoading -> vot.statusText ?: "ПЕРЕВОД RU..."
-                    isReady -> "RU ОЗВУЧКА"
+                    isReady -> vot.sourceLabel ?: "RU ОЗВУЧКА"
+                    shortErr.isNotBlank() -> "RU: $shortErr"
                     else -> "RU ОШИБКА"
                 },
                 color = Color.White,

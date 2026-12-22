@@ -18,9 +18,23 @@ import java.net.URI
 import java.util.Collections
 import java.util.Locale
 
+data class RussianAudioTrack(
+    val url: String,
+    val userAgent: String,
+    val isHls: Boolean = false,
+    val isMp4: Boolean = true
+)
+
 object InnerTubeFallback {
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     @Volatile var lastWorkingProfileLabel: String? = null
+    private val nativeRuAudioCache = android.util.LruCache<String, RussianAudioTrack>(64)
+    private val selectedRuAudioVideoIds = Collections.synchronizedSet(HashSet<String>())
+
+    fun didSelectRussianAudioFor(videoId: String?): Boolean {
+        if (videoId.isNullOrBlank()) return false
+        return selectedRuAudioVideoIds.contains(videoId.trim())
+    }
 
     private const val IOS_UA =
         "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
@@ -185,49 +199,112 @@ object InnerTubeFallback {
     }
 
     suspend fun fetchRussianAudioStream(videoId: String): Pair<String, String>? {
+        return fetchRussianAudioTrack(videoId, mp4Only = true)?.let { it.url to it.userAgent }
+    }
+
+    suspend fun fetchRussianAudioTrack(videoId: String, mp4Only: Boolean = false): RussianAudioTrack? {
         val safeId = videoId.trim()
         if (safeId.length != 11) return null
+        synchronized(nativeRuAudioCache) { nativeRuAudioCache.get(safeId) }?.let { cached ->
+            if (!mp4Only || (cached.isMp4 && !cached.isHls)) return cached
+        }
         val audioProfiles = listOfNotNull(
             profiles.firstOrNull { it.label == "ANDROID_VR" },
             profiles.firstOrNull { it.label == "TV_AUTH" && YouTubeAuthManager.isLoggedIn() },
+            profiles.firstOrNull { it.label == "TV_EMBED_AUTH" && YouTubeAuthManager.isLoggedIn() },
             profiles.firstOrNull { it.label == "IOS" }
         )
-        return withTimeoutOrNull(4_500L) {
+        return withTimeoutOrNull(5_500L) {
             for (profile in audioProfiles) {
                 try {
                     val useAuth = profile.supportsWebAuth && YouTubeAuthManager.isLoggedIn()
                     val root = requestPlayer(safeId, profile, useAuth)
-                    val adaptive = root.optJSONObject("streamingData")?.optJSONArray("adaptiveFormats") ?: continue
-                    var bestUrl: String? = null
-                    var bestScore = -1L
-                    for (i in 0 until adaptive.length()) {
-                        val item = adaptive.optJSONObject(i) ?: continue
-                        val url = item.optString("url", "")
-                        if (url.isBlank()) continue
-                        val mime = item.optString("mimeType", "").lowercase(Locale.US)
-                        if (!mime.startsWith("audio/")) continue
-                        if (!mime.contains("mp4") && !mime.contains("mp4a")) continue
-                        val audioTrack = item.optJSONObject("audioTrack")
-                        val trackId = audioTrack?.optString("id", "").orEmpty()
-                        val trackName = audioTrack?.optString("displayName", "").orEmpty()
-                        val xtags = item.optString("xtags", "")
-                        if (!isExplicitRussianTrack(trackId, trackName, xtags)) continue
-                        var score = item.optLong("bitrate", 0L) + 1_000_000_000L
-                        if (isAudioDescriptionTrack(trackName, xtags)) score -= 800_000_000L
-                        if (score > bestScore) {
-                            bestScore = score
-                            bestUrl = url
+                    val streamingData = root.optJSONObject("streamingData") ?: continue
+                    val adaptive = streamingData.optJSONArray("adaptiveFormats")
+                    if (adaptive != null) {
+                        var bestUrl: String? = null
+                        var bestScore = -1L
+                        var bestIsMp4 = false
+                        for (i in 0 until adaptive.length()) {
+                            val item = adaptive.optJSONObject(i) ?: continue
+                            val url = item.optString("url", "")
+                            if (url.isBlank()) continue
+                            val mime = item.optString("mimeType", "").lowercase(Locale.US)
+                            if (!mime.startsWith("audio/")) continue
+                            val isMp4 = mime.contains("mp4") || mime.contains("mp4a")
+                            if (mp4Only && !isMp4) continue
+                            val audioTrack = item.optJSONObject("audioTrack")
+                            val trackId = audioTrack?.optString("id", "").orEmpty()
+                            val trackName = audioTrack?.optString("displayName", "").orEmpty()
+                            val xtags = item.optString("xtags", "")
+                            val urlRu = url.contains("lang%3Dru", ignoreCase = true) || url.contains("lang=ru", ignoreCase = true)
+                            if (!isExplicitRussianTrack(trackId, trackName, xtags) && !urlRu) continue
+                            var score = item.optLong("bitrate", 0L) + 1_000_000_000L
+                            if (isMp4) score += 500_000_000L
+                            if (isAudioDescriptionTrack(trackName, xtags)) score -= 800_000_000L
+                            if (score > bestScore) {
+                                bestScore = score
+                                bestUrl = url
+                                bestIsMp4 = isMp4
+                            }
+                        }
+                        if (!bestUrl.isNullOrBlank()) {
+                            val track = RussianAudioTrack(bestUrl, profile.userAgent, isHls = false, isMp4 = bestIsMp4)
+                            synchronized(nativeRuAudioCache) { nativeRuAudioCache.put(safeId, track) }
+                            NetworkClient.log("YT RU дубляж найден (${profile.label})")
+                            return@withTimeoutOrNull track
                         }
                     }
-                    if (!bestUrl.isNullOrBlank()) {
-                        NetworkClient.log("Русская озвучка найдена (${profile.label})")
-                        return@withTimeoutOrNull bestUrl to profile.userAgent
+                    if (!mp4Only) {
+                        val rawHls = streamingData.optString("hlsManifestUrl").takeIf { it.isNotBlank() }
+                        if (!rawHls.isNullOrBlank()) {
+                            val hlsRu = extractRussianHlsAudioUrl(rawHls, profile.userAgent)
+                            if (!hlsRu.isNullOrBlank()) {
+                                val track = RussianAudioTrack(hlsRu, profile.userAgent, isHls = true, isMp4 = false)
+                                synchronized(nativeRuAudioCache) { nativeRuAudioCache.put(safeId, track) }
+                                NetworkClient.log("YT RU дубляж найден (HLS ${profile.label})")
+                                return@withTimeoutOrNull track
+                            }
+                        }
                     }
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (_: Throwable) {
                 }
             }
+            null
+        }
+    }
+
+    private suspend fun extractRussianHlsAudioUrl(masterUrl: String, ua: String): String? {
+        return try {
+            val req = Request.Builder().url(masterUrl).header("User-Agent", ua).get().build()
+            val text = NetworkClient.executeCancellable(NetworkClient.probeHttpClient, req).use { resp ->
+                if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
+            }
+            if (text.isBlank()) return null
+            var bestUrl: String? = null
+            var bestScore = -1
+            for (line in text.lines()) {
+                val trimmed = line.trim()
+                if (trimmed.startsWith("#EXT-X-MEDIA:") && trimmed.contains("TYPE=AUDIO", ignoreCase = true)) {
+                    val low = trimmed.lowercase(Locale.US)
+                    val isRu = low.contains("language=\"ru") || low.contains("рус") || low.contains("russian")
+                    if (!isRu) continue
+                    val uri = Regex("URI=\"([^\"]+)\"").find(trimmed)?.groupValues?.get(1) ?: continue
+                    var score = 1000
+                    if (low.contains("descriptive") || low.contains("describes-video") || low.contains("описан")) score -= 800
+                    if (low.contains("group-id=\"234\"") || low.contains("group-id=\"140\"")) score += 40
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestUrl = resolveUrl(masterUrl, uri)
+                    }
+                }
+            }
+            bestUrl
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
             null
         }
     }
@@ -403,6 +480,8 @@ object InnerTubeFallback {
 
             var bestAudioUrl: String? = null
             var bestAudioScore = -1L
+            var bestAudioIsRu = false
+            var bestAudioIsMp4 = false
             val videoOnlyCandidates = ArrayList<Triple<Int, Int, String>>()
 
             for (i in 0 until adaptive.length()) {
@@ -430,6 +509,8 @@ object InnerTubeFallback {
                     if (score > bestAudioScore) {
                         bestAudioScore = score
                         bestAudioUrl = url
+                        bestAudioIsRu = isRussian && !isDesc
+                        bestAudioIsMp4 = mime.contains("mp4") || mime.contains("mp4a")
                     }
                 } else if (mime.startsWith("video/")) {
                     val height = item.optInt("height", 0)
@@ -443,6 +524,18 @@ object InnerTubeFallback {
                         }
                         videoOnlyCandidates.add(Triple(height, fpsBonus + codecScore, url))
                     }
+                }
+            }
+
+            val parsedVid = extractVideoId(videoUrl) ?: videoDetails?.optString("videoId").orEmpty()
+            if (parsedVid.length == 11) {
+                if (bestAudioIsRu && !bestAudioUrl.isNullOrBlank()) {
+                    selectedRuAudioVideoIds.add(parsedVid)
+                    synchronized(nativeRuAudioCache) {
+                        nativeRuAudioCache.put(parsedVid, RussianAudioTrack(bestAudioUrl, ua, isHls = false, isMp4 = bestAudioIsMp4))
+                    }
+                } else {
+                    selectedRuAudioVideoIds.remove(parsedVid)
                 }
             }
 

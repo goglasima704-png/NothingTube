@@ -1452,6 +1452,8 @@ fun NothingPlayerScreen(
     )
 
     VotDubPlayerBridge(
+        exoPlayer = exoPlayer,
+        isMasterHls = useMasterHls,
         videoId = videoId,
         title = resolvedTitle,
         isLocalFile = isLocalFile,

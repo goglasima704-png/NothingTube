@@ -24,6 +24,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import javax.crypto.Mac
@@ -41,15 +42,21 @@ data class VotDubUiState(
     val videoId: String? = null,
     val enabled: Boolean = false,
     val isLoading: Boolean = false,
+    val isNativeInline: Boolean = false,
+    val isOfficialYtDub: Boolean = false,
+    val isHls: Boolean = false,
     val audioUrl: String? = null,
+    val audioUserAgent: String = "",
+    val sourceLabel: String? = null,
     val statusText: String? = null,
     val errorText: String? = null
 )
 
 object YandexVotApi {
-    private const val YANDEX_HMAC_KEY = "xtGCyGdTY2Jy6OMEKdTuXev3Twhkamgm"
-    private const val YANDEX_UA =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 YaBrowser/25.4.0.0 Safari/537.36"
+    private const val YANDEX_HMAC_KEY = "bt8xH3VOlb4mqf0nqAibnDOoiPlXsisf"
+    private const val COMPONENT_VERSION = "25.6.0.2259"
+    const val YANDEX_UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 YaBrowser/25.6.0.2259 Safari/537.36"
     private const val BASE_URL = "https://api.browser.yandex.ru"
     private val PROTO_MEDIA = "application/x-protobuf".toMediaType()
 
@@ -92,47 +99,56 @@ object YandexVotApi {
         }
         getCachedAudioUrl(cleanId)?.let { return@withContext Result.success(it) }
 
-        val safeDur = if (durationSec > 5f) durationSec.toDouble() else 341.0
-        var first = true
+        val safeDur = if (durationSec > 5f) durationSec.toDouble() else 343.0
+        val langsToTry = if (sourceLang.isNotBlank()) listOf(sourceLang, "") else listOf("")
         var lastErr = "Перевод временно недоступен"
 
-        for (attempt in 0 until maxPolls.coerceAtLeast(1)) {
-            val resp = try {
-                sendTranslateRequest(cleanId, safeDur, sourceLang, first)
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                lastErr = t.message ?: t.javaClass.simpleName
-                NetworkClient.log("VOT ERR ($cleanId): $lastErr")
-                return@withContext Result.failure(IllegalStateException(lastErr))
-            }
-            first = false
+        for (lang in langsToTry) {
+            var first = true
+            for (attempt in 0 until maxPolls.coerceAtLeast(1)) {
+                val resp = try {
+                    sendTranslateRequest(cleanId, safeDur, lang, first)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    lastErr = t.message ?: t.javaClass.simpleName
+                    NetworkClient.log("VOT ERR ($cleanId): $lastErr")
+                    return@withContext Result.failure(IllegalStateException(lastErr))
+                }
+                first = false
 
-            val audioUrl = resp.audioUrl
-            if ((resp.status == 1 || resp.status == 5) && !audioUrl.isNullOrBlank()) {
-                cacheAudioUrl(cleanId, audioUrl)
-                NetworkClient.log("VOT RU готов ($cleanId)")
-                return@withContext Result.success(audioUrl)
-            }
-            when (resp.status) {
-                2, 3 -> {
-                    val waitSec = resp.remainingSec.let { if (it > 0) it else 8 }
-                    val msg = if (resp.remainingSec > 0) "Яндекс переводит (~${resp.remainingSec}с)..." else "Яндекс переводит видео..."
-                    onProgress?.invoke(msg)
-                    delay(waitSec.coerceIn(4, 15) * 1_000L)
+                val audioUrl = resp.audioUrl
+                if ((resp.status == 1 || resp.status == 5) && !audioUrl.isNullOrBlank()) {
+                    cacheAudioUrl(cleanId, audioUrl)
+                    NetworkClient.log("VOT RU готов ($cleanId)")
+                    return@withContext Result.success(audioUrl)
                 }
-                0 -> {
-                    val errMsg = resp.message?.takeIf { it.isNotBlank() } ?: "Яндекс не смог перевести это видео"
-                    NetworkClient.log("VOT FAIL ($cleanId): $errMsg")
-                    return@withContext Result.failure(IllegalStateException(errMsg))
-                }
-                else -> {
-                    lastErr = resp.message?.takeIf { it.isNotBlank() } ?: "Статус перевода ${resp.status}"
-                    delay(4_000L)
+                when (resp.status) {
+                    2, 3 -> {
+                        val waitSec = resp.remainingSec.let { if (it > 0) it else 8 }
+                        val msg = if (resp.remainingSec > 0) "Яндекс переводит (~${resp.remainingSec}с)..." else "Яндекс переводит видео..."
+                        onProgress?.invoke(msg)
+                        delay(waitSec.coerceIn(4, 15) * 1_000L)
+                    }
+                    0 -> {
+                        lastErr = resp.message?.takeIf { it.isNotBlank() } ?: "Яндекс не смог перевести видео"
+                        NetworkClient.log("VOT status=0 ($cleanId, lang=$lang): $lastErr")
+                        break
+                    }
+                    else -> {
+                        lastErr = resp.message?.takeIf { it.isNotBlank() } ?: "Статус ${resp.status}"
+                        delay(4_000L)
+                    }
                 }
             }
         }
-        Result.failure(IllegalStateException("Перевод занимает слишком много времени — попробуй ещё раз ($lastErr)"))
+        Result.failure(IllegalStateException(lastErr))
+    }
+
+    private fun buildSecToken(uuid: String, path: String): String {
+        val rawToken = "$uuid:$path:$COMPONENT_VERSION"
+        val sig = hmacSha256Hex(YANDEX_HMAC_KEY, rawToken.toByteArray(Charsets.UTF_8))
+        return "$sig:$rawToken"
     }
 
     private suspend fun ensureSession(): Pair<String, String>? {
@@ -142,9 +158,10 @@ object YandexVotApi {
         if (!existingUuid.isNullOrBlank() && !existingKey.isNullOrBlank() && now < cachedSessionExpireMs) {
             return existingUuid to existingKey
         }
-        val uuid = UUID.randomUUID().toString().replace("-", "")
+        val uuid = UUID.randomUUID().toString().replace("-", "").lowercase(Locale.US)
         val body = encodeSessionRequest(uuid, "video-translation")
         val sig = hmacSha256Hex(YANDEX_HMAC_KEY, body)
+        val secTok = buildSecToken(uuid, "/session/create")
         val req = Request.Builder()
             .url("$BASE_URL/session/create")
             .post(body.toRequestBody(PROTO_MEDIA))
@@ -155,10 +172,14 @@ object YandexVotApi {
             .header("Pragma", "no-cache")
             .header("Cache-Control", "no-cache")
             .header("Vsec-Signature", sig)
+            .header("Sec-Vsec-Token", secTok)
             .build()
         return try {
             NetworkClient.executeCancellable(votClient, req).use { resp ->
-                if (!resp.isSuccessful) return null
+                if (!resp.isSuccessful) {
+                    NetworkClient.log("VOT session HTTP ${resp.code}")
+                    return null
+                }
                 val bytes = resp.body?.bytes() ?: return null
                 val (key, expSec) = decodeSessionResponse(bytes)
                 if (key.isBlank()) return null
@@ -180,6 +201,7 @@ object YandexVotApi {
         sourceLang: String,
         firstRequest: Boolean
     ): VotTranslationResult {
+        val path = "/video-translation/translate"
         val body = encodeTranslateRequest(
             url = "https://youtu.be/$videoId",
             firstRequest = firstRequest,
@@ -187,12 +209,13 @@ object YandexVotApi {
             sourceLang = sourceLang,
             responseLang = "ru"
         )
+        val bodySig = hmacSha256Hex(YANDEX_HMAC_KEY, body)
         val order = listOf(preferredAuthMode, 0, 1, 2).distinct()
         var lastCode = 0
         var lastBodySnippet = ""
         for (mode in order) {
             val reqBuilder = Request.Builder()
-                .url("$BASE_URL/video-translation/translate")
+                .url("$BASE_URL$path")
                 .post(body.toRequestBody(PROTO_MEDIA))
                 .header("Accept", "application/x-protobuf")
                 .header("Accept-Language", "en")
@@ -204,21 +227,27 @@ object YandexVotApi {
 
             when (mode) {
                 0 -> {
-                    val sess = ensureSession() ?: continue
-                    reqBuilder.header("Vtrans-Signature", hmacSha256Hex(sess.second, body))
-                    reqBuilder.header("Sec-Vtrans-Sk", sess.second)
-                    reqBuilder.header("Sec-Vtrans-Token", sess.first)
+                    val sess = ensureSession()
+                    val uuid = sess?.first ?: UUID.randomUUID().toString().replace("-", "").lowercase(Locale.US)
+                    reqBuilder.header("Vtrans-Signature", bodySig)
+                    reqBuilder.header("Sec-Vtrans-Token", buildSecToken(uuid, path))
+                    if (!sess?.second.isNullOrBlank()) {
+                        reqBuilder.header("Sec-Vtrans-Sk", sess!!.second)
+                    }
                 }
                 1 -> {
-                    val sess = ensureSession() ?: continue
-                    reqBuilder.header("Vtrans-Signature", hmacSha256Hex(YANDEX_HMAC_KEY, body))
-                    reqBuilder.header("Sec-Vtrans-Sk", sess.second)
-                    reqBuilder.header("Sec-Vtrans-Token", sess.first)
+                    val uuid = UUID.randomUUID().toString().replace("-", "").lowercase(Locale.US)
+                    reqBuilder.header("Vtrans-Signature", bodySig)
+                    reqBuilder.header("Sec-Vtrans-Token", buildSecToken(uuid, path))
                 }
                 else -> {
-                    val uuid = UUID.randomUUID().toString().replace("-", "")
-                    reqBuilder.header("Vtrans-Signature", hmacSha256Hex(YANDEX_HMAC_KEY, body))
+                    val sess = ensureSession()
+                    val uuid = sess?.first ?: UUID.randomUUID().toString().replace("-", "").lowercase(Locale.US)
+                    reqBuilder.header("Vtrans-Signature", bodySig)
                     reqBuilder.header("Sec-Vtrans-Token", uuid)
+                    if (!sess?.second.isNullOrBlank()) {
+                        reqBuilder.header("Sec-Vtrans-Sk", sess!!.second)
+                    }
                 }
             }
 
@@ -235,7 +264,7 @@ object YandexVotApi {
                 }
             }
         }
-        throw IllegalStateException("Yandex VOT HTTP $lastCode ${lastBodySnippet.trim()}".trim())
+        throw IllegalStateException("HTTP $lastCode ${lastBodySnippet.trim()}".trim())
     }
 
     private fun hmacSha256Hex(key: String, data: ByteArray): String {
@@ -308,7 +337,7 @@ object YandexVotApi {
         writeVarintField(out, 13, 0L)
         writeStringField(out, 14, responseLang)
         writeVarintField(out, 15, 1L)
-        writeVarintField(out, 16, 0L)
+        writeVarintField(out, 16, 1L)
         writeVarintField(out, 17, 0L)
         return out.toByteArray()
     }
@@ -621,6 +650,23 @@ object YandexVotManager {
         return looksLikeForeignTitle(title)
     }
 
+    fun markNativeAlreadyPlaying(videoId: String) {
+        if (videoId.length != 11) return
+        activeJob?.cancel()
+        activeJob = null
+        autoStartedVideoId = videoId
+        _state.value = VotDubUiState(
+            videoId = videoId,
+            enabled = true,
+            isLoading = false,
+            isNativeInline = true,
+            isOfficialYtDub = true,
+            sourceLabel = "RU ДУБЛЯЖ YT",
+            statusText = "Официальная русская дорожка YouTube",
+            errorText = null
+        )
+    }
+
     fun maybeAutoStartForVideo(videoId: String?, title: String, durationSec: Float) {
         if (videoId.isNullOrBlank() || videoId.length != 11) return
         if (autoStartedVideoId == videoId) return
@@ -637,6 +683,7 @@ object YandexVotManager {
         if (videoId.isNullOrBlank() || videoId.length != 11) return
         val cur = _state.value
         if (cur.videoId == videoId && cur.enabled) {
+            if (cur.isNativeInline) return
             autoStartedVideoId = videoId
             stop()
         } else {
@@ -651,11 +698,38 @@ object YandexVotManager {
             videoId = videoId,
             enabled = true,
             isLoading = true,
-            audioUrl = YandexVotApi.getCachedAudioUrl(videoId),
-            statusText = "Запрос русской озвучки...",
+            statusText = "Поиск русской озвучки...",
             errorText = null
         )
         activeJob = scope.launch {
+            // 1. Сначала ищем официальную русскую дорожку YouTube (как в оригинальном приложении)
+            val ytRu = try {
+                InnerTubeFallback.fetchRussianAudioTrack(videoId, mp4Only = false)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                null
+            }
+            if (_state.value.videoId != videoId || !_state.value.enabled) return@launch
+            if (ytRu != null) {
+                _state.value = VotDubUiState(
+                    videoId = videoId,
+                    enabled = true,
+                    isLoading = false,
+                    isNativeInline = false,
+                    isOfficialYtDub = true,
+                    isHls = ytRu.isHls,
+                    audioUrl = ytRu.url,
+                    audioUserAgent = ytRu.userAgent,
+                    sourceLabel = "RU ДУБЛЯЖ YT",
+                    statusText = "RU ДУБЛЯЖ YT",
+                    errorText = null
+                )
+                return@launch
+            }
+
+            // 2. Если официального русского дубляжа нет — включаем нейросетевой перевод Яндекса
+            _state.value = _state.value.copy(statusText = "Запрос перевода Яндекса...")
             val res = YandexVotApi.requestRussianAudioUrl(
                 videoId = videoId,
                 durationSec = durationSec,
@@ -669,18 +743,24 @@ object YandexVotManager {
             )
             if (_state.value.videoId != videoId || !_state.value.enabled) return@launch
             res.onSuccess { url ->
-                _state.value = _state.value.copy(
+                _state.value = VotDubUiState(
+                    videoId = videoId,
+                    enabled = true,
                     isLoading = false,
+                    isNativeInline = false,
+                    isOfficialYtDub = false,
+                    isHls = false,
                     audioUrl = url,
-                    statusText = "RU ОЗВУЧКА АКТИВНА",
+                    audioUserAgent = YandexVotApi.YANDEX_UA,
+                    sourceLabel = "RU ЯНДЕКС",
+                    statusText = "RU ЯНДЕКС",
                     errorText = null
                 )
             }.onFailure { err ->
-                _state.value = _state.value.copy(
+                _state.value = VotDubUiState(
+                    videoId = videoId,
                     enabled = false,
                     isLoading = false,
-                    audioUrl = null,
-                    statusText = null,
                     errorText = err.message ?: "Не удалось перевести"
                 )
             }
