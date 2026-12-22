@@ -6,7 +6,9 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -17,9 +19,11 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,25 +52,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Brightness6
-import androidx.compose.material.icons.rounded.Public
-import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.Wifi
-import androidx.compose.material3.Switch
-import androidx.compose.runtime.collectAsState
-import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ClosedCaption
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
@@ -74,8 +70,6 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.ThumbDown
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.VideoLibrary
-import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
@@ -85,7 +79,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -93,32 +89,38 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.nothingtube.app.data.AppSettings
 import com.nothingtube.app.data.CommentItem
-import kotlin.math.roundToInt
+import com.nothingtube.app.data.NothingHaptics
 import com.nothingtube.app.data.SubtitleOption
 import com.nothingtube.app.data.YouTubeInteractionsApi
 import com.nothingtube.app.ui.components.NothingPillTag
+import com.nothingtube.app.ui.components.SmoothSegmentedControl
 import com.nothingtube.app.ui.components.YouTubeAvatar
+import com.nothingtube.app.ui.components.bounceClickable
 import com.nothingtube.app.ui.theme.NothingColors
 import kotlinx.coroutines.launch
 import org.schabi.newpipe.extractor.Page
+import kotlin.math.roundToInt
 
-private val YtAccentBlue = Color(0xFF3EA6FF)
+private val YtLinkBlue = Color(0xFF58A6FF)
 private val YtGreen = Color(0xFF30D158)
 
 @Composable
@@ -156,12 +158,34 @@ internal fun YouTubePlayerSettingsSheet(
     onDismiss: () -> Unit
 ) {
     val speeds = remember { listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f) }
+    val density = LocalDensity.current
+    val dismissThresholdPx = with(density) { 88.dp.toPx() }
+    val isLight = NothingColors.isLightTheme
+    val accent = NothingColors.Red
+    val liteMode by AppSettings.liteModeEnabled.collectAsState()
+
+    var dragPx by remember { mutableFloatStateOf(0f) }
+    var isDraggingHandle by remember { mutableStateOf(false) }
+    val animOffsetPx by animateFloatAsState(
+        targetValue = dragPx,
+        animationSpec = if (isDraggingHandle || liteMode) tween(0) else spring(dampingRatio = 0.78f, stiffness = 420f),
+        label = "settingsDragY"
+    )
+    val handleColor by animateColorAsState(
+        targetValue = if (isDraggingHandle) accent else if (isLight) Color(0xFFBEBECA) else Color(0x55FFFFFF),
+        animationSpec = tween(150),
+        label = "settingsHandle"
+    )
+    val sheetFill = if (isLight) Color(0xFAFFFFFF) else Color(0xEE0D0D13)
+    val sheetBorder = Brush.verticalGradient(
+        listOf(accent.copy(alpha = 0.55f), if (isLight) NothingColors.Border else Color(0x18FFFFFF))
+    )
 
     Box(
         contentAlignment = if (isFullscreen) Alignment.Center else Alignment.BottomCenter,
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0x99000000))
+            .background(Color(0x8A000000))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -173,41 +197,76 @@ internal fun YouTubePlayerSettingsSheet(
             .padding(horizontal = 10.dp, vertical = 10.dp)
     ) {
         Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = NothingColors.Surface,
-            border = BorderStroke(1.dp, NothingColors.Border),
+            shape = RoundedCornerShape(24.dp),
+            color = sheetFill,
+            border = BorderStroke(1.dp, sheetBorder),
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 430.dp)
-                .heightIn(max = if (isFullscreen) 330.dp else 460.dp)
-                .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
+                .heightIn(max = if (isFullscreen) 340.dp else 480.dp)
+                .graphicsLayer { translationY = animOffsetPx }
+                .animateContentSize(animationSpec = spring(dampingRatio = 0.84f, stiffness = 360f))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = {}
                 )
         ) {
-            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                 Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .width(38.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(NothingColors.Border)
-                )
-                Spacer(modifier = Modifier.height(10.dp))
+                        .fillMaxWidth()
+                        .pointerInput(dismissThresholdPx) {
+                            detectVerticalDragGestures(
+                                onDragStart = { isDraggingHandle = true },
+                                onDragEnd = {
+                                    isDraggingHandle = false
+                                    if (dragPx >= dismissThresholdPx) {
+                                        NothingHaptics.tick()
+                                        onDismiss()
+                                    } else {
+                                        dragPx = 0f
+                                    }
+                                },
+                                onDragCancel = {
+                                    isDraggingHandle = false
+                                    dragPx = 0f
+                                }
+                            ) { change, dragAmount ->
+                                change.consume()
+                                dragPx = (dragPx + dragAmount).coerceAtLeast(0f)
+                            }
+                        }
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            NothingHaptics.tick()
+                            onDismiss()
+                        }
+                        .padding(top = 4.dp, bottom = 10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(42.dp)
+                            .height(4.5.dp)
+                            .clip(CircleShape)
+                            .background(handleColor)
+                    )
+                }
 
                 AnimatedContent(
                     targetState = subPage,
                     transitionSpec = {
+                        val glide = CubicBezierEasing(0.18f, 1f, 0.3f, 1f)
                         val forward = targetState != "main"
                         if (forward) {
-                            (slideInHorizontally(tween(220)) { it / 3 } + fadeIn(tween(180))) togetherWith
-                                (slideOutHorizontally(tween(180)) { -it / 4 } + fadeOut(tween(150)))
+                            (slideInHorizontally(tween(220, easing = glide)) { it / 3 } + fadeIn(tween(180))) togetherWith
+                                (slideOutHorizontally(tween(170, easing = glide)) { -it / 5 } + fadeOut(tween(130)))
                         } else {
-                            (slideInHorizontally(tween(220)) { -it / 3 } + fadeIn(tween(180))) togetherWith
-                                (slideOutHorizontally(tween(180)) { it / 4 } + fadeOut(tween(150)))
+                            (slideInHorizontally(tween(220, easing = glide)) { -it / 3 } + fadeIn(tween(180))) togetherWith
+                                (slideOutHorizontally(tween(170, easing = glide)) { it / 5 } + fadeOut(tween(130)))
                         }
                     },
                     label = "ytSettingsPage"
@@ -219,7 +278,7 @@ internal fun YouTubePlayerSettingsSheet(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .clickable { onSubPageChange("main") }
+                                    .bounceClickable(scaleDown = 0.97f) { onSubPageChange("main") }
                                     .padding(horizontal = 4.dp, vertical = 8.dp)
                             ) {
                                 Icon(
@@ -232,13 +291,13 @@ internal fun YouTubePlayerSettingsSheet(
                                 Text(
                                     text = when (page) {
                                         "quality" -> "Качество"
-                                        "ai" -> "Улучшение качества"
+                                        "ai" -> "Картинка"
                                         "network_quality" -> "Качество Wi-Fi / 4G"
-                                        "sponsorblock" -> "Гибкий SponsorBlock"
-                                        "dpi" -> "Обход DPI (без VPN)"
-                                        "speed" -> "Скорость воспроизведения"
+                                        "sponsorblock" -> "SponsorBlock"
+                                        "dpi" -> "Сеть и DPI"
+                                        "speed" -> "Скорость"
                                         "subtitles" -> "Субтитры"
-                                        else -> "Ещё"
+                                        else -> "Дополнительно"
                                     },
                                     color = NothingColors.White,
                                     fontWeight = FontWeight.SemiBold,
@@ -259,89 +318,85 @@ internal fun YouTubePlayerSettingsSheet(
                                 }
                             }
                             "ai" -> {
-                                val aiModes = listOf(
-                                    "off" to "Стандарт (Авто)",
-                                    "auto" to "Макс. HD / 2K / 4K (60 FPS)",
-                                    "sharp" to "Макс. качество + Чёткий звук",
-                                    "vivid" to "Макс. качество + Яркий HDR"
+                                val modes = listOf(
+                                    "off" to "Оригинал",
+                                    "auto" to "Кино (глубокий контраст)",
+                                    "sharp" to "Чёткость (резкость деталей)",
+                                    "vivid" to "Насыщенный (живые цвета)"
                                 )
-                                aiModes.forEach { (id, lbl) ->
+                                modes.forEach { (id, lbl) ->
                                     YtOptionRow(
                                         label = lbl,
                                         selected = aiEnhanceMode == id,
                                         onClick = { onSelectAiMode(id) }
                                     )
                                 }
-                                if (aiEnhanceMode == "sharp" || aiEnhanceMode == "vivid") {
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    Row(
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)
-                                    ) {
-                                        Text(
-                                            text = if (aiEnhanceMode == "sharp") "Усиление звука" else "Уровень HDR",
-                                            color = NothingColors.TextSecondary,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Medium
-                                        )
-                                        Text(
-                                            text = "${(aiEnhanceStrength * 100f).roundToInt()}%",
-                                            color = NothingColors.White,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold
+                                AnimatedVisibility(
+                                    visible = aiEnhanceMode != "off",
+                                    enter = expandVertically(tween(200)) + fadeIn(tween(180)),
+                                    exit = shrinkVertically(tween(160)) + fadeOut(tween(120))
+                                ) {
+                                    Column(modifier = Modifier.padding(top = 10.dp, start = 6.dp, end = 6.dp)) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
+                                        ) {
+                                            Text(
+                                                text = "Интенсивность",
+                                                color = NothingColors.TextSecondary,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                            Text(
+                                                text = "${(aiEnhanceStrength * 100f).roundToInt()}%",
+                                                color = NothingColors.White,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                        Slider(
+                                            value = aiEnhanceStrength,
+                                            onValueChange = onChangeAiStrength,
+                                            valueRange = 0.2f..1.0f,
+                                            colors = SliderDefaults.colors(
+                                                thumbColor = Color.White,
+                                                activeTrackColor = accent,
+                                                inactiveTrackColor = NothingColors.Border
+                                            )
                                         )
                                     }
-                                    Slider(
-                                        value = aiEnhanceStrength,
-                                        onValueChange = onChangeAiStrength,
-                                        valueRange = 0.2f..1.0f,
-                                        colors = SliderDefaults.colors(
-                                            thumbColor = NothingColors.Red,
-                                            activeTrackColor = NothingColors.Red,
-                                            inactiveTrackColor = NothingColors.Border
-                                        ),
-                                        modifier = Modifier.padding(horizontal = 6.dp)
-                                    )
                                 }
                                 Text(
-                                    text = "Автоматически выбирает максимальное доступное разрешение YouTube (1080p/2K/4K 60fps) и самый высокий битрейт без затемняющих фильтров.",
+                                    text = "Обработка выполняется средствами GPU в реальном времени без искажения разрешения.",
                                     color = NothingColors.TextMuted,
                                     fontSize = 11.sp,
                                     lineHeight = 16.sp,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                 )
                             }
                             "network_quality" -> {
                                 val wifiQ = AppSettings.wifiQualityHeight.collectAsState().value
                                 val mobQ = AppSettings.mobileQualityHeight.collectAsState().value
                                 Text(
-                                    text = "ПО WI-FI",
+                                    text = "По Wi-Fi",
                                     color = NothingColors.TextSecondary,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
                                 listOf(0 to "Авто", 2160 to "4K (2160p)", 1440 to "2K (1440p)", 1080 to "1080p", 720 to "720p", 480 to "480p").forEach { (h, lbl) ->
-                                    YtOptionRow(
-                                        label = lbl,
-                                        selected = wifiQ == h,
-                                        onClick = { AppSettings.setWifiQualityHeight(h) }
-                                    )
+                                    YtOptionRow(label = lbl, selected = wifiQ == h, onClick = { AppSettings.setWifiQualityHeight(h) })
                                 }
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Text(
-                                    text = "ПО МОБИЛЬНОЙ СЕТИ (4G/LTE)",
+                                    text = "По мобильной сети (4G/5G)",
                                     color = NothingColors.TextSecondary,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
                                 listOf(0 to "Авто", 1080 to "1080p", 720 to "720p", 480 to "480p", 360 to "360p", 240 to "240p").forEach { (h, lbl) ->
-                                    YtOptionRow(
-                                        label = lbl,
-                                        selected = mobQ == h,
-                                        onClick = { AppSettings.setMobileQualityHeight(h) }
-                                    )
+                                    YtOptionRow(label = lbl, selected = mobQ == h, onClick = { AppSettings.setMobileQualityHeight(h) })
                                 }
                             }
                             "sponsorblock" -> {
@@ -352,52 +407,33 @@ internal fun YouTubePlayerSettingsSheet(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)
                                 ) {
-                                    Text(
-                                        text = "Автопропуск SponsorBlock",
-                                        color = NothingColors.White,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 14.sp
-                                    )
+                                    Text("Автопропуск SponsorBlock", color = NothingColors.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                                     Switch(
                                         checked = sbOn,
                                         onCheckedChange = { AppSettings.setSbEnabled(it) },
-                                        colors = SwitchDefaults.colors(
-                                            checkedThumbColor = Color.White,
-                                            checkedTrackColor = NothingColors.Red
-                                        )
+                                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = accent)
                                     )
                                 }
-                                val catNames = listOf(
+                                listOf(
                                     "sponsor" to "Спонсоры и интеграции",
                                     "selfpromo" to "Самореклама",
                                     "intro" to "Интро и заставки",
                                     "outro" to "Аутро и концовка",
-                                    "interaction" to "«Лайк и подписка»",
+                                    "interaction" to "Просьбы о лайке/подписке",
                                     "preview" to "Повторы и тизеры",
-                                    "filler" to "Вода и оффтоп",
+                                    "filler" to "Оффтоп",
                                     "music_offtopic" to "Немузыкальные вставки"
-                                )
-                                catNames.forEach { (id, lbl) ->
-                                    YtOptionRow(
-                                        label = lbl,
-                                        selected = sbOn && id in sbCats,
-                                        onClick = { if (sbOn) AppSettings.toggleSbCategory(id) }
-                                    )
+                                ).forEach { (id, lbl) ->
+                                    YtOptionRow(label = lbl, selected = sbOn && id in sbCats, onClick = { if (sbOn) AppSettings.toggleSbCategory(id) })
                                 }
                             }
                             "dpi" -> {
                                 val curDpi = AppSettings.dpiBypassMode.collectAsState().value
                                 listOf(
-                                    "off" to "Выкл (обычная сеть / VPN)",
-                                    "tls_split" to "Встроенный DPI • TLS Split",
-                                    "tls_multi" to "Агрессивный DPI • Multi-Record",
-                                    "external_byedpi" to "Мост к ByeDPI (127.0.0.1:1080)"
+                                    "off" to "Выкл (прямая сеть / VPN)",
+                                    "native_byedpi" to "Автопилот без VPN"
                                 ).forEach { (id, lbl) ->
-                                    YtOptionRow(
-                                        label = lbl,
-                                        selected = curDpi == id,
-                                        onClick = { AppSettings.setDpiBypassMode(id) }
-                                    )
+                                    YtOptionRow(label = lbl, selected = (id == "off") == (curDpi == "off"), onClick = { AppSettings.setDpiBypassMode(id) })
                                 }
                                 Text(
                                     text = com.nothingtube.app.data.NothingDpiProxy.statusSummary(curDpi),
@@ -409,45 +445,20 @@ internal fun YouTubePlayerSettingsSheet(
                             "speed" -> {
                                 speeds.forEach { sp ->
                                     val lbl = if (sp == 1f) "Обычная (1x)" else "${sp}x"
-                                    YtOptionRow(
-                                        label = lbl,
-                                        selected = selectedRate == sp,
-                                        onClick = { onSelectRate(sp) }
-                                    )
+                                    YtOptionRow(label = lbl, selected = selectedRate == sp, onClick = { onSelectRate(sp) })
                                 }
                             }
                             "subtitles" -> {
                                 if (!usingExo) {
-                                    YtOptionRow(
-                                        label = "Выкл",
-                                        selected = !captionsEnabled,
-                                        onClick = { if (captionsEnabled) onToggleWebCaptions() else onDismiss() }
-                                    )
-                                    YtOptionRow(
-                                        label = "Вкл (Русский)",
-                                        selected = captionsEnabled,
-                                        onClick = { if (!captionsEnabled) onToggleWebCaptions() else onDismiss() }
-                                    )
+                                    YtOptionRow(label = "Выкл", selected = !captionsEnabled, onClick = { if (captionsEnabled) onToggleWebCaptions() else onDismiss() })
+                                    YtOptionRow(label = "Вкл", selected = captionsEnabled, onClick = { if (!captionsEnabled) onToggleWebCaptions() else onDismiss() })
                                 } else {
-                                    YtOptionRow(
-                                        label = "Выкл",
-                                        selected = selectedExoSubtitle == null,
-                                        onClick = { onSelectExoSubtitle(null) }
-                                    )
+                                    YtOptionRow(label = "Выкл", selected = selectedExoSubtitle == null, onClick = { onSelectExoSubtitle(null) })
                                     if (exoSubtitles.isEmpty()) {
-                                        Text(
-                                            text = "Для этого видео субтитры недоступны",
-                                            color = NothingColors.TextMuted,
-                                            fontSize = 13.sp,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
-                                        )
+                                        Text("Для этого видео субтитры недоступны", color = NothingColors.TextMuted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp))
                                     } else {
                                         exoSubtitles.forEach { sub ->
-                                            YtOptionRow(
-                                                label = sub.label,
-                                                selected = selectedExoSubtitle?.url == sub.url,
-                                                onClick = { onSelectExoSubtitle(sub) }
-                                            )
+                                            YtOptionRow(label = sub.label, selected = selectedExoSubtitle?.url == sub.url, onClick = { onSelectExoSubtitle(sub) })
                                         }
                                     }
                                 }
@@ -463,25 +474,11 @@ internal fun YouTubePlayerSettingsSheet(
                                             .padding(horizontal = 8.dp, vertical = 6.dp)
                                     ) {
                                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(9.dp)
-                                                    .clip(CircleShape)
-                                                    .background(YtGreen)
-                                            )
+                                            Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(YtGreen))
                                             Spacer(modifier = Modifier.width(14.dp))
                                             Column {
-                                                Text(
-                                                    text = "Автопропуск рекламы",
-                                                    color = NothingColors.White,
-                                                    fontSize = 15.sp,
-                                                    fontWeight = FontWeight.Medium
-                                                )
-                                                Text(
-                                                    text = "SponsorBlock и интеграции",
-                                                    color = NothingColors.TextSecondary,
-                                                    fontSize = 11.sp
-                                                )
+                                                Text("Автопропуск рекламы", color = NothingColors.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                                                Text("SponsorBlock и интеграции", color = NothingColors.TextSecondary, fontSize = 11.sp)
                                             }
                                         }
                                         Switch(
@@ -489,42 +486,21 @@ internal fun YouTubePlayerSettingsSheet(
                                             onCheckedChange = onToggleAutoSkipAds,
                                             colors = SwitchDefaults.colors(
                                                 checkedThumbColor = Color.White,
-                                                checkedTrackColor = NothingColors.Red,
+                                                checkedTrackColor = accent,
                                                 uncheckedThumbColor = NothingColors.TextSecondary,
                                                 uncheckedTrackColor = NothingColors.SurfaceElevated,
                                                 uncheckedBorderColor = NothingColors.Border
                                             )
                                         )
                                     }
-                                    YtMenuRow(
-                                        icon = Icons.Rounded.Download,
-                                        title = "Скачать видео",
-                                        subtitle = "Сохранить в MP4 для офлайна",
-                                        value = "",
-                                        showArrow = false,
-                                        onClick = onOpenDownload
-                                    )
-                                    YtMenuRow(
-                                        icon = Icons.Rounded.Refresh,
-                                        title = "Перезагрузить поток",
-                                        subtitle = "Обновить качество и плеер",
-                                        value = "",
-                                        showArrow = false,
-                                        onClick = onReloadStream
-                                    )
+                                    YtMenuRow(Icons.Rounded.Download, "Скачать видео", "Сохранить в MP4 для офлайна", "", false, onOpenDownload)
+                                    YtMenuRow(Icons.Rounded.Refresh, "Перезагрузить поток", "Обновить качество и плеер", "", false, onReloadStream)
                                 }
                             }
                             else -> {
                                 if (!isLocalFile && qualityOptions.isNotEmpty()) {
                                     if (AppSettings.playerShowQuality.collectAsState().value) {
-                                        YtMenuRow(
-                                            icon = Icons.Rounded.Tune,
-                                            title = "Качество",
-                                            subtitle = null,
-                                            value = qualitySummary,
-                                            showArrow = true,
-                                            onClick = { onSubPageChange("quality") }
-                                        )
+                                        YtMenuRow(Icons.Rounded.Tune, "Качество", null, qualitySummary, true) { onSubPageChange("quality") }
                                     }
                                 }
                                 val showAi = AppSettings.playerShowAi.collectAsState().value
@@ -536,8 +512,8 @@ internal fun YouTubePlayerSettingsSheet(
                                 if (showAi) {
                                     YtMenuRow(
                                         icon = Icons.Rounded.AutoAwesome,
-                                        title = "Улучшение качества",
-                                        subtitle = if (aiEnhanceMode != "off") "Принудительный макс. битрейт и HD/4K" else null,
+                                        title = "Картинка",
+                                        subtitle = if (aiEnhanceMode != "off") "Интенсивность ${(aiEnhanceStrength * 100f).roundToInt()}%" else null,
                                         value = AppSettings.aiModeLabel(aiEnhanceMode),
                                         showArrow = true,
                                         onClick = { onSubPageChange("ai") }
@@ -547,59 +523,24 @@ internal fun YouTubePlayerSettingsSheet(
                                     YtMenuRow(
                                         icon = Icons.Rounded.DarkMode,
                                         title = "Ночной режим звука",
-                                        subtitle = if (nightAudioOn) "Выравнивание речи и защита от пиков" else null,
+                                        subtitle = if (nightAudioOn) "Выравнивание речи и пиков" else null,
                                         value = if (nightAudioOn) "Вкл" else "Выкл",
                                         showArrow = false,
                                         onClick = { AppSettings.setNightAudioEnabled(!nightAudioOn) }
                                     )
                                 }
                                 if (showSpeed) {
-                                    YtMenuRow(
-                                        icon = Icons.Rounded.Speed,
-                                        title = "Скорость воспроизведения",
-                                        subtitle = null,
-                                        value = rateSummary,
-                                        showArrow = true,
-                                        onClick = { onSubPageChange("speed") }
-                                    )
+                                    YtMenuRow(Icons.Rounded.Speed, "Скорость", null, rateSummary, true) { onSubPageChange("speed") }
                                 }
                                 if (!isLocalFile && showSubs) {
-                                    YtMenuRow(
-                                        icon = Icons.Rounded.ClosedCaption,
-                                        title = "Субтитры",
-                                        subtitle = null,
-                                        value = captionsSummary,
-                                        showArrow = true,
-                                        onClick = { onSubPageChange("subtitles") }
-                                    )
+                                    YtMenuRow(Icons.Rounded.ClosedCaption, "Субтитры", null, captionsSummary, true) { onSubPageChange("subtitles") }
                                 }
                                 if (showLock) {
-                                    YtMenuRow(
-                                        icon = Icons.Rounded.Lock,
-                                        title = "Блокировка экрана",
-                                        subtitle = null,
-                                        value = "",
-                                        showArrow = false,
-                                        onClick = onLockScreen
-                                    )
+                                    YtMenuRow(Icons.Rounded.Lock, "Блокировка экрана", null, "", false, onLockScreen)
                                 }
-                                YtMenuRow(
-                                    icon = Icons.Rounded.Headphones,
-                                    title = "В дороге",
-                                    subtitle = "Фоновый звук с выкл. экраном",
-                                    value = "",
-                                    showArrow = false,
-                                    onClick = onOpenRoadMode
-                                )
+                                YtMenuRow(Icons.Rounded.Headphones, "В дороге", "Фоновый звук с выкл. экраном", "", false, onOpenRoadMode)
                                 if (!isLocalFile) {
-                                    YtMenuRow(
-                                        icon = Icons.Rounded.Settings,
-                                        title = "Ещё",
-                                        subtitle = null,
-                                        value = "",
-                                        showArrow = true,
-                                        onClick = { onSubPageChange("more") }
-                                    )
+                                    YtMenuRow(Icons.Rounded.Settings, "Ещё", null, "", true) { onSubPageChange("more") }
                                 }
                             }
                         }
@@ -625,54 +566,26 @@ private fun YtMenuRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
+            .bounceClickable(scaleDown = 0.98f, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-            Icon(
-                imageVector = icon,
-                contentDescription = title,
-                tint = NothingColors.White,
-                modifier = Modifier.size(22.dp)
-            )
-            Spacer(modifier = Modifier.width(16.dp))
+            Icon(imageVector = icon, contentDescription = title, tint = NothingColors.White, modifier = Modifier.size(21.dp))
+            Spacer(modifier = Modifier.width(15.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    color = NothingColors.White,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Text(text = title, color = NothingColors.White, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (!subtitle.isNullOrBlank()) {
-                    Text(
-                        text = subtitle,
-                        color = NothingColors.TextSecondary,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Text(text = subtitle, color = NothingColors.TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (value.isNotBlank()) {
-                Text(
-                    text = value,
-                    color = NothingColors.TextSecondary,
-                    fontSize = 13.sp,
-                    maxLines = 1
-                )
+                Text(text = value, color = NothingColors.TextSecondary, fontSize = 13.sp, maxLines = 1)
             }
             if (showArrow) {
                 Spacer(modifier = Modifier.width(4.dp))
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = null,
-                    tint = NothingColors.TextSecondary,
-                    modifier = Modifier.size(19.dp)
-                )
+                Icon(imageVector = Icons.Rounded.ChevronRight, contentDescription = null, tint = NothingColors.TextSecondary, modifier = Modifier.size(18.dp))
             }
         }
     }
@@ -684,14 +597,19 @@ private fun YtOptionRow(
     selected: Boolean,
     onClick: () -> Unit
 ) {
+    val rowBg by animateColorAsState(
+        targetValue = if (selected) NothingColors.Red.copy(alpha = 0.16f) else Color.Transparent,
+        animationSpec = tween(180),
+        label = "optRowBg"
+    )
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) NothingColors.SurfaceElevated else Color.Transparent)
-            .clickable(onClick = onClick)
+            .background(rowBg)
+            .bounceClickable(scaleDown = 0.98f, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 12.dp)
     ) {
         Text(
@@ -701,266 +619,12 @@ private fun YtOptionRow(
             fontSize = 14.sp
         )
         if (selected) {
-            Icon(
-                imageVector = Icons.Rounded.Check,
-                contentDescription = null,
-                tint = NothingColors.Red,
-                modifier = Modifier.size(19.dp)
-            )
+            Icon(imageVector = Icons.Rounded.Check, contentDescription = null, tint = NothingColors.Red, modifier = Modifier.size(18.dp))
         }
     }
 }
 
-@Composable
-internal fun VideoDescriptionSheet(
-    title: String,
-    channelName: String,
-    avatarUrl: String?,
-    description: String,
-    likesText: String,
-    viewsText: String,
-    dateText: String,
-    onOpenChannel: () -> Unit,
-    onSeekTimestamp: (Float) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val context = LocalContext.current
-    val config = LocalConfiguration.current
-    val videoHeightDp = (config.screenWidthDp * 9f / 16f).dp
-    val annotated = remember(description) { buildRichYouTubeText(description) }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .padding(top = videoHeightDp)
-            .background(NothingColors.Black)
-            .navigationBarsPadding()
-    ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .padding(top = 8.dp)
-                    .width(38.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(NothingColors.Border)
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
-            ) {
-                Text(
-                    text = "Описание",
-                    color = NothingColors.White,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp
-                )
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(NothingColors.SurfaceElevated)
-                        .clickable(onClick = onDismiss)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Закрыть",
-                        tint = NothingColors.White,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-            Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(NothingColors.Border))
-
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(16.dp)
-            ) {
-                Text(
-                    text = title,
-                    color = NothingColors.White,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 17.sp,
-                    lineHeight = 23.sp
-                )
-                Spacer(modifier = Modifier.height(14.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    YtDescStatColumn(value = likesText, label = "Отметки «Нравится»", modifier = Modifier.weight(1f))
-                    YtDescStatColumn(value = viewsText, label = "Просмотры", modifier = Modifier.weight(1f))
-                    YtDescStatColumn(value = dateText, label = "Дата", modifier = Modifier.weight(1f))
-                }
-                Spacer(modifier = Modifier.height(14.dp))
-
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = NothingColors.Surface,
-                    border = BorderStroke(1.dp, NothingColors.Border),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Box(modifier = Modifier.padding(14.dp)) {
-                        if (description.isBlank()) {
-                            Text(
-                                text = "Автор не добавил описание.",
-                                color = NothingColors.TextMuted,
-                                fontSize = 13.sp
-                            )
-                        } else {
-                            ClickableText(
-                                text = annotated,
-                                style = TextStyle(
-                                    color = NothingColors.White,
-                                    fontSize = 14.sp,
-                                    lineHeight = 21.sp
-                                ),
-                                onClick = { offset ->
-                                    val urlAnn = annotated.getStringAnnotations(tag = "URL", start = offset, end = offset).firstOrNull()
-                                    if (urlAnn != null) {
-                                        try {
-                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(urlAnn.item)).apply {
-                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                            }
-                                            context.startActivity(intent)
-                                        } catch (_: Throwable) {
-                                        }
-                                        return@ClickableText
-                                    }
-                                    val timeAnn = annotated.getStringAnnotations(tag = "TIME", start = offset, end = offset).firstOrNull()
-                                    if (timeAnn != null) {
-                                        timeAnn.item.toFloatOrNull()?.let { sec -> onSeekTimestamp(sec) }
-                                    }
-                                }
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(18.dp))
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable(onClick = onOpenChannel)
-                        .padding(vertical = 4.dp)
-                ) {
-                    YouTubeAvatar(
-                        name = channelName,
-                        avatarUrl = avatarUrl,
-                        size = 44.dp,
-                        fontSize = 17.sp
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Text(
-                        text = channelName,
-                        color = NothingColors.White,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(CircleShape)
-                            .background(NothingColors.SurfaceElevated)
-                            .border(1.dp, NothingColors.Border, CircleShape)
-                            .clickable(onClick = onOpenChannel)
-                            .padding(vertical = 9.dp)
-                    ) {
-                        Icon(Icons.Rounded.VideoLibrary, contentDescription = null, tint = NothingColors.White, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Видео", color = NothingColors.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(CircleShape)
-                            .background(NothingColors.SurfaceElevated)
-                            .border(1.dp, NothingColors.Border, CircleShape)
-                            .clickable(onClick = onOpenChannel)
-                            .padding(vertical = 9.dp)
-                    ) {
-                        Icon(Icons.Rounded.Person, contentDescription = null, tint = NothingColors.White, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("О канале", color = NothingColors.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(20.dp))
-                Text(
-                    text = "Сведения о видео",
-                    color = NothingColors.White,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                YtInfoDetailRow(icon = Icons.Rounded.CalendarToday, label = "Дата", value = dateText)
-                YtInfoDetailRow(icon = Icons.Rounded.Visibility, label = "Просмотры", value = viewsText)
-                YtInfoDetailRow(icon = Icons.Rounded.ThumbUp, label = "Отметки «Нравится»", value = likesText)
-                Spacer(modifier = Modifier.height(24.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun YtDescStatColumn(value: String, label: String, modifier: Modifier = Modifier) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = modifier) {
-        Text(
-            text = value,
-            color = NothingColors.White,
-            fontWeight = FontWeight.Bold,
-            fontSize = 16.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = label,
-            color = NothingColors.TextSecondary,
-            fontSize = 11.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
-private fun YtInfoDetailRow(icon: ImageVector, label: String, value: String) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, contentDescription = null, tint = NothingColors.TextSecondary, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(12.dp))
-            Text(text = label, color = NothingColors.TextSecondary, fontSize = 14.sp)
-        }
-        Text(text = value, color = NothingColors.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-    }
-}
-
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun YouTubeCommentsSheet(
     videoUrl: String,
@@ -985,7 +649,25 @@ internal fun YouTubeCommentsSheet(
 ) {
     val scope = rememberCoroutineScope()
     val config = LocalConfiguration.current
+    val density = LocalDensity.current
     val videoHeightDp = (config.screenWidthDp * 9f / 16f).dp
+    val dismissThresholdPx = with(density) { 96.dp.toPx() }
+    val isLight = NothingColors.isLightTheme
+    val accent = NothingColors.Red
+    val liteMode by AppSettings.liteModeEnabled.collectAsState()
+
+    var rawDragPx by remember { mutableFloatStateOf(0f) }
+    var isDraggingHandle by remember { mutableStateOf(false) }
+    val animatedOffsetPx by animateFloatAsState(
+        targetValue = rawDragPx,
+        animationSpec = if (isDraggingHandle || liteMode) tween(0) else spring(dampingRatio = 0.78f, stiffness = 420f),
+        label = "commentsDragY"
+    )
+    val handleColor by animateColorAsState(
+        targetValue = if (isDraggingHandle) accent else if (isLight) Color(0xFFBEBECA) else Color(0x55FFFFFF),
+        animationSpec = tween(150),
+        label = "commentsHandle"
+    )
 
     var sortMode by remember(videoUrl) { mutableStateOf("top") }
     var expandedReplies by remember(videoUrl) { mutableStateOf(emptyMap<String, List<CommentItem>>()) }
@@ -998,6 +680,15 @@ internal fun YouTubeCommentsSheet(
     }
 
     val attachBelowVideo = !isFullscreen && belowVideoPortrait
+    val sheetFill = if (isLight) Color(0xFAFFFFFF) else Color(0xEE0D0D13)
+    val sheetBorder = Brush.verticalGradient(
+        listOf(
+            accent.copy(alpha = 0.55f),
+            if (isLight) NothingColors.Border else Color(0x18FFFFFF)
+        )
+    )
+    val tileFill = if (isLight) Color(0xFFF1F1F7) else Color(0x18FFFFFF)
+    val tileBorder = if (isLight) NothingColors.Border else Color(0x22FFFFFF)
 
     Box(
         contentAlignment = Alignment.BottomCenter,
@@ -1022,12 +713,13 @@ internal fun YouTubeCommentsSheet(
             .navigationBarsPadding()
     ) {
         Surface(
-            shape = if (attachBelowVideo) RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp) else RoundedCornerShape(22.dp),
-            color = NothingColors.Surface,
-            border = if (attachBelowVideo) null else BorderStroke(1.dp, NothingColors.Border),
+            shape = if (attachBelowVideo) RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp) else RoundedCornerShape(24.dp),
+            color = sheetFill,
+            border = BorderStroke(1.dp, sheetBorder),
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 560.dp)
+                .graphicsLayer { translationY = animatedOffsetPx }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -1035,65 +727,120 @@ internal fun YouTubeCommentsSheet(
                 )
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .padding(top = 8.dp)
-                        .width(38.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(NothingColors.Border)
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "Комментарии",
-                            color = NothingColors.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp
-                        )
-                        if (totalCount > 0) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = YouTubeInteractionsApi.formatShortCount(totalCount.toLong()),
-                                color = NothingColors.TextSecondary,
-                                fontSize = 14.sp
-                            )
+                        .pointerInput(dismissThresholdPx) {
+                            detectVerticalDragGestures(
+                                onDragStart = { isDraggingHandle = true },
+                                onDragEnd = {
+                                    isDraggingHandle = false
+                                    if (rawDragPx >= dismissThresholdPx) {
+                                        NothingHaptics.tick()
+                                        onDismiss()
+                                    } else {
+                                        rawDragPx = 0f
+                                    }
+                                },
+                                onDragCancel = {
+                                    isDraggingHandle = false
+                                    rawDragPx = 0f
+                                }
+                            ) { change, dragAmount ->
+                                change.consume()
+                                rawDragPx = (rawDragPx + dragAmount).coerceAtLeast(0f)
+                            }
                         }
-                    }
+                ) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(NothingColors.SurfaceElevated)
-                            .clickable(onClick = onDismiss)
+                            .fillMaxWidth()
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) {
+                                NothingHaptics.tick()
+                                onDismiss()
+                            }
+                            .padding(top = 10.dp, bottom = 6.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Закрыть",
-                            tint = NothingColors.White,
-                            modifier = Modifier.size(18.dp)
+                        Box(
+                            modifier = Modifier
+                                .width(44.dp)
+                                .height(4.5.dp)
+                                .clip(CircleShape)
+                                .background(handleColor)
                         )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "Комментарии",
+                                color = NothingColors.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp
+                            )
+                            if (totalCount > 0) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(tileFill)
+                                        .border(0.8.dp, tileBorder, CircleShape)
+                                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = YouTubeInteractionsApi.formatShortCount(totalCount.toLong()),
+                                        color = NothingColors.TextSecondary,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(tileFill)
+                                .border(0.8.dp, tileBorder, CircleShape)
+                                .bounceClickable(scaleDown = 0.90f, onClick = onDismiss)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Закрыть",
+                                tint = NothingColors.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
 
                 if (!isDisabled && comments.isNotEmpty()) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
-                    ) {
-                        YtFilterChip(label = "Интересные", selected = sortMode == "top") { sortMode = "top" }
-                        YtFilterChip(label = "Популярные", selected = sortMode == "popular") { sortMode = "popular" }
+                    Box(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp)) {
+                        SmoothSegmentedControl(
+                            options = listOf("top" to "Интересные", "popular" to "Популярные"),
+                            selectedId = sortMode,
+                            onSelect = { sortMode = it }
+                        )
                     }
                 }
-                Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(NothingColors.Border))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(0.8.dp)
+                        .background(if (isLight) NothingColors.BorderSubtle else Color(0x18FFFFFF))
+                )
 
                 when {
                     isDisabled -> {
@@ -1103,7 +850,7 @@ internal fun YouTubeCommentsSheet(
                     }
                     isLoading && comments.isEmpty() -> {
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                            CircularProgressIndicator(color = NothingColors.Red, strokeWidth = 2.5.dp, modifier = Modifier.size(30.dp))
+                            CircularProgressIndicator(color = accent, strokeWidth = 2.5.dp, modifier = Modifier.size(30.dp))
                         }
                     }
                     errorText != null && comments.isEmpty() -> {
@@ -1112,9 +859,9 @@ internal fun YouTubeCommentsSheet(
                             verticalArrangement = Arrangement.Center,
                             modifier = Modifier.fillMaxSize().padding(24.dp)
                         ) {
-                            Text(errorText, color = NothingColors.Red, fontSize = 13.sp)
+                            Text(errorText, color = accent, fontSize = 13.sp)
                             Spacer(modifier = Modifier.height(12.dp))
-                            NothingPillTag(text = "ПОВТОРИТЬ", accent = true, onClick = onRetry)
+                            NothingPillTag(text = "Повторить", accent = true, onClick = onRetry)
                         }
                     }
                     displayedComments.isEmpty() -> {
@@ -1124,11 +871,11 @@ internal fun YouTubeCommentsSheet(
                     }
                     else -> {
                         LazyColumn(
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(18.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            items(displayedComments, key = { it.id }) { item ->
+                            items(displayedComments, key = { it.id }, contentType = { "comment" }) { item ->
                                 val isOpen = openReplyIds.contains(item.id)
                                 val isRepLoading = loadingReplies.contains(item.id)
                                 val repList = expandedReplies[item.id].orEmpty()
@@ -1137,7 +884,12 @@ internal fun YouTubeCommentsSheet(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
+                                        .then(if (liteMode) Modifier else Modifier.animateItemPlacement(spring(dampingRatio = 0.84f, stiffness = 380f)))
+                                        .animateContentSize(animationSpec = spring(dampingRatio = 0.85f, stiffness = 360f))
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(tileFill)
+                                        .border(0.75.dp, tileBorder, RoundedCornerShape(18.dp))
+                                        .padding(horizontal = 12.dp, vertical = 11.dp)
                                 ) {
                                     YtCommentItemView(
                                         item = item,
@@ -1161,7 +913,8 @@ internal fun YouTubeCommentsSheet(
                                             modifier = Modifier
                                                 .padding(start = 42.dp)
                                                 .clip(CircleShape)
-                                                .clickable {
+                                                .background(accent.copy(alpha = 0.14f))
+                                                .bounceClickable(scaleDown = 0.94f) {
                                                     if (isOpen) {
                                                         openReplyIds = openReplyIds - item.id
                                                     } else {
@@ -1182,7 +935,7 @@ internal fun YouTubeCommentsSheet(
                                                         }
                                                     }
                                                 }
-                                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                                .padding(horizontal = 10.dp, vertical = 4.dp)
                                         ) {
                                             val txt = if (isOpen) {
                                                 "Скрыть ответы"
@@ -1191,17 +944,12 @@ internal fun YouTubeCommentsSheet(
                                             } else {
                                                 "Ответы"
                                             }
-                                            Text(
-                                                text = txt,
-                                                color = YtAccentBlue,
-                                                fontWeight = FontWeight.SemiBold,
-                                                fontSize = 13.sp
-                                            )
+                                            Text(text = txt, color = accent, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                                             Spacer(modifier = Modifier.width(3.dp))
                                             Icon(
                                                 imageVector = if (isOpen) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                                                 contentDescription = null,
-                                                tint = YtAccentBlue,
+                                                tint = accent,
                                                 modifier = Modifier.size(16.dp)
                                             )
                                         }
@@ -1209,27 +957,20 @@ internal fun YouTubeCommentsSheet(
 
                                     AnimatedVisibility(
                                         visible = isOpen,
-                                        enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(180)),
-                                        exit = shrinkVertically(tween(180)) + fadeOut(tween(140))
+                                        enter = expandVertically(spring(dampingRatio = 0.84f, stiffness = 360f)) + fadeIn(tween(180)),
+                                        exit = shrinkVertically(tween(170)) + fadeOut(tween(130))
                                     ) {
-                                        Row(modifier = Modifier.fillMaxWidth().padding(start = 18.dp, top = 8.dp)) {
+                                        Row(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 10.dp)) {
                                             Box(
                                                 modifier = Modifier
-                                                    .width(2.dp)
+                                                    .width(1.5.dp)
                                                     .heightIn(min = 28.dp)
-                                                    .background(NothingColors.Border)
+                                                    .background(accent.copy(alpha = 0.4f))
                                             )
-                                            Spacer(modifier = Modifier.width(16.dp))
-                                            Column(
-                                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                                                modifier = Modifier.weight(1f)
-                                            ) {
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f)) {
                                                 if (isRepLoading) {
-                                                    CircularProgressIndicator(
-                                                        color = YtAccentBlue,
-                                                        strokeWidth = 2.dp,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
+                                                    CircularProgressIndicator(color = accent, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
                                                 } else {
                                                     repList.forEach { rep ->
                                                         YtCommentItemView(
@@ -1250,10 +991,10 @@ internal fun YouTubeCommentsSheet(
                                                     if (repNext != null) {
                                                         Text(
                                                             text = "Показать ещё ответы",
-                                                            color = YtAccentBlue,
+                                                            color = accent,
                                                             fontWeight = FontWeight.SemiBold,
                                                             fontSize = 12.sp,
-                                                            modifier = Modifier.clickable {
+                                                            modifier = Modifier.bounceClickable(scaleDown = 0.96f) {
                                                                 if (!loadingReplies.contains(item.id)) {
                                                                     loadingReplies = loadingReplies + item.id
                                                                     scope.launch {
@@ -1287,9 +1028,9 @@ internal fun YouTubeCommentsSheet(
                                         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
                                     ) {
                                         if (isLoadingMore) {
-                                            CircularProgressIndicator(color = NothingColors.Red, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+                                            CircularProgressIndicator(color = accent, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
                                         } else {
-                                            NothingPillTag(text = "ЗАГРУЗИТЬ ЕЩЁ", accent = false, onClick = onLoadMore)
+                                            NothingPillTag(text = "Загрузить ещё", accent = false, onClick = onLoadMore)
                                         }
                                     }
                                 }
@@ -1299,21 +1040,6 @@ internal fun YouTubeCommentsSheet(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun YtFilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    val bg by animateColorAsState(if (selected) NothingColors.White else NothingColors.SurfaceElevated, tween(180), label = "chipBg")
-    val fg by animateColorAsState(if (selected) NothingColors.Black else NothingColors.White, tween(180), label = "chipFg")
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(bg)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-    ) {
-        Text(text = label, color = fg, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
     }
 }
 
@@ -1329,8 +1055,24 @@ private fun YtCommentItemView(
     onSeekTimestamp: ((Float) -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val accent = NothingColors.Red
     val avatarSize = if (isReply) 26.dp else 34.dp
-    val annotated = remember(item.text) { buildRichYouTubeText(item.text) }
+    val annotated = remember(item.text, accent) { buildRichYouTubeText(item.text, accent) }
+    val likeColor by animateColorAsState(
+        targetValue = if (reaction == 1) accent else NothingColors.TextSecondary,
+        animationSpec = tween(180),
+        label = "cLikeColor"
+    )
+    val dislikeColor by animateColorAsState(
+        targetValue = if (reaction == -1) accent else NothingColors.TextSecondary,
+        animationSpec = tween(180),
+        label = "cDisColor"
+    )
+    val likeScale by animateFloatAsState(
+        targetValue = if (reaction == 1) 1.16f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 500f),
+        label = "cLikeScale"
+    )
 
     Row(modifier = Modifier.fillMaxWidth()) {
         YouTubeAvatar(
@@ -1338,16 +1080,16 @@ private fun YtCommentItemView(
             avatarUrl = item.avatarUrl,
             size = avatarSize,
             fontSize = if (isReply) 11.sp else 14.sp,
-            modifier = Modifier.clickable(onClick = onAuthorClick)
+            modifier = Modifier.bounceClickable(scaleDown = 0.90f, onClick = onAuthorClick)
         )
-        Spacer(modifier = Modifier.width(12.dp))
+        Spacer(modifier = Modifier.width(11.dp))
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (item.isPinned) {
                     Icon(
                         imageVector = Icons.Rounded.PushPin,
                         contentDescription = "Закреплено",
-                        tint = NothingColors.TextSecondary,
+                        tint = accent,
                         modifier = Modifier.size(12.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
@@ -1363,12 +1105,7 @@ private fun YtCommentItemView(
                 )
                 if (item.dateText.isNotBlank()) {
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "• ${item.dateText}",
-                        color = NothingColors.TextMuted,
-                        fontSize = 11.sp,
-                        maxLines = 1
-                    )
+                    Text(text = "• ${item.dateText}", color = NothingColors.TextMuted, fontSize = 11.sp, maxLines = 1)
                 }
             }
             Spacer(modifier = Modifier.height(4.dp))
@@ -1376,8 +1113,8 @@ private fun YtCommentItemView(
                 text = annotated,
                 style = TextStyle(
                     color = NothingColors.White,
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp
+                    fontSize = 13.5.sp,
+                    lineHeight = 19.5.sp
                 ),
                 onClick = { offset ->
                     val urlAnn = annotated.getStringAnnotations(tag = "URL", start = offset, end = offset).firstOrNull()
@@ -1393,24 +1130,30 @@ private fun YtCommentItemView(
                     }
                     val timeAnn = annotated.getStringAnnotations(tag = "TIME", start = offset, end = offset).firstOrNull()
                     if (timeAnn != null && onSeekTimestamp != null) {
-                        timeAnn.item.toFloatOrNull()?.let { onSeekTimestamp(it) }
+                        timeAnn.item.toFloatOrNull()?.let {
+                            NothingHaptics.tick()
+                            onSeekTimestamp(it)
+                        }
                     }
                 }
             )
             Spacer(modifier = Modifier.height(8.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(18.dp)
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.clickable { onReact(if (reaction == 1) 0 else 1) }
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .bounceClickable(scaleDown = 0.90f) { onReact(if (reaction == 1) 0 else 1) }
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.ThumbUp,
                         contentDescription = "Лайк",
-                        tint = if (reaction == 1) NothingColors.Red else NothingColors.TextSecondary,
-                        modifier = Modifier.size(16.dp)
+                        tint = likeColor,
+                        modifier = Modifier.size(15.dp).graphicsLayer { scaleX = likeScale; scaleY = likeScale }
                     )
                     val displayLikes = when {
                         reaction == 1 && item.likeCount == 0 -> "1"
@@ -1420,22 +1163,17 @@ private fun YtCommentItemView(
                     }
                     if (displayLikes.isNotBlank()) {
                         Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = displayLikes,
-                            color = if (reaction == 1) NothingColors.Red else NothingColors.TextSecondary,
-                            fontSize = 12.sp
-                        )
+                        Text(text = displayLikes, color = likeColor, fontSize = 12.sp, fontWeight = if (reaction == 1) FontWeight.SemiBold else FontWeight.Normal)
                     }
                 }
-                Icon(
-                    imageVector = Icons.Rounded.ThumbDown,
-                    contentDescription = "Дизлайк",
-                    tint = if (reaction == -1) NothingColors.Red else NothingColors.TextSecondary,
+                Box(
                     modifier = Modifier
-                        .size(16.dp)
-                        .clickable { onReact(if (reaction == -1) 0 else -1) }
-                )
-                // Значок «Отмечено автором»: аватарка канала + маленькое красное сердечко в углу (как в YouTube)
+                        .clip(CircleShape)
+                        .bounceClickable(scaleDown = 0.90f) { onReact(if (reaction == -1) 0 else -1) }
+                        .padding(4.dp)
+                ) {
+                    Icon(imageVector = Icons.Rounded.ThumbDown, contentDescription = "Дизлайк", tint = dislikeColor, modifier = Modifier.size(15.dp))
+                }
                 if (item.isHearted) {
                     Box(modifier = Modifier.size(21.dp)) {
                         YouTubeAvatar(
@@ -1453,12 +1191,7 @@ private fun YtCommentItemView(
                                 .clip(CircleShape)
                                 .background(NothingColors.Surface)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Favorite,
-                                contentDescription = "Сердечко автора",
-                                tint = NothingColors.Red,
-                                modifier = Modifier.size(9.dp)
-                            )
+                            Icon(imageVector = Icons.Rounded.Favorite, contentDescription = "Сердечко автора", tint = accent, modifier = Modifier.size(9.dp))
                         }
                     }
                 }
@@ -1467,8 +1200,8 @@ private fun YtCommentItemView(
     }
 }
 
-private fun buildRichYouTubeText(raw: String) = buildAnnotatedString {
-    val regex = Regex("((?:https?://|www\\.)[^\\s<>()]+)|(?\u003c!\\d)(\\d{1,2}:\\d{2}(?::\\d{2})?)(?!\\d)|(#[\\p{L}\\p{N}_]+)")
+private fun buildRichYouTubeText(raw: String, accentColor: Color) = buildAnnotatedString {
+    val regex = Regex("((?:https?://|www\\.)[^\\s<>()]+)|(?<!\\d)(\\d{1,2}:\\d{2}(?::\\d{2})?)(?!\\d)|(#[\\p{L}\\p{N}_]+)")
     var lastIdx = 0
     for (match in regex.findAll(raw)) {
         val start = match.range.first
@@ -1489,7 +1222,7 @@ private fun buildRichYouTubeText(raw: String) = buildAnnotatedString {
                 val linkStart = length
                 append(cleanUrl)
                 addStyle(
-                    style = SpanStyle(color = YtAccentBlue, textDecoration = TextDecoration.Underline),
+                    style = SpanStyle(color = YtLinkBlue, textDecoration = TextDecoration.Underline),
                     start = linkStart,
                     end = length
                 )
@@ -1502,7 +1235,7 @@ private fun buildRichYouTubeText(raw: String) = buildAnnotatedString {
                 append(rawTime)
                 if (sec != null) {
                     addStyle(
-                        style = SpanStyle(color = YtAccentBlue, fontWeight = FontWeight.Medium),
+                        style = SpanStyle(color = accentColor, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold),
                         start = timeStart,
                         end = length
                     )
@@ -1512,7 +1245,7 @@ private fun buildRichYouTubeText(raw: String) = buildAnnotatedString {
             rawHash != null -> {
                 val hStart = length
                 append(rawHash)
-                addStyle(style = SpanStyle(color = YtAccentBlue), start = hStart, end = length)
+                addStyle(style = SpanStyle(color = YtLinkBlue), start = hStart, end = length)
             }
         }
         lastIdx = end

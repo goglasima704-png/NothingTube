@@ -77,9 +77,11 @@ import com.nothingtube.app.data.WatchPartyManager
 import com.nothingtube.app.data.YouTubeInteractionsApi
 import com.nothingtube.app.data.YouTubeRepository
 import com.nothingtube.app.data.parseChaptersFromDescription
+import androidx.compose.animation.animateColorAsState
 import com.nothingtube.app.ui.components.NothingSkeletonCard
 import com.nothingtube.app.ui.components.NothingWatchedVideoCard
 import com.nothingtube.app.ui.components.YouTubeAvatar
+import com.nothingtube.app.ui.components.bounceClickable
 import com.nothingtube.app.ui.theme.NothingColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -497,19 +499,28 @@ internal fun PlayerPortraitFeedSection(
                         val isSubNow = remember(subscriptions, data.resolvedChannelUrl, data.resolvedChannel) {
                             WatchHistoryManager.isSubscribed(data.resolvedChannelUrl, data.resolvedChannel)
                         }
+                        val subFill by animateColorAsState(
+                            targetValue = if (isSubNow) Color(0x26FFFFFF) else Color.White,
+                            animationSpec = tween(220),
+                            label = "subBtnFill"
+                        )
+                        val subTextColor by animateColorAsState(
+                            targetValue = if (isSubNow) Color.White else Color.Black,
+                            animationSpec = tween(220),
+                            label = "subBtnTxt"
+                        )
                         Spacer(modifier = Modifier.width(8.dp))
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(if (isSubNow) Color(0x26FFFFFF) else Color.White)
+                                .background(subFill)
                                 .border(
                                     1.dp,
                                     if (isSubNow) Color(0x40FFFFFF) else Color.White,
                                     CircleShape
                                 )
-                                .clickable {
-                                    NothingHaptics.tick()
+                                .bounceClickable(scaleDown = 0.93f) {
                                     val nowSub = WatchHistoryManager.toggleSubscription(
                                         channelUrl = data.resolvedChannelUrl,
                                         channelName = data.resolvedChannel,
@@ -523,7 +534,7 @@ internal fun PlayerPortraitFeedSection(
                         ) {
                             Text(
                                 text = if (isSubNow) "Вы подписаны" else "Подписаться",
-                                color = if (isSubNow) Color.White else Color.Black,
+                                color = subTextColor,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.5.sp
                             )
@@ -692,8 +703,7 @@ internal fun PlayerPortraitFeedSection(
                         .clip(RoundedCornerShape(22.dp))
                         .background(GlassCardGradient)
                         .border(1.dp, GlassBorderBrush, RoundedCornerShape(22.dp))
-                        .clickable {
-                            NothingHaptics.tick()
+                        .bounceClickable(scaleDown = 0.975f) {
                             actions.onOpenComments()
                         }
                         .padding(14.dp)

@@ -642,10 +642,10 @@ object AppSettings {
     }
 
     fun aiModeLabel(mode: String): String = when (mode) {
-        "auto" -> "Макс. HD/4K"
-        "sharp" -> "Макс. + Звук"
-        "vivid" -> "Макс. + HDR"
-        else -> "Стандарт"
+        "auto" -> "Кино"
+        "sharp" -> "Чёткость"
+        "vivid" -> "Насыщенный"
+        else -> "Оригинал"
     }
 
     fun dpiModeLabel(mode: String): String = when (mode) {

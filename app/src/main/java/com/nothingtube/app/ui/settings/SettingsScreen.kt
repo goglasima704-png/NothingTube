@@ -429,6 +429,7 @@ fun SettingsScreen(
                 val wifiQ by AppSettings.wifiQualityHeight.collectAsState()
                 val mobileQ by AppSettings.mobileQualityHeight.collectAsState()
                 val aiMode by AppSettings.aiEnhanceMode.collectAsState()
+                val aiStrength by AppSettings.aiEnhanceStrength.collectAsState()
                 val nightAudio by AppSettings.nightAudioEnabled.collectAsState()
                 val autoYtRu by AppSettings.autoYtRuDub.collectAsState()
                 val allowYandex by AppSettings.allowYandexVotFallback.collectAsState()
@@ -464,12 +465,30 @@ fun SettingsScreen(
                     CleanSectionHeader("Картинка и звук")
                     CleanGroupedCard {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(14.dp)) {
-                            Text("Режим улучшения видео", color = NothingColors.TextSecondary, fontSize = 12.sp)
+                            Text("Обработка картинки (GPU)", color = NothingColors.TextSecondary, fontSize = 12.sp)
                             SmoothSegmentedControl(
-                                options = listOf("off" to "Обычный", "auto" to "HD/4K", "sharp" to "Звук+", "vivid" to "HDR+"),
+                                options = listOf("off" to "Оригинал", "auto" to "Кино", "sharp" to "Чёткость", "vivid" to "Яркий"),
                                 selectedId = aiMode,
                                 onSelect = { AppSettings.setAiEnhanceMode(it) }
                             )
+                            AnimatedVisibility(visible = aiMode != "off", enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                                Column(modifier = Modifier.padding(top = 6.dp)) {
+                                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                        Text("Интенсивность", color = NothingColors.TextSecondary, fontSize = 12.sp)
+                                        Text("${(aiStrength * 100f).roundToInt()}%", color = NothingColors.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                    }
+                                    Slider(
+                                        value = aiStrength,
+                                        onValueChange = { AppSettings.setAiEnhanceStrength(it) },
+                                        valueRange = 0.2f..1.0f,
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = Color.White,
+                                            activeTrackColor = liveAccent,
+                                            inactiveTrackColor = NothingColors.Border
+                                        )
+                                    )
+                                }
+                            }
                         }
                         CleanDivider()
                         CleanSwitchRow(

@@ -176,6 +176,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
@@ -852,11 +853,7 @@ fun NothingPlayerScreen(
     var hlsTargetHeight by remember(initialVideo.url) { mutableStateOf(initialNetPrefHeight) }
     var selectedDirectQuality by remember(initialVideo.url) {
         val vids = cached?.qualities?.filter { it.height >= 144 }.orEmpty()
-        val targetH = when {
-            initialNetPrefHeight > 0 -> initialNetPrefHeight
-            appCfg.aiEnhanceMode != "off" -> Int.MAX_VALUE
-            else -> 720
-        }
+        val targetH = if (initialNetPrefHeight > 0) initialNetPrefHeight else 720
         mutableStateOf(vids.firstOrNull { it.height <= targetH } ?: vids.lastOrNull() ?: vids.firstOrNull())
     }
     var selectedDirectSubtitle by remember(initialVideo.url) { mutableStateOf<SubtitleOption?>(null) }
@@ -922,8 +919,8 @@ fun NothingPlayerScreen(
             .build()
         val isLite = AppSettings.liteModeEnabled.value
         val fastLoadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(5_000, if (isLite) 22_000 else 50_000, 150, 400)
-            .setBackBuffer(if (isLite) 6_000 else 15_000, true)
+            .setBufferDurationsMs(if (isLite) 8_000 else 18_000, if (isLite) 25_000 else 65_000, 120, 240)
+            .setBackBuffer(if (isLite) 6_000 else 16_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
         ExoPlayer.Builder(context)
@@ -934,6 +931,7 @@ fun NothingPlayerScreen(
             .build()
             .apply {
                 videoChangeFrameRateStrategy = C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
+                setSeekParameters(SeekParameters.CLOSEST_SYNC)
                 playWhenReady = true
             }
     }
@@ -1179,11 +1177,7 @@ fun NothingPlayerScreen(
             directDetails = loaded
             val vids = loaded.qualities.filter { it.height >= 144 }
             val prefH = AppSettings.getPreferredQualityHeight(context)
-            val targetH = when {
-                prefH > 0 -> prefH
-                appCfg.aiEnhanceMode != "off" -> Int.MAX_VALUE
-                else -> 720
-            }
+            val targetH = if (prefH > 0) prefH else 720
             selectedDirectQuality = vids.firstOrNull { it.height <= targetH } ?: vids.lastOrNull() ?: vids.firstOrNull()
             if (loaded.hlsUrl.isNullOrBlank() && vids.isEmpty() && !videoId.isNullOrBlank()) {
                 useWebFallback = true
@@ -1285,6 +1279,11 @@ fun NothingPlayerScreen(
 
         val finalSource = if (sources.size == 1) sources[0] else MergingMediaSource(*sources.toTypedArray())
         lastPlayedUrl = initialVideo.url
+        try {
+            val initEffs = buildExoVideoEffects(appCfg.aiEnhanceMode, appCfg.aiEnhanceStrength)
+            exoPlayer.setVideoEffects(initEffs)
+        } catch (_: Throwable) {
+        }
         exoPlayer.setMediaSource(finalSource)
         exoPlayer.prepare()
         if (resumeMs > 500L) exoPlayer.seekTo(resumeMs)
@@ -1626,11 +1625,10 @@ fun NothingPlayerScreen(
         }
         if (usingExo) {
             try {
-                val forceMax = appCfg.aiEnhanceMode != "off" || prefH > 0
                 val builder = exoPlayer.trackSelectionParameters
                     .buildUpon()
                     .setPreferredAudioLanguage("ru")
-                    .setForceHighestSupportedBitrate(forceMax)
+                    .setForceHighestSupportedBitrate(prefH > 0)
                 if (prefH > 0) {
                     builder.setMaxVideoSize(Int.MAX_VALUE, prefH)
                 } else {
@@ -1664,26 +1662,30 @@ fun NothingPlayerScreen(
         }
     }
 
-    DisposableEffect(usingExo, appCfg.aiEnhanceMode, appCfg.aiEnhanceStrength) {
-        var enhancer: android.media.audiofx.LoudnessEnhancer? = null
-        if (usingExo && appCfg.aiEnhanceMode == "sharp") {
-            try {
-                val sid = exoPlayer.audioSessionId
-                if (sid != androidx.media3.common.C.AUDIO_SESSION_ID_UNSET && sid > 0) {
-                    enhancer = android.media.audiofx.LoudnessEnhancer(sid).apply {
-                        setTargetGain((appCfg.aiEnhanceStrength * 450f).toInt().coerceIn(100, 500))
-                        enabled = true
-                    }
-                }
-            } catch (_: Throwable) {
+    val exoEffectsActiveRef = remember(initialVideo.url) { booleanArrayOf(appCfg.aiEnhanceMode != "off") }
+    LaunchedEffect(usingExo, appCfg.aiEnhanceMode, appCfg.aiEnhanceStrength) {
+        if (!usingExo) return@LaunchedEffect
+        val nowActive = appCfg.aiEnhanceMode != "off"
+        val prevActive = exoEffectsActiveRef[0]
+        if (!nowActive && !prevActive) return@LaunchedEffect
+        delay(100L)
+        try {
+            val effs = buildExoVideoEffects(appCfg.aiEnhanceMode, appCfg.aiEnhanceStrength)
+            if (nowActive != prevActive && exoReady && exoPlayer.isCurrentMediaItemSeekable) {
+                val savedPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                val keepPlay = exoPlayer.playWhenReady
+                exoPlayer.stop()
+                exoPlayer.setVideoEffects(effs)
+                exoPlayer.prepare()
+                if (savedPos > 300L) exoPlayer.seekTo(savedPos)
+                exoPlayer.playWhenReady = keepPlay
+            } else {
+                exoPlayer.setVideoEffects(effs)
             }
-        }
-        onDispose {
-            try {
-                enhancer?.enabled = false
-                enhancer?.release()
-            } catch (_: Throwable) {
-            }
+            exoEffectsActiveRef[0] = nowActive
+        } catch (t: Throwable) {
+            NetworkClient.log("VideoEffect ERR: ${t.javaClass.simpleName}")
+            exoEffectsActiveRef[0] = false
         }
     }
 
@@ -1899,10 +1901,12 @@ fun NothingPlayerScreen(
                 if (durSec > 1f) t.coerceAtMost(durSec - 0.2f).coerceAtLeast(seg.endSec) else t
             }
             if (usingExo) {
+                exoPlayer.setSeekParameters(SeekParameters.NEXT_SYNC)
                 exoPlayer.seekTo((targetSec * 1000f).toLong())
+                exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                if (!exoPlayer.playWhenReady) exoPlayer.playWhenReady = true
             } else {
-                webState = webState.copy(isBuffering = true, isPlaying = false)
-                webController.seekTo(targetSec)
+                webController.fastSkipTo(targetSec)
             }
             NothingHaptics.tick()
             com.nothingtube.app.data.UsageStatsManager.recordSponsorSkip((seg.endSec - seg.startSec).coerceAtLeast(0f))
@@ -2321,7 +2325,7 @@ fun NothingPlayerScreen(
                         }
                     },
                     qualityBadge = topQualityBadge,
-                    getBufferedSec = { if (usingExo) (exoPlayer.bufferedPosition.coerceAtLeast(0L) / 1000f) else 0f },
+                    getBufferedSec = { if (usingExo) (exoPlayer.bufferedPosition.coerceAtLeast(0L) / 1000f) else webState.bufferedSec },
                     onOpenQuality = {
                         hudTouchNonce++
                         settingsSubPage = "quality"
@@ -2343,10 +2347,12 @@ fun NothingPlayerScreen(
                         skippedSponsorIds = skippedSponsorIds + seg.uuid
                         val targetSec = (seg.endSec + 0.15f)
                         if (usingExo) {
+                            exoPlayer.setSeekParameters(SeekParameters.NEXT_SYNC)
                             exoPlayer.seekTo((targetSec * 1000f).toLong())
+                            exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                            if (!exoPlayer.playWhenReady) exoPlayer.playWhenReady = true
                         } else {
-                            webState = webState.copy(isBuffering = true, isPlaying = false)
-                            webController.seekTo(targetSec)
+                            webController.fastSkipTo(targetSec)
                         }
                         NothingHaptics.tick()
                         com.nothingtube.app.data.UsageStatsManager.recordSponsorSkip((seg.endSec - seg.startSec).coerceAtLeast(0f))
