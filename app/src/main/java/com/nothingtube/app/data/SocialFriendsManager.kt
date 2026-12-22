@@ -73,6 +73,8 @@ data class DirectMessage(
     }
 }
 
+typealias DmThreadMap = Map<String, List<DirectMessage>>
+
 data class WatchInvite(
     val id: String,
     val fromCode: String,
@@ -131,13 +133,85 @@ object SocialFriendsManager {
     private val _incomingInvites = MutableStateFlow<List<WatchInvite>>(emptyList())
     val incomingInvites: StateFlow<List<WatchInvite>> = _incomingInvites.asStateFlow()
 
-    private val _dmMessages = MutableStateFlow>>(emptyMap())
-    val dmMessages: StateFlow>> = _dmMessages.asStateFlow()
+    private val _dmMessages = MutableStateFlow<DmThreadMap>(emptyMap())
+    val dmMessages: StateFlow<DmThreadMap> = _dmMessages.asStateFlow()
+
+    private val apiClient: OkHttpClient by lazy {
+        NetworkClient.okHttpClient.newBuilder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .writeTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(10, TimeUnit.SECONDS)
+            .build()
+    }
+
+    fun init(context: Context) {
+        if (prefs != null) return
+        synchronized(this) {
+            if (prefs != null) return
+            val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs = sp
+            var savedCode = sp.getString(KEY_MY_CODE, null)?.trim().orEmpty()
+            if (savedCode.length != 6) {
+                savedCode = generateCode(6)
+                sp.edit().putString(KEY_MY_CODE, savedCode).apply()
+            }
+            _myFriendCode.value = savedCode
+            _friends.value = decodeFriends(sp.getString(KEY_FRIENDS_JSON, null))
+        }
+        onAppForeground()
+    }
+
+    fun onAppForeground() {
+        if (prefs == null) return
+        isForeground = true
+        startPolling()
+    }
+
+    fun onAppBackground() {
+        isForeground = false
+        pollJob?.cancel()
+        pollJob = null
+    }
+
+    fun onProfileOrRoomChanged() {
+        if (prefs == null) return
+        scope.launch {
+            try {
+                pushMyProfile()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    fun refreshNow() {
+        if (prefs == null) return
+        scope.launch {
+            try {
+                pushMyProfile()
+                pollMyMailbox()
+                refreshFriendsPresence()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    fun extractFriendCode(raw: String): String? {
+        val cleaned = raw.trim().uppercase(Locale.US).replace(Regex("[^A-Z0-9]"), "")
+        val normalized = when {
+            cleaned.startsWith("USR") && cleaned.length == 9 -> cleaned.drop(3)
+            cleaned.startsWith("NT") && cleaned.length == 8 -> cleaned.drop(2)
+            else -> cleaned
+        }
+        return if (normalized.length == 6) normalized else null
+    }
 
     private fun dmRoomId(friendCode: String): String {
         val a = _myFriendCode.value.uppercase(Locale.US)
         val b = friendCode.uppercase(Locale.US)
-        return if (a <= b) "DM_${a}_${b}" else "DM_${b}_${a}"
+        val first = minOf(a, b)
+        val second = maxOf(a, b)
+        return "DM_${first}_${second}"
     }
 
     suspend fun fetchDirectMessages(friendCode: String): List<DirectMessage> = withContext(Dispatchers.IO) {
@@ -248,76 +322,6 @@ object SocialFriendsManager {
         } catch (t: Throwable) {
             Result.failure(t)
         }
-    }
-
-    private val apiClient: OkHttpClient by lazy {
-        NetworkClient.okHttpClient.newBuilder()
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(8, TimeUnit.SECONDS)
-            .writeTimeout(8, TimeUnit.SECONDS)
-            .callTimeout(10, TimeUnit.SECONDS)
-            .build()
-    }
-
-    fun init(context: Context) {
-        if (prefs != null) return
-        synchronized(this) {
-            if (prefs != null) return
-            val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            prefs = sp
-            var savedCode = sp.getString(KEY_MY_CODE, null)?.trim().orEmpty()
-            if (savedCode.length != 6) {
-                savedCode = generateCode(6)
-                sp.edit().putString(KEY_MY_CODE, savedCode).apply()
-            }
-            _myFriendCode.value = savedCode
-            _friends.value = decodeFriends(sp.getString(KEY_FRIENDS_JSON, null))
-        }
-        onAppForeground()
-    }
-
-    fun onAppForeground() {
-        if (prefs == null) return
-        isForeground = true
-        startPolling()
-    }
-
-    fun onAppBackground() {
-        isForeground = false
-        pollJob?.cancel()
-        pollJob = null
-    }
-
-    fun onProfileOrRoomChanged() {
-        if (prefs == null) return
-        scope.launch {
-            try {
-                pushMyProfile()
-            } catch (_: Throwable) {
-            }
-        }
-    }
-
-    fun refreshNow() {
-        if (prefs == null) return
-        scope.launch {
-            try {
-                pushMyProfile()
-                pollMyMailbox()
-                refreshFriendsPresence()
-            } catch (_: Throwable) {
-            }
-        }
-    }
-
-    fun extractFriendCode(raw: String): String? {
-        val cleaned = raw.trim().uppercase(Locale.US).replace(Regex("[^A-Z0-9]"), "")
-        val normalized = when {
-            cleaned.startsWith("USR") && cleaned.length == 9 -> cleaned.drop(3)
-            cleaned.startsWith("NT") && cleaned.length == 8 -> cleaned.drop(2)
-            else -> cleaned
-        }
-        return if (normalized.length == 6) normalized else null
     }
 
     suspend fun addFriendByCode(rawCode: String): Result<FriendEntry> = withContext(Dispatchers.IO) {
