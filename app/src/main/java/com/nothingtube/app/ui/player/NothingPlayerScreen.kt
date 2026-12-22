@@ -221,6 +221,7 @@ import com.nothingtube.app.ui.components.LiquidGlassFloatingNavBar
 import com.nothingtube.app.ui.components.buildOrderedNavItems
 import com.nothingtube.app.ui.components.YouTubeAvatar
 import com.nothingtube.app.ui.components.nothingDotGrid
+import com.nothingtube.app.ui.components.pressScale
 import com.nothingtube.app.ui.theme.NothingColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -4635,7 +4636,7 @@ private fun HudCircleButton(
         modifier = modifier
             .size(size)
             .alpha(if (enabled) 1f else 0.38f)
-            .then(com.nothingtube.app.ui.components.run { Modifier.pressScale(btnInteraction, 0.90f) })
+            .pressScale(btnInteraction, 0.90f)
             .clip(CircleShape)
             .background(
                 Brush.verticalGradient(listOf(Color(0xCC181822), Color(0xB80A0A0F)))
@@ -4673,7 +4674,7 @@ internal fun ActionChip(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
-            .then(com.nothingtube.app.ui.components.run { Modifier.pressScale(chipInteraction, 0.94f) })
+            .pressScale(chipInteraction, 0.94f)
             .clip(CircleShape)
             .background(if (accent) NothingColors.Red else Color(0x20FFFFFF))
             .border(

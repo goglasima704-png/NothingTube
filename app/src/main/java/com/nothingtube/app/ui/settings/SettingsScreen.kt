@@ -203,10 +203,7 @@ fun SettingsScreen(
                 }
             )
 
-            "appearance" -> SettingsSubPageScaffold(
-                title = "Цвета, тема и обои",
-                onBack = { page = "main" }
-            ) {
+            "appearance" -> {
                 val themeMode by AppSettings.themeMode.collectAsState()
                 val accentId by AppSettings.accentColor.collectAsState()
                 val customArgb by AppSettings.customAccentArgb.collectAsState()
@@ -215,6 +212,10 @@ fun SettingsScreen(
                 val wallpaperDim by AppSettings.wallpaperDim.collectAsState()
                 val activeArgb = if (accentId == "custom") customArgb else AppSettings.accentColorArgb(accentId)
                 val hasWall = wallpaperPath.isNotBlank() && File(wallpaperPath).exists()
+                SettingsSubPageScaffold(
+                    title = "Цвета, тема и обои",
+                    onBack = { page = "main" }
+                ) {
 
                 item {
                     CleanSectionHeader("Акцентный цвет")
@@ -332,18 +333,20 @@ fun SettingsScreen(
                         }
                     }
                 }
+                }
             }
 
-            "layout" -> SettingsSubPageScaffold(
-                title = "Подсветка и интерфейс",
-                onBack = { page = "main" }
-            ) {
+            "layout" -> {
                 val ambEnabled by AppSettings.ambilightEnabled.collectAsState()
                 val ambIntensity by AppSettings.ambilightIntensity.collectAsState()
                 val ambLive by AppSettings.ambilightLiveMode.collectAsState()
                 val miniStyle by AppSettings.miniPlayerStyle.collectAsState()
                 val navStyle by AppSettings.navBarStyle.collectAsState()
                 val compactCards by AppSettings.compactFeedCards.collectAsState()
+                SettingsSubPageScaffold(
+                    title = "Подсветка и интерфейс",
+                    onBack = { page = "main" }
+                ) {
 
                 item {
                     CleanSectionHeader("Подсветка вокруг видео (Ambilight)")
@@ -419,18 +422,20 @@ fun SettingsScreen(
                         )
                     }
                 }
+                }
             }
 
-            "video" -> SettingsSubPageScaffold(
-                title = "Качество и звук",
-                onBack = { page = "main" }
-            ) {
+            "video" -> {
                 val wifiQ by AppSettings.wifiQualityHeight.collectAsState()
                 val mobileQ by AppSettings.mobileQualityHeight.collectAsState()
                 val aiMode by AppSettings.aiEnhanceMode.collectAsState()
                 val nightAudio by AppSettings.nightAudioEnabled.collectAsState()
                 val subSize by AppSettings.subtitleSizeSp.collectAsState()
                 val subAlign by AppSettings.subtitleAlign.collectAsState()
+                SettingsSubPageScaffold(
+                    title = "Качество и звук",
+                    onBack = { page = "main" }
+                ) {
 
                 item {
                     CleanSectionHeader("Качество видео по умолчанию")
@@ -494,15 +499,17 @@ fun SettingsScreen(
                         }
                     }
                 }
+                }
             }
 
-            "player" -> SettingsSubPageScaffold(
-                title = "Управление и окна",
-                onBack = { page = "main" }
-            ) {
+            "player" -> {
                 val miniOn by AppSettings.miniPlayerEnabled.collectAsState()
                 val pipOn by AppSettings.pipEnabled.collectAsState()
                 val swipeOn by AppSettings.swipeGesturesEnabled.collectAsState()
+                SettingsSubPageScaffold(
+                    title = "Управление и окна",
+                    onBack = { page = "main" }
+                ) {
 
                 item {
                     CleanSectionHeader("Фоновые окна")
@@ -551,12 +558,10 @@ fun SettingsScreen(
                         )
                     }
                 }
+                }
             }
 
-            "adblock" -> SettingsSubPageScaffold(
-                title = "Антиреклама и лента",
-                onBack = { page = "main" }
-            ) {
+            "adblock" -> {
                 val autoSkip by AppSettings.autoSkipAds.collectAsState()
                 val sbEnabled by AppSettings.sbEnabled.collectAsState()
                 val sbCats by AppSettings.sbCategories.collectAsState()
@@ -564,6 +569,10 @@ fun SettingsScreen(
                 val antiTitles by AppSettings.antiClickbaitTitles.collectAsState()
                 val antiThumbs by AppSettings.antiClickbaitThumbs.collectAsState()
                 val antiApi by AppSettings.antiClickbaitDeArrowApi.collectAsState()
+                SettingsSubPageScaffold(
+                    title = "Антиреклама и лента",
+                    onBack = { page = "main" }
+                ) {
 
                 item {
                     CleanSectionHeader("SponsorBlock и реклама")
@@ -605,17 +614,19 @@ fun SettingsScreen(
                         }
                     }
                 }
+                }
             }
 
-            else -> SettingsSubPageScaffold(
-                title = "Скорость и оптимизация",
-                onBack = { page = "main" }
-            ) {
+            else -> {
                 val targetFps by AppSettings.targetFps.collectAsState()
                 val availFps by DisplayRefreshManager.availableTargets.collectAsState()
                 val tabTrans by AppSettings.tabTransitionsEnabled.collectAsState()
                 val startAnim by AppSettings.startupAnimationEnabled.collectAsState()
                 val haptic by AppSettings.hapticProfile.collectAsState()
+                SettingsSubPageScaffold(
+                    title = "Скорость и оптимизация",
+                    onBack = { page = "main" }
+                ) {
 
                 item {
                     CleanSectionHeader("Производительность")
@@ -738,6 +749,7 @@ fun SettingsScreen(
                             modifier = Modifier.padding(horizontal = 4.dp)
                         )
                     }
+                }
                 }
             }
         }
