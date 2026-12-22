@@ -1456,6 +1456,8 @@ fun NothingPlayerScreen(
         isMasterHls = useMasterHls,
         videoId = videoId,
         title = resolvedTitle,
+        channel = resolvedChannel,
+        description = resolvedDescription,
         isLocalFile = isLocalFile,
         isVideoReady = isVideoReady,
         currentlyPlaying = currentlyPlaying,

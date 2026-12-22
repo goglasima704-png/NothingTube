@@ -24,6 +24,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Collections
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -161,7 +162,6 @@ object YandexVotApi {
         val uuid = UUID.randomUUID().toString().replace("-", "").lowercase(Locale.US)
         val body = encodeSessionRequest(uuid, "video-translation")
         val sig = hmacSha256Hex(YANDEX_HMAC_KEY, body)
-        val secTok = buildSecToken(uuid, "/session/create")
         val req = Request.Builder()
             .url("$BASE_URL/session/create")
             .post(body.toRequestBody(PROTO_MEDIA))
@@ -171,8 +171,7 @@ object YandexVotApi {
             .header("User-Agent", YANDEX_UA)
             .header("Pragma", "no-cache")
             .header("Cache-Control", "no-cache")
-            .header("Vsec-Signature", sig)
-            .header("Sec-Vsec-Token", secTok)
+            .header("Vtrans-Signature", sig)
             .build()
         return try {
             NetworkClient.executeCancellable(votClient, req).use { resp ->
@@ -227,27 +226,24 @@ object YandexVotApi {
 
             when (mode) {
                 0 -> {
-                    val sess = ensureSession()
-                    val uuid = sess?.first ?: UUID.randomUUID().toString().replace("-", "").lowercase(Locale.US)
+                    val sess = ensureSession() ?: continue
                     reqBuilder.header("Vtrans-Signature", bodySig)
-                    reqBuilder.header("Sec-Vtrans-Token", buildSecToken(uuid, path))
-                    if (!sess?.second.isNullOrBlank()) {
-                        reqBuilder.header("Sec-Vtrans-Sk", sess!!.second)
-                    }
+                    reqBuilder.header("Sec-Vtrans-Sk", sess.second)
+                    reqBuilder.header("Sec-Vtrans-Token", sess.first)
                 }
                 1 -> {
-                    val uuid = UUID.randomUUID().toString().replace("-", "").lowercase(Locale.US)
-                    reqBuilder.header("Vtrans-Signature", bodySig)
-                    reqBuilder.header("Sec-Vtrans-Token", buildSecToken(uuid, path))
-                }
-                else -> {
                     val sess = ensureSession()
                     val uuid = sess?.first ?: UUID.randomUUID().toString().replace("-", "").lowercase(Locale.US)
                     reqBuilder.header("Vtrans-Signature", bodySig)
-                    reqBuilder.header("Sec-Vtrans-Token", uuid)
+                    reqBuilder.header("Sec-Vtrans-Token", buildSecToken(uuid, path))
                     if (!sess?.second.isNullOrBlank()) {
                         reqBuilder.header("Sec-Vtrans-Sk", sess!!.second)
                     }
+                }
+                else -> {
+                    val uuid = UUID.randomUUID().toString().replace("-", "").lowercase(Locale.US)
+                    reqBuilder.header("Vtrans-Signature", bodySig)
+                    reqBuilder.header("Sec-Vtrans-Token", uuid)
                 }
             }
 
@@ -626,6 +622,7 @@ object YandexVotManager {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var activeJob: Job? = null
     @Volatile private var autoStartedVideoId: String? = null
+    private val manuallyDisabledIds = Collections.synchronizedSet(HashSet<String>())
 
     private val _state = MutableStateFlow(VotDubUiState())
     val state: StateFlow<VotDubUiState> = _state.asStateFlow()
@@ -633,11 +630,25 @@ object YandexVotManager {
     private val cyrillicRegex = Regex("[А-Яа-яЁё]")
     private val latinRegex = Regex("[A-Za-z]")
 
-    fun looksLikeForeignTitle(title: String): Boolean {
-        val clean = title.trim()
-        if (clean.length < 4) return false
-        if (cyrillicRegex.containsMatchIn(clean)) return false
-        return latinRegex.findAll(clean).count() >= 4
+    fun shouldShowRuDubButton(
+        title: String,
+        channel: String = "",
+        description: String = "",
+        videoId: String? = null
+    ): Boolean {
+        if (videoId != null && videoId.length != 11) return false
+        val cleanTitle = title.trim()
+        if (cleanTitle.length < 4) return false
+        if (cyrillicRegex.containsMatchIn(cleanTitle)) return false
+        if (latinRegex.findAll(cleanTitle).count() < 4) return false
+        val descSample = description.take(320)
+        if (cyrillicRegex.findAll(descSample).count() >= 12) return false
+        if (cyrillicRegex.containsMatchIn(channel) && cyrillicRegex.findAll(descSample).count() >= 4) return false
+        return true
+    }
+
+    fun looksLikeForeignTitle(title: String, channel: String = "", description: String = ""): Boolean {
+        return shouldShowRuDubButton(title, channel, description)
     }
 
     fun isActiveFor(videoId: String?): Boolean {
@@ -647,7 +658,7 @@ object YandexVotManager {
 
     fun shouldDefaultRuDubForDownload(videoId: String?, title: String): Boolean {
         if (isActiveFor(videoId)) return true
-        return looksLikeForeignTitle(title)
+        return shouldShowRuDubButton(title, videoId = videoId)
     }
 
     fun markNativeAlreadyPlaying(videoId: String) {
@@ -667,16 +678,25 @@ object YandexVotManager {
         )
     }
 
-    fun maybeAutoStartForVideo(videoId: String?, title: String, durationSec: Float) {
+    fun maybeAutoStartForVideo(
+        videoId: String?,
+        title: String,
+        durationSec: Float,
+        channel: String = "",
+        description: String = ""
+    ) {
         if (videoId.isNullOrBlank() || videoId.length != 11) return
+        if (manuallyDisabledIds.contains(videoId)) return
+        if (!shouldShowRuDubButton(title, channel, description, videoId)) {
+            if (_state.value.videoId == videoId) stop()
+            return
+        }
         if (autoStartedVideoId == videoId) return
         if (_state.value.videoId != videoId) {
             stop()
         }
-        if (looksLikeForeignTitle(title)) {
-            autoStartedVideoId = videoId
-            startForVideo(videoId, durationSec)
-        }
+        autoStartedVideoId = videoId
+        startForVideo(videoId, durationSec, skipYoutubeNative = false)
     }
 
     fun toggleForVideo(videoId: String?, title: String, durationSec: Float) {
@@ -685,50 +705,75 @@ object YandexVotManager {
         if (cur.videoId == videoId && cur.enabled) {
             if (cur.isNativeInline) return
             autoStartedVideoId = videoId
+            manuallyDisabledIds.add(videoId)
             stop()
         } else {
+            manuallyDisabledIds.remove(videoId)
             autoStartedVideoId = videoId
-            startForVideo(videoId, durationSec)
+            startForVideo(videoId, durationSec, skipYoutubeNative = false)
         }
     }
 
-    fun startForVideo(videoId: String, durationSec: Float) {
+    fun stopAndDisableForVideo(videoId: String?) {
+        if (!videoId.isNullOrBlank()) {
+            manuallyDisabledIds.add(videoId)
+            autoStartedVideoId = videoId
+        }
+        stop()
+    }
+
+    fun onPlaybackFailed(videoId: String?, durationSec: Float, wasOfficialYtDub: Boolean, reason: String) {
+        if (videoId.isNullOrBlank() || _state.value.videoId != videoId) return
+        NetworkClient.log("RU дубляж сбой воспроизведения (yt=$wasOfficialYtDub): $reason")
+        if (wasOfficialYtDub) {
+            startForVideo(videoId, durationSec, skipYoutubeNative = true)
+        } else {
+            _state.value = VotDubUiState(
+                videoId = videoId,
+                enabled = false,
+                isLoading = false,
+                errorText = reason.take(36)
+            )
+        }
+    }
+
+    fun startForVideo(videoId: String, durationSec: Float, skipYoutubeNative: Boolean = false) {
         activeJob?.cancel()
         _state.value = VotDubUiState(
             videoId = videoId,
             enabled = true,
             isLoading = true,
-            statusText = "Поиск русской озвучки...",
+            statusText = if (skipYoutubeNative) "Запрос перевода Яндекса..." else "Поиск русской озвучки...",
             errorText = null
         )
         activeJob = scope.launch {
-            // 1. Сначала ищем официальную русскую дорожку YouTube (как в оригинальном приложении)
-            val ytRu = try {
-                InnerTubeFallback.fetchRussianAudioTrack(videoId, mp4Only = false)
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Throwable) {
-                null
-            }
-            if (_state.value.videoId != videoId || !_state.value.enabled) return@launch
-            if (ytRu != null) {
-                _state.value = VotDubUiState(
-                    videoId = videoId,
-                    enabled = true,
-                    isLoading = false,
-                    isNativeInline = false,
-                    isOfficialYtDub = true,
-                    isHls = ytRu.isHls,
-                    audioUrl = ytRu.url,
-                    audioUserAgent = ytRu.userAgent,
-                    sourceLabel = "RU ДУБЛЯЖ YT",
-                    statusText = "RU ДУБЛЯЖ YT",
-                    errorText = null
-                )
-                return@launch
+            if (!skipYoutubeNative) {
+                val ytRu = try {
+                    InnerTubeFallback.fetchRussianAudioTrack(videoId, mp4Only = false)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    null
+                }
+                if (_state.value.videoId != videoId || !_state.value.enabled) return@launch
+                if (ytRu != null) {
+                    _state.value = VotDubUiState(
+                        videoId = videoId,
+                        enabled = true,
+                        isLoading = false,
+                        isNativeInline = false,
+                        isOfficialYtDub = true,
+                        isHls = ytRu.isHls,
+                        audioUrl = ytRu.url,
+                        audioUserAgent = ytRu.userAgent,
+                        sourceLabel = "RU ДУБЛЯЖ YT",
+                        statusText = "RU ДУБЛЯЖ YT",
+                        errorText = null
+                    )
+                    return@launch
+                }
             }
 
-            // 2. Если официального русского дубляжа нет — включаем нейросетевой перевод Яндекса
             _state.value = _state.value.copy(statusText = "Запрос перевода Яндекса...")
             val res = YandexVotApi.requestRussianAudioUrl(
                 videoId = videoId,

@@ -37,6 +37,8 @@ import androidx.compose.ui.unit.sp
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -75,6 +77,8 @@ internal fun VotDubPlayerBridge(
     isMasterHls: Boolean,
     videoId: String?,
     title: String,
+    channel: String = "",
+    description: String = "",
     isLocalFile: Boolean,
     isVideoReady: Boolean,
     currentlyPlaying: Boolean,
@@ -91,17 +95,24 @@ internal fun VotDubPlayerBridge(
     val context = LocalContext.current
     val vot by YandexVotManager.state.collectAsState()
     val latestCurSec by rememberUpdatedState(curSec)
+    val latestDurSec by rememberUpdatedState(durSec)
     val latestPlaying by rememberUpdatedState(currentlyPlaying)
     val latestBuffering by rememberUpdatedState(isBuffering)
-    val latestReady by rememberUpdatedState(isVideoReady)
     val latestRate by rememberUpdatedState(playbackRate)
     val latestMuted by rememberUpdatedState(isMutedNow)
     val latestUsingExo by rememberUpdatedState(usingExo)
     val latestUsingWeb by rememberUpdatedState(usingWeb)
     val latestSetExoVol by rememberUpdatedState(onSetExoVolume)
     val latestToggleWebMute by rememberUpdatedState(onToggleWebMute)
+    val latestVot by rememberUpdatedState(vot)
 
+    var audioReady by remember(videoId) { mutableStateOf(false) }
     var mutedWebByVot by remember(videoId) { mutableStateOf(false) }
+    var webMuteGraceUntilMs by remember(videoId) { mutableStateOf(0L) }
+
+    val isForeignVideo = remember(videoId, title, channel, description) {
+        YandexVotManager.shouldShowRuDubButton(title, channel, description, videoId)
+    }
 
     val votActiveForCurrent = !isLocalFile &&
         !videoId.isNullOrBlank() &&
@@ -110,9 +121,15 @@ internal fun VotDubPlayerBridge(
         !vot.isNativeInline &&
         !vot.audioUrl.isNullOrBlank()
 
-    // Проверяем, не играет ли ExoPlayer уже родную русскую дорожку YouTube, иначе автозапуск для английских видео
-    LaunchedEffect(videoId, title, isLocalFile, isVideoReady, usingExo, isMasterHls) {
+    // Только для иностранных видео: сначала проверяем, не играет ли ExoPlayer уже родную русскую дорожку
+    LaunchedEffect(videoId, title, channel, description, isLocalFile, isVideoReady, usingExo, isMasterHls) {
         if (isLocalFile || videoId.isNullOrBlank()) return@LaunchedEffect
+        if (!isForeignVideo) {
+            if (YandexVotManager.state.value.videoId == videoId) {
+                YandexVotManager.stop()
+            }
+            return@LaunchedEffect
+        }
         if (usingExo && isVideoReady) {
             val nativeRuAlready = isExoPlayingRussianAudio(exoPlayer) ||
                 (!isMasterHls && InnerTubeFallback.didSelectRussianAudioFor(videoId))
@@ -122,21 +139,7 @@ internal fun VotDubPlayerBridge(
             }
         }
         if (title.isNotBlank() && title != "Видео YouTube") {
-            YandexVotManager.maybeAutoStartForVideo(videoId, title, durSec)
-        }
-    }
-
-    DisposableEffect(videoId) {
-        onDispose {
-            if (mutedWebByVot && latestUsingWeb && latestMuted) {
-                latestToggleWebMute()
-            }
-            if (latestUsingExo) {
-                latestSetExoVol(if (latestMuted) 0f else 1f)
-            }
-            if (YandexVotManager.state.value.videoId == videoId) {
-                YandexVotManager.stop()
-            }
+            YandexVotManager.maybeAutoStartForVideo(videoId, title, durSec, channel, description)
         }
     }
 
@@ -150,13 +153,50 @@ internal fun VotDubPlayerBridge(
             .build()
     }
 
-    DisposableEffect(audioPlayer) {
+    DisposableEffect(audioPlayer, videoId) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) {
+                    audioReady = true
+                } else if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) {
+                    audioReady = false
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                audioReady = false
+                val curVot = latestVot
+                val reason = error.errorCodeName
+                try {
+                    audioPlayer.pause()
+                    audioPlayer.stop()
+                    audioPlayer.clearMediaItems()
+                } catch (_: Throwable) {
+                }
+                if (curVot.videoId == videoId && curVot.enabled) {
+                    YandexVotManager.onPlaybackFailed(videoId, latestDurSec, curVot.isOfficialYtDub, reason)
+                }
+            }
+        }
+        audioPlayer.addListener(listener)
         onDispose {
+            audioPlayer.removeListener(listener)
             try { audioPlayer.release() } catch (_: Throwable) {}
+            if (mutedWebByVot && latestUsingWeb && latestMuted) {
+                latestToggleWebMute()
+            }
+            if (latestUsingExo) {
+                latestSetExoVol(if (latestMuted) 0f else 1f)
+            }
+            if (YandexVotManager.state.value.videoId == videoId) {
+                YandexVotManager.stop()
+            }
         }
     }
 
+    // Загрузка аудиодорожки дубляжа; основной звук НЕ глушится, пока audioReady не станет true
     LaunchedEffect(votActiveForCurrent, vot.audioUrl, vot.isHls, vot.audioUserAgent) {
+        audioReady = false
         val url = vot.audioUrl
         if (votActiveForCurrent && !url.isNullOrBlank()) {
             try {
@@ -171,10 +211,11 @@ internal fun VotDubPlayerBridge(
                 audioPlayer.prepare()
                 audioPlayer.seekTo((latestCurSec * 1000f).toLong().coerceAtLeast(0L))
                 audioPlayer.setPlaybackSpeed(latestRate)
-                audioPlayer.volume = if (latestMuted && !mutedWebByVot) 0f else 1f
+                audioPlayer.volume = 1f
                 audioPlayer.playWhenReady = latestPlaying && !latestBuffering
             } catch (t: Throwable) {
-                NetworkClient.log("VOT player ERR: ${t.message}")
+                audioReady = false
+                YandexVotManager.onPlaybackFailed(videoId, latestDurSec, vot.isOfficialYtDub, t.message ?: "load_err")
             }
         } else {
             try {
@@ -185,17 +226,35 @@ internal fun VotDubPlayerBridge(
         }
     }
 
-    // Приглушение оригинала: для официального дубляжа YT глушим оригинал в 0, для закадрового Яндекса оставляем 18%
-    LaunchedEffect(votActiveForCurrent, vot.isOfficialYtDub, usingExo, usingWeb, isMutedNow, isVideoReady) {
-        if (votActiveForCurrent) {
+    // Страховка: если аудиодорожка не стартанула за 8 секунд — откат на Яндекс VOT / оригинал
+    LaunchedEffect(votActiveForCurrent, vot.audioUrl, audioReady) {
+        if (!votActiveForCurrent || audioReady) return@LaunchedEffect
+        delay(8_000L)
+        if (!audioReady && latestVot.videoId == videoId && latestVot.enabled) {
+            YandexVotManager.onPlaybackFailed(videoId, latestDurSec, latestVot.isOfficialYtDub, "timeout")
+        }
+    }
+
+    // Безопасное приглушение оригинала ТОЛЬКО когда дубляж реально готов и звучит
+    val shouldDuckMain = votActiveForCurrent && audioReady
+    LaunchedEffect(shouldDuckMain, vot.isOfficialYtDub, usingExo, usingWeb, isMutedNow, isVideoReady) {
+        if (shouldDuckMain) {
             if (usingExo) {
                 val bgVol = if (isMutedNow || vot.isOfficialYtDub) 0f else 0.18f
                 latestSetExoVol(bgVol)
                 audioPlayer.volume = if (isMutedNow) 0f else 1f
             } else if (usingWeb) {
-                if (isVideoReady && !isMutedNow) {
-                    mutedWebByVot = true
-                    latestToggleWebMute()
+                if (!mutedWebByVot) {
+                    if (isVideoReady && !isMutedNow) {
+                        mutedWebByVot = true
+                        webMuteGraceUntilMs = System.currentTimeMillis() + 1_400L
+                        latestToggleWebMute()
+                    }
+                } else if (!isMutedNow && System.currentTimeMillis() > webMuteGraceUntilMs) {
+                    // Пользователь вручную включил звук оригинала — отключаем дубляж и не мешаем
+                    mutedWebByVot = false
+                    YandexVotManager.stopAndDisableForVideo(videoId)
+                    return@LaunchedEffect
                 }
                 audioPlayer.volume = 1f
             }
@@ -203,30 +262,22 @@ internal fun VotDubPlayerBridge(
             if (usingExo) {
                 latestSetExoVol(if (isMutedNow) 0f else 1f)
             }
-            if (mutedWebByVot && usingWeb && isMutedNow) {
+            if (mutedWebByVot) {
                 mutedWebByVot = false
-                latestToggleWebMute()
-            } else if (!votActiveForCurrent) {
-                mutedWebByVot = false
+                if (usingWeb && isMutedNow) {
+                    latestToggleWebMute()
+                }
             }
         }
     }
 
-    LaunchedEffect(votActiveForCurrent, vot.audioUrl) {
-        if (!votActiveForCurrent) return@LaunchedEffect
-        var lastMuteRetryMs = 0L
+    // Синхронизация таймкода, паузы и скорости (без вмешательства в кнопку громкости)
+    LaunchedEffect(shouldDuckMain, vot.audioUrl) {
+        if (!shouldDuckMain) return@LaunchedEffect
         while (true) {
             val shouldPlay = latestPlaying && !latestBuffering
             if (audioPlayer.playWhenReady != shouldPlay) {
                 audioPlayer.playWhenReady = shouldPlay
-            }
-            if (latestUsingWeb && latestReady && !latestMuted) {
-                val now = System.currentTimeMillis()
-                if (now - lastMuteRetryMs > 1_600L) {
-                    lastMuteRetryMs = now
-                    mutedWebByVot = true
-                    latestToggleWebMute()
-                }
             }
             if (abs(audioPlayer.playbackParameters.speed - latestRate) > 0.03f) {
                 audioPlayer.setPlaybackSpeed(latestRate)
@@ -234,13 +285,13 @@ internal fun VotDubPlayerBridge(
             val targetMs = (latestCurSec * 1000f).toLong().coerceAtLeast(0L)
             val audioPosMs = audioPlayer.currentPosition.coerceAtLeast(0L)
             val driftMs = abs(targetMs - audioPosMs)
-            if (driftMs > 650L && audioPlayer.playbackState != androidx.media3.common.Player.STATE_IDLE) {
+            if (driftMs > 750L && audioPlayer.playbackState == Player.STATE_READY) {
                 val audioDur = audioPlayer.duration
-                if (audioDur <= 0L || targetMs < audioDur - 200L) {
+                if (audioDur <= 0L || targetMs < audioDur - 250L) {
                     audioPlayer.seekTo(targetMs)
                 }
             }
-            delay(280L)
+            delay(320L)
         }
     }
 }

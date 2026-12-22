@@ -249,10 +249,15 @@ object InnerTubeFallback {
                             }
                         }
                         if (!bestUrl.isNullOrBlank()) {
-                            val track = RussianAudioTrack(bestUrl, profile.userAgent, isHls = false, isMp4 = bestIsMp4)
-                            synchronized(nativeRuAudioCache) { nativeRuAudioCache.put(safeId, track) }
-                            NetworkClient.log("YT RU дубляж найден (${profile.label})")
-                            return@withTimeoutOrNull track
+                            val probeErr = probeStreamErrorSuspend(bestUrl, profile.userAgent, isHls = false)
+                            if (probeErr == null) {
+                                val track = RussianAudioTrack(bestUrl, profile.userAgent, isHls = false, isMp4 = bestIsMp4)
+                                synchronized(nativeRuAudioCache) { nativeRuAudioCache.put(safeId, track) }
+                                NetworkClient.log("YT RU дубляж OK (${profile.label})")
+                                return@withTimeoutOrNull track
+                            } else {
+                                NetworkClient.log("YT RU (${profile.label}) недоступен: $probeErr")
+                            }
                         }
                     }
                     if (!mp4Only) {
@@ -260,10 +265,15 @@ object InnerTubeFallback {
                         if (!rawHls.isNullOrBlank()) {
                             val hlsRu = extractRussianHlsAudioUrl(rawHls, profile.userAgent)
                             if (!hlsRu.isNullOrBlank()) {
-                                val track = RussianAudioTrack(hlsRu, profile.userAgent, isHls = true, isMp4 = false)
-                                synchronized(nativeRuAudioCache) { nativeRuAudioCache.put(safeId, track) }
-                                NetworkClient.log("YT RU дубляж найден (HLS ${profile.label})")
-                                return@withTimeoutOrNull track
+                                val hlsErr = probeStreamErrorSuspend(hlsRu, profile.userAgent, isHls = true)
+                                if (hlsErr == null) {
+                                    val track = RussianAudioTrack(hlsRu, profile.userAgent, isHls = true, isMp4 = false)
+                                    synchronized(nativeRuAudioCache) { nativeRuAudioCache.put(safeId, track) }
+                                    NetworkClient.log("YT RU дубляж OK (HLS ${profile.label})")
+                                    return@withTimeoutOrNull track
+                                } else {
+                                    NetworkClient.log("YT RU HLS (${profile.label}) недоступен: $hlsErr")
+                                }
                             }
                         }
                     }

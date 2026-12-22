@@ -551,24 +551,26 @@ internal fun PlayerPortraitFeedSection(
                                 }
                             )
                         }
-                        item {
-                            val votForThis = !data.videoId.isNullOrBlank() && votState.videoId == data.videoId
-                            val votActive = votForThis && votState.enabled
-                            val votLbl = when {
-                                votForThis && votState.isLoading -> "RU..."
-                                votActive && (votState.isNativeInline || !votState.audioUrl.isNullOrBlank()) -> if (votState.isOfficialYtDub) "RU YT" else "RU ВКЛ"
-                                votForThis && !votState.errorText.isNullOrBlank() -> "RU ПОВТОР"
-                                else -> "RU ОЗВУЧКА"
-                            }
-                            ActionChip(
-                                icon = Icons.Rounded.Translate,
-                                label = votLbl,
-                                accent = votActive,
-                                onClick = {
-                                    NothingHaptics.tick()
-                                    actions.onToggleRuDub()
+                        if (com.nothingtube.app.data.YandexVotManager.shouldShowRuDubButton(data.resolvedTitle, data.resolvedChannel, data.resolvedDescription, data.videoId)) {
+                            item {
+                                val votForThis = !data.videoId.isNullOrBlank() && votState.videoId == data.videoId
+                                val votActive = votForThis && votState.enabled
+                                val votLbl = when {
+                                    votForThis && votState.isLoading -> "RU..."
+                                    votActive && (votState.isNativeInline || !votState.audioUrl.isNullOrBlank()) -> if (votState.isOfficialYtDub) "RU YT" else "RU ВКЛ"
+                                    votForThis && !votState.errorText.isNullOrBlank() -> "RU ПОВТОР"
+                                    else -> "RU ОЗВУЧКА"
                                 }
-                            )
+                                ActionChip(
+                                    icon = Icons.Rounded.Translate,
+                                    label = votLbl,
+                                    accent = votActive,
+                                    onClick = {
+                                        NothingHaptics.tick()
+                                        actions.onToggleRuDub()
+                                    }
+                                )
+                            }
                         }
                         item {
                             ActionChip(
