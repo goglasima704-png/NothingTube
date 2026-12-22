@@ -111,7 +111,7 @@ internal fun LiquidVideoDescriptionSheet(
                 val rawUrl = match.groups[1]?.value
                 val rawTime = match.groups[2]?.value
                 if (rawUrl != null) {
-                    var cleanUrl = rawUrl
+                    var cleanUrl: String = rawUrl
                     var trailing = ""
                     while (cleanUrl.isNotEmpty() && cleanUrl.last() in listOf('.', ',', ')', ']', '!', '?', ';')) {
                         trailing = cleanUrl.last() + trailing
