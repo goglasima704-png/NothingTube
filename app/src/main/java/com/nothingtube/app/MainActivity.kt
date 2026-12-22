@@ -471,13 +471,15 @@ class MainActivity : ComponentActivity() {
         UserLibraryManager.init(applicationContext)
         YouTubeAuthManager.init(applicationContext)
         IncomingLinkHandler.handleIntent(intent)
-        VideoDownloadManager.refreshSavedFiles(applicationContext)
-        AppUpdater.cleanupOldApks(applicationContext)
         com.nothingtube.app.data.UsageStatsManager.init(applicationContext)
         com.nothingtube.app.data.DevModeManager.init(applicationContext)
         com.nothingtube.app.data.WatchPartyManager.init(applicationContext)
-        com.nothingtube.app.data.SocialFriendsManager.init(applicationContext)
-        com.nothingtube.app.data.NetworkClient.prewarmConnectionsAsync()
+        window?.decorView?.post {
+            com.nothingtube.app.data.SocialFriendsManager.init(applicationContext)
+            VideoDownloadManager.refreshSavedFiles(applicationContext)
+            AppUpdater.cleanupOldApks(applicationContext)
+            com.nothingtube.app.data.NetworkClient.prewarmConnectionsAsync()
+        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
@@ -550,6 +552,7 @@ private fun NothingTubeApp() {
     val wallpaperDim by AppSettings.wallpaperDim.collectAsState()
     val liteModeEnabled by AppSettings.liteModeEnabled.collectAsState()
     val miniPlayerStyle by AppSettings.miniPlayerStyle.collectAsState()
+    val hasCompletedOnboarding by AppSettings.hasCompletedOnboarding.collectAsState()
     var showAppearanceStudio by remember { mutableStateOf(false) }
     var showLaunchSplash by remember { mutableStateOf(!AppSessionCache.hasShownSplash && startupAnimationEnabled && !liteModeEnabled) }
     var splashContentRevealed by remember { mutableStateOf(!showLaunchSplash) }
@@ -1420,7 +1423,17 @@ private fun NothingTubeApp() {
                 .padding(top = 8.dp, start = 12.dp, end = 12.dp)
                 .zIndex(180f)
         )
-        if (showLaunchSplash) {
+        if (!hasCompletedOnboarding) {
+            Box(modifier = Modifier.fillMaxSize().zIndex(195f)) {
+                com.nothingtube.app.ui.components.OnboardingWizardScreen(
+                    onFinish = {
+                        showLaunchSplash = false
+                        splashContentRevealed = true
+                    }
+                )
+            }
+        }
+        if (showLaunchSplash && hasCompletedOnboarding) {
             YouTubeSplashOverlay(
                 onRevealContent = { splashContentRevealed = true },
                 onFinished = {

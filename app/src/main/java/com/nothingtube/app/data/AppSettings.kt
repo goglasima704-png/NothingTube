@@ -91,6 +91,9 @@ object AppSettings {
     private const val KEY_LITE_MODE = "perf_lite_mode"
     private const val KEY_MINI_STYLE = "ui_mini_player_style"
     private const val KEY_CUSTOM_ACCENT_ARGB = "ui_custom_accent_argb"
+    private const val KEY_ONBOARDING_DONE = "ui_onboarding_done_v194"
+    private const val KEY_AUTO_YT_RU_DUB = "player_auto_yt_ru_dub"
+    private const val KEY_ALLOW_YANDEX_VOT = "player_allow_yandex_vot"
 
     val defaultNavTabOrder = listOf("feed", "chats", "shorts", "downloads", "profile", "system")
     val defaultSbCategories = setOf("sponsor", "selfpromo")
@@ -339,6 +342,15 @@ object AppSettings {
     private val _customAccentArgb = MutableStateFlow(0xFFD71921L)
     val customAccentArgb: StateFlow<Long> = _customAccentArgb.asStateFlow()
 
+    private val _hasCompletedOnboarding = MutableStateFlow(true)
+    val hasCompletedOnboarding: StateFlow<Boolean> = _hasCompletedOnboarding.asStateFlow()
+
+    private val _autoYtRuDub = MutableStateFlow(true)
+    val autoYtRuDub: StateFlow<Boolean> = _autoYtRuDub.asStateFlow()
+
+    private val _allowYandexVotFallback = MutableStateFlow(false)
+    val allowYandexVotFallback: StateFlow<Boolean> = _allowYandexVotFallback.asStateFlow()
+
     fun init(context: Context) {
         if (prefs == null) {
             val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -459,6 +471,46 @@ object AppSettings {
             _liteModeEnabled.value = sp.getBoolean(KEY_LITE_MODE, false)
             val savedMiniStyle = sp.getString(KEY_MINI_STYLE, "docked") ?: "docked"
             _miniPlayerStyle.value = if (savedMiniStyle in listOf("docked", "floating")) savedMiniStyle else "docked"
+            _hasCompletedOnboarding.value = sp.getBoolean(KEY_ONBOARDING_DONE, false)
+            _autoYtRuDub.value = sp.getBoolean(KEY_AUTO_YT_RU_DUB, true)
+            _allowYandexVotFallback.value = sp.getBoolean(KEY_ALLOW_YANDEX_VOT, false)
+        }
+    }
+
+    fun setOnboardingCompleted(done: Boolean) {
+        _hasCompletedOnboarding.value = done
+        prefs?.edit()?.putBoolean(KEY_ONBOARDING_DONE, done)?.apply()
+    }
+
+    fun setAutoYtRuDub(enabled: Boolean) {
+        _autoYtRuDub.value = enabled
+        prefs?.edit()?.putBoolean(KEY_AUTO_YT_RU_DUB, enabled)?.apply()
+        YouTubeRepository.clearStreamCache()
+    }
+
+    fun setAllowYandexVotFallback(enabled: Boolean) {
+        _allowYandexVotFallback.value = enabled
+        prefs?.edit()?.putBoolean(KEY_ALLOW_YANDEX_VOT, enabled)?.apply()
+    }
+
+    fun applyPerformancePreset(lite: Boolean) {
+        setLiteModeEnabled(lite)
+        if (lite) {
+            setAmbilightEnabled(false)
+            setAmbilightLiveMode(false)
+            setTopGlowEnabled(false)
+            setStartupAnimationEnabled(false)
+            setTabTransitionsEnabled(false)
+            setTargetFps(60)
+            setCompactFeedCards(true)
+        } else {
+            setAmbilightEnabled(true)
+            setAmbilightLiveMode(true)
+            setTopGlowEnabled(true)
+            setStartupAnimationEnabled(true)
+            setTabTransitionsEnabled(true)
+            setTargetFps(120)
+            setCompactFeedCards(false)
         }
     }
 
@@ -1067,6 +1119,8 @@ object AppSettings {
             put(KEY_LITE_MODE, _liteModeEnabled.value)
             put(KEY_MINI_STYLE, _miniPlayerStyle.value)
             put(KEY_CUSTOM_ACCENT_ARGB, _customAccentArgb.value)
+            put(KEY_AUTO_YT_RU_DUB, _autoYtRuDub.value)
+            put(KEY_ALLOW_YANDEX_VOT, _allowYandexVotFallback.value)
         }
         val root = JSONObject().apply {
             put("app", "NothingTube")
@@ -1193,6 +1247,8 @@ object AppSettings {
                 prefs?.edit()?.putLong(KEY_CUSTOM_ACCENT_ARGB, c)?.apply()
                 count++
             }
+            if (s.has(KEY_AUTO_YT_RU_DUB)) { setAutoYtRuDub(s.optBoolean(KEY_AUTO_YT_RU_DUB, true)); count++ }
+            if (s.has(KEY_ALLOW_YANDEX_VOT)) { setAllowYandexVotFallback(s.optBoolean(KEY_ALLOW_YANDEX_VOT, false)); count++ }
 
             if (includeLibrary) {
                 val lib = root.optJSONObject("library")

@@ -430,6 +430,8 @@ fun SettingsScreen(
                 val mobileQ by AppSettings.mobileQualityHeight.collectAsState()
                 val aiMode by AppSettings.aiEnhanceMode.collectAsState()
                 val nightAudio by AppSettings.nightAudioEnabled.collectAsState()
+                val autoYtRu by AppSettings.autoYtRuDub.collectAsState()
+                val allowYandex by AppSettings.allowYandexVotFallback.collectAsState()
                 val subSize by AppSettings.subtitleSizeSp.collectAsState()
                 val subAlign by AppSettings.subtitleAlign.collectAsState()
                 SettingsSubPageScaffold(
@@ -475,6 +477,20 @@ fun SettingsScreen(
                             subtitle = "Выравнивает тихую речь и приглушает резкие крики",
                             checked = nightAudio,
                             onCheckedChange = { AppSettings.setNightAudioEnabled(it) }
+                        )
+                        CleanDivider()
+                        CleanSwitchRow(
+                            title = "Оригинальная русская озвучка YouTube",
+                            subtitle = "Автоматически включает официальный дубляж YouTube на иностранных видео",
+                            checked = autoYtRu,
+                            onCheckedChange = { AppSettings.setAutoYtRuDub(it) }
+                        )
+                        CleanDivider()
+                        CleanSwitchRow(
+                            title = "Резервный перевод Яндекса",
+                            subtitle = "Запускать нейроперевод автоматически, если у YouTube нет русской дорожки",
+                            checked = allowYandex,
+                            onCheckedChange = { AppSettings.setAllowYandexVotFallback(it) }
                         )
                     }
                 }
@@ -635,7 +651,14 @@ fun SettingsScreen(
                             title = "Лёгкий режим (для старых телефонов)",
                             subtitle = "Убирает тяжёлые эффекты, живой захват Ambilight и снижает расход RAM",
                             checked = liteMode,
-                            onCheckedChange = { AppSettings.setLiteModeEnabled(it) }
+                            onCheckedChange = { AppSettings.applyPerformancePreset(it) }
+                        )
+                        CleanDivider()
+                        CleanNavRow(
+                            icon = Icons.Rounded.AutoAwesome,
+                            title = "Мастер быстрой настройки",
+                            subtitle = "Выбрать версию (Обычная / Lite) и стиль заново",
+                            onClick = { AppSettings.setOnboardingCompleted(false) }
                         )
                         CleanDivider()
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(14.dp)) {

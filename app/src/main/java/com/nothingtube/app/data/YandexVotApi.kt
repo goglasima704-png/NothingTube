@@ -48,6 +48,9 @@ data class VotDubUiState(
     val isHls: Boolean = false,
     val audioUrl: String? = null,
     val audioUserAgent: String = "",
+    val selectedTrackId: String = "",
+    val availableTracks: List<YouTubeAudioTrackOption> = emptyList(),
+    val showTrackSheet: Boolean = false,
     val sourceLabel: String? = null,
     val statusText: String? = null,
     val errorText: String? = null
@@ -637,6 +640,8 @@ object YandexVotManager {
         videoId: String? = null
     ): Boolean {
         if (videoId != null && videoId.length != 11) return false
+        val st = _state.value
+        if (videoId != null && st.videoId == videoId && (st.availableTracks.size > 1 || st.enabled)) return true
         val cleanTitle = title.trim()
         if (cleanTitle.length < 4) return false
         if (cyrillicRegex.containsMatchIn(cleanTitle)) return false
@@ -647,10 +652,6 @@ object YandexVotManager {
         return true
     }
 
-    fun looksLikeForeignTitle(title: String, channel: String = "", description: String = ""): Boolean {
-        return shouldShowRuDubButton(title, channel, description)
-    }
-
     fun isActiveFor(videoId: String?): Boolean {
         val st = _state.value
         return !videoId.isNullOrBlank() && st.videoId == videoId && st.enabled
@@ -658,7 +659,7 @@ object YandexVotManager {
 
     fun shouldDefaultRuDubForDownload(videoId: String?, title: String): Boolean {
         if (isActiveFor(videoId)) return true
-        return shouldShowRuDubButton(title, videoId = videoId)
+        return AppSettings.autoYtRuDub.value && shouldShowRuDubButton(title, videoId = videoId)
     }
 
     fun markNativeAlreadyPlaying(videoId: String) {
@@ -666,14 +667,19 @@ object YandexVotManager {
         activeJob?.cancel()
         activeJob = null
         autoStartedVideoId = videoId
+        val cachedTracks = InnerTubeFallback.getCachedYouTubeAudioTracks(videoId)
+        val ruTrack = cachedTracks.firstOrNull { it.isRussian }
         _state.value = VotDubUiState(
             videoId = videoId,
             enabled = true,
             isLoading = false,
             isNativeInline = true,
             isOfficialYtDub = true,
-            sourceLabel = "RU ДУБЛЯЖ YT",
-            statusText = "Официальная русская дорожка YouTube",
+            selectedTrackId = ruTrack?.id ?: "yt_native_ru",
+            availableTracks = cachedTracks,
+            showTrackSheet = _state.value.showTrackSheet && _state.value.videoId == videoId,
+            sourceLabel = if (ruTrack?.isAutoDub == true) "RU АВТО (YT)" else "RU (YouTube)",
+            statusText = "Оригинальная русская дорожка YouTube",
             errorText = null
         )
     }
@@ -686,6 +692,7 @@ object YandexVotManager {
         description: String = ""
     ) {
         if (videoId.isNullOrBlank() || videoId.length != 11) return
+        if (!AppSettings.autoYtRuDub.value) return
         if (manuallyDisabledIds.contains(videoId)) return
         if (!shouldShowRuDubButton(title, channel, description, videoId)) {
             if (_state.value.videoId == videoId) stop()
@@ -696,28 +703,82 @@ object YandexVotManager {
             stop()
         }
         autoStartedVideoId = videoId
-        startForVideo(videoId, durationSec, skipYoutubeNative = false)
+        startForVideo(videoId, durationSec, allowYandex = AppSettings.allowYandexVotFallback.value, silentIfMissing = true)
     }
 
     fun toggleForVideo(videoId: String?, title: String, durationSec: Float) {
         if (videoId.isNullOrBlank() || videoId.length != 11) return
         val cur = _state.value
-        if (cur.videoId == videoId && cur.enabled) {
-            if (cur.isOfficialYtDub && !cur.isLoading) {
-                // Переключаем с дубляжа YouTube на нейросетевой перевод Яндекса
-                manuallyDisabledIds.remove(videoId)
-                autoStartedVideoId = videoId
-                startForVideo(videoId, durationSec, skipYoutubeNative = true)
-            } else {
-                autoStartedVideoId = videoId
-                manuallyDisabledIds.add(videoId)
-                stop()
+        val same = cur.videoId == videoId
+        val tracks = if (same && cur.availableTracks.isNotEmpty()) cur.availableTracks else InnerTubeFallback.getCachedYouTubeAudioTracks(videoId)
+        _state.value = (if (same) cur else VotDubUiState(videoId = videoId)).copy(
+            videoId = videoId,
+            availableTracks = tracks,
+            showTrackSheet = true
+        )
+        if (tracks.isEmpty()) {
+            scope.launch {
+                val fetched = InnerTubeFallback.fetchAllYouTubeAudioTracks(videoId)
+                if (_state.value.videoId == videoId) {
+                    _state.value = _state.value.copy(availableTracks = fetched)
+                }
             }
-        } else {
-            manuallyDisabledIds.remove(videoId)
-            autoStartedVideoId = videoId
-            startForVideo(videoId, durationSec, skipYoutubeNative = false)
         }
+    }
+
+    fun dismissTrackSheet() {
+        _state.value = _state.value.copy(showTrackSheet = false)
+    }
+
+    fun selectYouTubeTrack(videoId: String, track: YouTubeAudioTrackOption) {
+        activeJob?.cancel()
+        activeJob = null
+        autoStartedVideoId = videoId
+        if (track.isOriginal && !track.isRussian) {
+            manuallyDisabledIds.add(videoId)
+            _state.value = _state.value.copy(
+                videoId = videoId,
+                enabled = false,
+                isLoading = false,
+                isNativeInline = false,
+                isOfficialYtDub = false,
+                audioUrl = null,
+                selectedTrackId = track.id,
+                showTrackSheet = false,
+                sourceLabel = null,
+                statusText = null,
+                errorText = null
+            )
+            return
+        }
+        manuallyDisabledIds.remove(videoId)
+        _state.value = _state.value.copy(
+            videoId = videoId,
+            enabled = true,
+            isLoading = false,
+            isNativeInline = false,
+            isOfficialYtDub = true,
+            isHls = track.isHls,
+            audioUrl = track.url,
+            audioUserAgent = track.userAgent,
+            selectedTrackId = track.id,
+            showTrackSheet = false,
+            sourceLabel = when {
+                track.isRussian && track.isAutoDub -> "RU АВТО (YT)"
+                track.isRussian -> "RU (YouTube)"
+                else -> track.languageCode.uppercase(Locale.US)
+            },
+            statusText = track.label,
+            errorText = null
+        )
+    }
+
+    fun startYandexManually(videoId: String, durationSec: Float) {
+        if (videoId.length != 11) return
+        manuallyDisabledIds.remove(videoId)
+        autoStartedVideoId = videoId
+        _state.value = _state.value.copy(showTrackSheet = false)
+        startForVideo(videoId, durationSec, skipYoutubeNative = true, allowYandex = true, silentIfMissing = false)
     }
 
     fun stopAndDisableForVideo(videoId: String?) {
@@ -725,67 +786,103 @@ object YandexVotManager {
             manuallyDisabledIds.add(videoId)
             autoStartedVideoId = videoId
         }
-        stop()
+        val keepTracks = _state.value.availableTracks
+        val keepId = _state.value.videoId
+        activeJob?.cancel()
+        activeJob = null
+        _state.value = VotDubUiState(
+            videoId = keepId,
+            availableTracks = keepTracks,
+            showTrackSheet = false
+        )
     }
 
     fun onPlaybackFailed(videoId: String?, durationSec: Float, wasOfficialYtDub: Boolean, reason: String) {
         if (videoId.isNullOrBlank() || _state.value.videoId != videoId) return
-        NetworkClient.log("RU дубляж сбой воспроизведения (yt=$wasOfficialYtDub): $reason")
-        if (wasOfficialYtDub) {
-            startForVideo(videoId, durationSec, skipYoutubeNative = true)
+        NetworkClient.log("Озвучка сбой (yt=$wasOfficialYtDub): $reason")
+        if (wasOfficialYtDub && AppSettings.allowYandexVotFallback.value) {
+            startForVideo(videoId, durationSec, skipYoutubeNative = true, allowYandex = true, silentIfMissing = true)
         } else {
-            _state.value = VotDubUiState(
-                videoId = videoId,
+            _state.value = _state.value.copy(
                 enabled = false,
                 isLoading = false,
-                errorText = reason.take(36)
+                audioUrl = null,
+                sourceLabel = null,
+                statusText = null,
+                errorText = null
             )
         }
     }
 
-    fun startForVideo(videoId: String, durationSec: Float, skipYoutubeNative: Boolean = false) {
+    fun startForVideo(
+        videoId: String,
+        durationSec: Float,
+        skipYoutubeNative: Boolean = false,
+        allowYandex: Boolean = AppSettings.allowYandexVotFallback.value,
+        silentIfMissing: Boolean = true
+    ) {
         activeJob?.cancel()
+        val prevTracks = if (_state.value.videoId == videoId) _state.value.availableTracks else emptyList()
         _state.value = VotDubUiState(
             videoId = videoId,
             enabled = true,
-            isLoading = true,
-            statusText = if (skipYoutubeNative) "Запрос перевода Яндекса..." else "Поиск русской озвучки...",
+            isLoading = !silentIfMissing,
+            availableTracks = prevTracks,
+            statusText = if (skipYoutubeNative) "Запрос перевода Яндекса..." else "Поиск озвучки YouTube...",
             errorText = null
         )
         activeJob = scope.launch {
             if (!skipYoutubeNative) {
-                val ytRu = try {
-                    InnerTubeFallback.fetchRussianAudioTrack(videoId, mp4Only = false)
+                val allTracks = try {
+                    InnerTubeFallback.fetchAllYouTubeAudioTracks(videoId)
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (_: Throwable) {
-                    null
+                    emptyList()
                 }
                 if (_state.value.videoId != videoId || !_state.value.enabled) return@launch
-                if (ytRu != null) {
+                val ruTrack = allTracks.firstOrNull { it.isRussian }
+                if (ruTrack != null) {
                     _state.value = VotDubUiState(
                         videoId = videoId,
                         enabled = true,
                         isLoading = false,
                         isNativeInline = false,
                         isOfficialYtDub = true,
-                        isHls = ytRu.isHls,
-                        audioUrl = ytRu.url,
-                        audioUserAgent = ytRu.userAgent,
-                        sourceLabel = "RU ДУБЛЯЖ YT",
-                        statusText = "RU ДУБЛЯЖ YT",
+                        isHls = ruTrack.isHls,
+                        audioUrl = ruTrack.url,
+                        audioUserAgent = ruTrack.userAgent,
+                        selectedTrackId = ruTrack.id,
+                        availableTracks = allTracks,
+                        sourceLabel = if (ruTrack.isAutoDub) "RU АВТО (YT)" else "RU (YouTube)",
+                        statusText = ruTrack.label,
                         errorText = null
                     )
                     return@launch
+                } else if (!allowYandex) {
+                    _state.value = VotDubUiState(
+                        videoId = videoId,
+                        enabled = false,
+                        isLoading = false,
+                        availableTracks = allTracks
+                    )
+                    return@launch
+                } else {
+                    _state.value = _state.value.copy(availableTracks = allTracks)
                 }
             }
 
-            _state.value = _state.value.copy(statusText = "Запрос перевода Яндекса...")
+            if (!allowYandex) {
+                _state.value = _state.value.copy(enabled = false, isLoading = false, statusText = null)
+                return@launch
+            }
+
+            _state.value = _state.value.copy(isLoading = true, statusText = "Запрос перевода Яндекса...")
             val res = YandexVotApi.requestRussianAudioUrl(
                 videoId = videoId,
                 durationSec = durationSec,
                 sourceLang = "en",
-                maxPolls = 12,
+                maxPolls = 10,
                 onProgress = { msg ->
                     if (_state.value.videoId == videoId && _state.value.enabled) {
                         _state.value = _state.value.copy(statusText = msg)
@@ -794,8 +891,7 @@ object YandexVotManager {
             )
             if (_state.value.videoId != videoId || !_state.value.enabled) return@launch
             res.onSuccess { url ->
-                _state.value = VotDubUiState(
-                    videoId = videoId,
+                _state.value = _state.value.copy(
                     enabled = true,
                     isLoading = false,
                     isNativeInline = false,
@@ -803,16 +899,18 @@ object YandexVotManager {
                     isHls = false,
                     audioUrl = url,
                     audioUserAgent = YandexVotApi.YANDEX_UA,
-                    sourceLabel = "RU ЯНДЕКС",
-                    statusText = "RU ЯНДЕКС",
+                    selectedTrackId = "yandex_vot",
+                    sourceLabel = "RU (Яндекс)",
+                    statusText = "Перевод Яндекса",
                     errorText = null
                 )
             }.onFailure { err ->
-                _state.value = VotDubUiState(
-                    videoId = videoId,
+                _state.value = _state.value.copy(
                     enabled = false,
                     isLoading = false,
-                    errorText = err.message ?: "Не удалось перевести"
+                    audioUrl = null,
+                    statusText = null,
+                    errorText = if (silentIfMissing) null else (err.message ?: "Не удалось перевести")
                 )
             }
         }

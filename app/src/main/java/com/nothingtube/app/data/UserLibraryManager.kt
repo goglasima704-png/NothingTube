@@ -20,6 +20,9 @@ object UserLibraryManager {
     private val _watchLater = MutableStateFlow<List<VideoCardItem>>(emptyList())
     val watchLater: StateFlow<List<VideoCardItem>> = _watchLater.asStateFlow()
 
+    private val _watchLaterKeys = MutableStateFlow<Set<String>>(emptySet())
+    val watchLaterKeys: StateFlow<Set<String>> = _watchLaterKeys.asStateFlow()
+
     private val _likedVideos = MutableStateFlow<List<VideoCardItem>>(emptyList())
     val likedVideos: StateFlow<List<VideoCardItem>> = _likedVideos.asStateFlow()
 
@@ -27,34 +30,40 @@ object UserLibraryManager {
         if (prefs != null) return
         val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs = sp
-        _watchLater.value = decodeList(sp.getString(KEY_WATCH_LATER, null))
+        val wl = decodeList(sp.getString(KEY_WATCH_LATER, null))
+        _watchLater.value = wl
+        _watchLaterKeys.value = wl.mapTo(HashSet(wl.size)) { WatchHistoryManager.canonicalKey(it.url) }
         _likedVideos.value = decodeList(sp.getString(KEY_LIKED, null))
+    }
+
+    private fun updateWatchLater(list: List<VideoCardItem>) {
+        _watchLater.value = list
+        _watchLaterKeys.value = list.mapTo(HashSet(list.size)) { WatchHistoryManager.canonicalKey(it.url) }
+        persist(KEY_WATCH_LATER, list)
     }
 
     fun isInWatchLater(videoUrl: String): Boolean {
         val key = WatchHistoryManager.canonicalKey(videoUrl)
-        return _watchLater.value.any { WatchHistoryManager.canonicalKey(it.url) == key }
+        return key in _watchLaterKeys.value
     }
 
     fun toggleWatchLater(video: VideoCardItem): Boolean {
         val key = WatchHistoryManager.canonicalKey(video.url)
         val current = _watchLater.value
-        val exists = current.any { WatchHistoryManager.canonicalKey(it.url) == key }
+        val exists = key in _watchLaterKeys.value
         val updated = if (exists) {
             current.filterNot { WatchHistoryManager.canonicalKey(it.url) == key }
         } else {
             (listOf(video) + current.filterNot { WatchHistoryManager.canonicalKey(it.url) == key }).take(MAX_ITEMS)
         }
-        _watchLater.value = updated
-        persist(KEY_WATCH_LATER, updated)
+        updateWatchLater(updated)
         return !exists
     }
 
     fun removeFromWatchLater(videoUrl: String) {
         val key = WatchHistoryManager.canonicalKey(videoUrl)
         val updated = _watchLater.value.filterNot { WatchHistoryManager.canonicalKey(it.url) == key }
-        _watchLater.value = updated
-        persist(KEY_WATCH_LATER, updated)
+        updateWatchLater(updated)
     }
 
     fun setLikedVideo(video: VideoCardItem, liked: Boolean) {
@@ -89,8 +98,7 @@ object UserLibraryManager {
             if (seen.add(WatchHistoryManager.canonicalKey(v.url))) merged.add(v)
         }
         val finalList = merged.take(MAX_ITEMS)
-        _watchLater.value = finalList
-        persist(KEY_WATCH_LATER, finalList)
+        updateWatchLater(finalList)
         return imported.size
     }
 

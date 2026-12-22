@@ -580,10 +580,9 @@ internal fun PlayerPortraitFeedSection(
                                 val votForThis = !data.videoId.isNullOrBlank() && votState.videoId == data.videoId
                                 val votActive = votForThis && votState.enabled
                                 val votLbl = when {
-                                    votForThis && votState.isLoading -> "RU..."
-                                    votActive && (votState.isNativeInline || !votState.audioUrl.isNullOrBlank()) -> if (votState.isOfficialYtDub) "RU YT" else "RU ВКЛ"
-                                    votForThis && !votState.errorText.isNullOrBlank() -> "RU ПОВТОР"
-                                    else -> "RU ОЗВУЧКА"
+                                    votForThis && votState.isLoading -> "АУДИО..."
+                                    votActive && (votState.isNativeInline || !votState.audioUrl.isNullOrBlank()) -> if (votState.isOfficialYtDub) "RU (YT)" else "RU (ЯНДЕКС)"
+                                    else -> "АУДИО"
                                 }
                                 ActionChip(
                                     icon = Icons.Rounded.Translate,

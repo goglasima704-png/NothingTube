@@ -81,7 +81,7 @@ fun NothingWatchedVideoCard(
     val turboScroll by com.nothingtube.app.data.DevModeManager.turboScrollEnabled.collectAsState()
     val liteMode by AppSettings.liteModeEnabled.collectAsState()
     val fastMode = turboScroll || liteMode
-    val watchLater by UserLibraryManager.watchLater.collectAsState()
+    val watchLaterKeys by UserLibraryManager.watchLaterKeys.collectAsState()
     val isLight = NothingColors.isLightTheme
 
     var displayTitle = title
@@ -142,9 +142,10 @@ fun NothingWatchedVideoCard(
         videoUrl?.takeIf { it.isNotBlank() && !it.startsWith("file://") }
             ?: DeArrowManager.extractVideoId(videoUrl, thumbnailUrl)?.let { "https://www.youtube.com/watch?v=$it" }
     }
-    val isSavedLater = remember(watchLater, resolvedQuickUrl) {
-        resolvedQuickUrl != null && UserLibraryManager.isInWatchLater(resolvedQuickUrl)
+    val resolvedKey = remember(resolvedQuickUrl) {
+        resolvedQuickUrl?.let { com.nothingtube.app.data.WatchHistoryManager.canonicalKey(it) }
     }
+    val isSavedLater = resolvedKey != null && resolvedKey in watchLaterKeys
     var showQuickMenu by remember(resolvedQuickUrl) { mutableStateOf(false) }
     val cardInteraction = remember { MutableInteractionSource() }
     val isPressed by cardInteraction.collectIsPressedAsState()

@@ -1,10 +1,12 @@
 package com.nothingtube.app.ui.components
 
+import android.app.ActivityManager
 import android.content.Context
 import coil.Coil
 import coil.ImageLoader
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.nothingtube.app.data.AppSettings
 import com.nothingtube.app.data.NetworkClient
 import okhttp3.Dispatcher
 import java.io.File
@@ -13,15 +15,27 @@ object NothingImageLoader {
     @Volatile
     private var initialized = false
 
+    fun isLowEndDevice(context: Context): Boolean {
+        return try {
+            val am = context.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val lowRam = am?.isLowRamDevice == true
+            val memClass = am?.memoryClass ?: 256
+            lowRam || memClass <= 192 || AppSettings.liteModeEnabled.value
+        } catch (_: Throwable) {
+            AppSettings.liteModeEnabled.value
+        }
+    }
+
     fun init(context: Context) {
         if (initialized) return
         synchronized(this) {
             if (initialized) return
             try {
                 val appCtx = context.applicationContext
+                val lowEnd = isLowEndDevice(appCtx)
                 val imgDispatcher = Dispatcher().apply {
-                    maxRequests = 64
-                    maxRequestsPerHost = 24
+                    maxRequests = if (lowEnd) 24 else 64
+                    maxRequestsPerHost = if (lowEnd) 10 else 24
                 }
                 val imgClient = NetworkClient.okHttpClient.newBuilder()
                     .dispatcher(imgDispatcher)
@@ -33,13 +47,13 @@ object NothingImageLoader {
                     .okHttpClient(imgClient)
                     .memoryCache {
                         MemoryCache.Builder(appCtx)
-                            .maxSizePercent(0.35)
+                            .maxSizePercent(if (lowEnd) 0.18 else 0.30)
                             .build()
                     }
                     .diskCache {
                         DiskCache.Builder()
                             .directory(File(appCtx.cacheDir, "nothing_thumb_cache"))
-                            .maxSizeBytes(160L * 1024L * 1024L)
+                            .maxSizeBytes(if (lowEnd) 80L * 1024L * 1024L else 140L * 1024L * 1024L)
                             .build()
                     }
                     .allowHardware(true)
@@ -78,6 +92,7 @@ object NothingImageLoader {
     }
 
     fun prefetchThumbnails(context: Context, urls: List<String>, portrait: Boolean = false) {
+        if (AppSettings.liteModeEnabled.value) return
         try {
             val appCtx = context.applicationContext
             val loader = Coil.imageLoader(appCtx)

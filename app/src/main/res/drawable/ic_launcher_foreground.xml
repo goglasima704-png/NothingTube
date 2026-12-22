@@ -1,13 +1,72 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Матовая стеклянная капсула (Liquid Glass squircle) -->
+    <path android:pathData="M42,29L66,29C73.2,29 79,34.8 79,42L79,66C79,73.2 73.2,79 66,79L42,79C34.8,79 29,73.2 29,66L29,42C29,34.8 34.8,29 42,29Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="32"
+                android:startY="29"
+                android:endX="76"
+                android:endY="79"
+                android:type="linear">
+                <item android:offset="0" android:color="#38FFFFFF" />
+                <item android:offset="0.42" android:color="#1A1E1E28" />
+                <item android:offset="1" android:color="#CC0D0D12" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Световая грань стекла -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M37.5,33 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0 Z M37.5,40 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0 Z M37.5,47 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0 Z M37.5,54 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0 Z M37.5,61 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0 Z M37.5,68 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0 Z M37.5,75 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0 Z M46.5,40 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0 Z M46.5,47 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0 Z M46.5,54 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0 Z M46.5,61 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0 Z M46.5,68 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0 Z M55.5,47 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0 Z M55.5,54 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0 Z M55.5,61 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0 Z" />
+        android:fillColor="#00000000"
+        android:strokeWidth="1.4"
+        android:pathData="M42,29.7L66,29.7C72.8,29.7 78.3,35.2 78.3,42L78.3,66C78.3,72.8 72.8,78.3 66,78.3L42,78.3C35.2,78.3 29.7,72.8 29.7,66L29.7,42C29.7,35.2 35.2,29.7 42,29.7Z">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:startX="34"
+                android:startY="29"
+                android:endX="74"
+                android:endY="79"
+                android:type="linear">
+                <item android:offset="0" android:color="#88FFFFFF" />
+                <item android:offset="0.45" android:color="#24FFFFFF" />
+                <item android:offset="1" android:color="#40D71921" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Внутренний ореол под красной точкой -->
+    <path android:pathData="M66.5,54m-11,0a11,11 0,1 1,22 0a11,11 0,1 1,-22 0">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="66.5"
+                android:centerY="54"
+                android:gradientRadius="11"
+                android:type="radial">
+                <item android:offset="0" android:color="#88FF2430" />
+                <item android:offset="1" android:color="#00FF2430" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Матричный треугольник Play (белые точки Nothing) -->
     <path
-        android:fillColor="#D71921"
-        android:pathData="M64.0,54 a3.0,3.0 0 1,0 6.0,0 a3.0,3.0 0 1,0 -6.0,0 Z" />
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M41.5,39.5m-2.5,0a2.5,2.5 0,1 1,5 0a2.5,2.5 0,1 1,-5 0M41.5,46.75m-2.5,0a2.5,2.5 0,1 1,5 0a2.5,2.5 0,1 1,-5 0M41.5,54m-2.5,0a2.5,2.5 0,1 1,5 0a2.5,2.5 0,1 1,-5 0M41.5,61.25m-2.5,0a2.5,2.5 0,1 1,5 0a2.5,2.5 0,1 1,-5 0M41.5,68.5m-2.5,0a2.5,2.5 0,1 1,5 0a2.5,2.5 0,1 1,-5 0M49.7,44.2m-2.5,0a2.5,2.5 0,1 1,5 0a2.5,2.5 0,1 1,-5 0M49.7,54m-2.5,0a2.5,2.5 0,1 1,5 0a2.5,2.5 0,1 1,-5 0M49.7,63.8m-2.5,0a2.5,2.5 0,1 1,5 0a2.5,2.5 0,1 1,-5 0M57.9,49.1m-2.5,0a2.5,2.5 0,1 1,5 0a2.5,2.5 0,1 1,-5 0M57.9,58.9m-2.5,0a2.5,2.5 0,1 1,5 0a2.5,2.5 0,1 1,-5 0" />
+    <!-- Фирменная красная вершина Play -->
+    <path android:pathData="M66.5,54m-3.5,0a3.5,3.5 0,1 1,7 0a3.5,3.5 0,1 1,-7 0">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="63"
+                android:startY="50.5"
+                android:endX="70"
+                android:endY="57.5"
+                android:type="linear">
+                <item android:offset="0" android:color="#FFFF4048" />
+                <item android:offset="1" android:color="#FFD71921" />
+            </gradient>
+        </aapt:attr>
+    </path>
 </vector>

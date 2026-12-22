@@ -25,11 +25,33 @@ data class RussianAudioTrack(
     val isMp4: Boolean = true
 )
 
+data class YouTubeAudioTrackOption(
+    val id: String,
+    val label: String,
+    val languageCode: String,
+    val url: String,
+    val userAgent: String,
+    val isRussian: Boolean,
+    val isOriginal: Boolean,
+    val isAutoDub: Boolean,
+    val isHls: Boolean = false,
+    val isMp4: Boolean = true
+)
+
 object InnerTubeFallback {
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     @Volatile var lastWorkingProfileLabel: String? = null
     private val nativeRuAudioCache = android.util.LruCache<String, RussianAudioTrack>(64)
+    private val audioTracksCache = android.util.LruCache<String, List<YouTubeAudioTrackOption>>(64)
+    private val videoIdCache = android.util.LruCache<String, String>(256)
+    private val videoIdVRegex = Regex("[?&]v=([a-zA-Z0-9_-]{11})")
+    private val videoIdPathRegex = Regex("(?:youtu\\.be/|/shorts/|/live/|/embed/)([a-zA-Z0-9_-]{11})")
     private val verifiedMediaHosts = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    fun getCachedYouTubeAudioTracks(videoId: String?): List<YouTubeAudioTrackOption> {
+        if (videoId.isNullOrBlank()) return emptyList()
+        return synchronized(audioTracksCache) { audioTracksCache.get(videoId.trim()) }.orEmpty()
+    }
     private val selectedRuAudioVideoIds = Collections.synchronizedSet(HashSet<String>())
 
     fun didSelectRussianAudioFor(videoId: String?): Boolean {
@@ -134,11 +156,14 @@ object InnerTubeFallback {
 
     fun extractVideoId(videoUrl: String): String? {
         val clean = videoUrl.trim()
-        val vMatch = Regex("[?&]v=([a-zA-Z0-9_-]{11})").find(clean)
-        if (vMatch != null) return vMatch.groupValues[1]
-        val shortMatch = Regex("(?:youtu\\.be/|/shorts/|/live/|/embed/)([a-zA-Z0-9_-]{11})").find(clean)
-        if (shortMatch != null) return shortMatch.groupValues[1]
-        return if (clean.length == 11) clean else null
+        if (clean.length == 11) return clean
+        synchronized(videoIdCache) { videoIdCache.get(clean) }?.let { return it }
+        val found = videoIdVRegex.find(clean)?.groupValues?.get(1)
+            ?: videoIdPathRegex.find(clean)?.groupValues?.get(1)
+        if (found != null) {
+            synchronized(videoIdCache) { videoIdCache.put(clean, found) }
+        }
+        return found
     }
 
     private fun probeStreamError(url: String, userAgent: String, isHls: Boolean): String? {
@@ -210,6 +235,166 @@ object InnerTubeFallback {
         val xt = xtags.lowercase(Locale.US)
         return name.contains("descriptive") || name.contains("описан") || name.contains("тифло") ||
             xt.contains("acont=descriptive")
+    }
+
+    internal fun isAutoDubTrack(trackName: String, xtags: String, url: String): Boolean {
+        val name = trackName.lowercase(Locale.US)
+        val xt = xtags.lowercase(Locale.US)
+        val u = url.lowercase(Locale.US)
+        return xt.contains("dubbed-auto") || u.contains("dubbed-auto") ||
+            name.contains("auto-dub") || name.contains("автоперевод") || name.contains("автодубляж")
+    }
+
+    suspend fun fetchAllYouTubeAudioTracks(videoId: String): List<YouTubeAudioTrackOption> {
+        val safeId = videoId.trim()
+        if (safeId.length != 11) return emptyList()
+        val cached = getCachedYouTubeAudioTracks(safeId)
+        if (cached.size >= 2 || cached.any { it.isRussian }) return cached
+        val audioProfiles = listOfNotNull(
+            profiles.firstOrNull { it.label == "ANDROID_VR" },
+            profiles.firstOrNull { it.label == "IOS" },
+            profiles.firstOrNull { it.label == "TV_AUTH" && YouTubeAuthManager.isLoggedIn() }
+        )
+        return withTimeoutOrNull(5_500L) {
+            for (profile in audioProfiles) {
+                try {
+                    val useAuth = profile.supportsWebAuth && YouTubeAuthManager.isLoggedIn()
+                    val root = requestPlayer(safeId, profile, useAuth)
+                    val streamingData = root.optJSONObject("streamingData") ?: continue
+                    val collected = LinkedHashMap<String, Pair<Long, YouTubeAudioTrackOption>>()
+                    val adaptive = streamingData.optJSONArray("adaptiveFormats")
+                    if (adaptive != null) {
+                        for (i in 0 until adaptive.length()) {
+                            val item = adaptive.optJSONObject(i) ?: continue
+                            val url = item.optString("url", "")
+                            if (url.isBlank()) continue
+                            val mime = item.optString("mimeType", "").lowercase(Locale.US)
+                            if (!mime.startsWith("audio/")) continue
+                            val isMp4 = mime.contains("mp4") || mime.contains("mp4a")
+                            val audioTrack = item.optJSONObject("audioTrack")
+                            val trackId = audioTrack?.optString("id", "").orEmpty()
+                            val trackName = audioTrack?.optString("displayName", "").orEmpty()
+                            val xtags = item.optString("xtags", "")
+                            if (isAudioDescriptionTrack(trackName, xtags)) continue
+                            val urlRu = url.contains("lang%3Dru", true) || url.contains("lang=ru", true)
+                            val isRu = isExplicitRussianTrack(trackId, trackName, xtags) || urlRu
+                            val isAuto = isAutoDubTrack(trackName, xtags, url)
+                            val lowName = trackName.lowercase(Locale.US)
+                            val isOrig = lowName.contains("оригинал") || lowName.contains("original") ||
+                                (audioTrack?.optBoolean("audioIsDefault", false) == true && !isRu)
+                            val langCode = when {
+                                isRu -> "ru"
+                                trackId.isNotBlank() -> trackId.substringBefore(".").substringBefore("-").lowercase(Locale.US)
+                                else -> "orig"
+                            }
+                            val key = "${langCode}_${if (isAuto) "auto" else "std"}"
+                            val niceLabel = when {
+                                isRu && isAuto -> "Русский (Автодубляж YouTube)"
+                                isRu -> "Русский (Дубляж YouTube)"
+                                trackName.isNotBlank() -> trackName
+                                isOrig -> "Оригинал"
+                                else -> langCode.uppercase(Locale.US)
+                            }
+                            val score = item.optLong("bitrate", 0L) + (if (isMp4) 500_000_000L else 0L)
+                            val prev = collected[key]
+                            if (prev == null || score > prev.first) {
+                                collected[key] = score to YouTubeAudioTrackOption(
+                                    id = key,
+                                    label = niceLabel,
+                                    languageCode = langCode,
+                                    url = url,
+                                    userAgent = profile.userAgent,
+                                    isRussian = isRu,
+                                    isOriginal = isOrig,
+                                    isAutoDub = isAuto,
+                                    isHls = false,
+                                    isMp4 = isMp4
+                                )
+                            }
+                        }
+                    }
+                    if (collected.isEmpty()) {
+                        val rawHls = streamingData.optString("hlsManifestUrl").takeIf { it.isNotBlank() }
+                        if (!rawHls.isNullOrBlank()) {
+                            val hlsList = parseAllHlsAudioTracks(rawHls, profile.userAgent)
+                            hlsList.forEach { t -> collected[t.id] = 1L to t }
+                        }
+                    }
+                    val list = collected.values.map { it.second }.sortedWith(
+                        compareByDescending<YouTubeAudioTrackOption> { it.isRussian && !it.isAutoDub }
+                            .thenByDescending { it.isRussian }
+                            .thenByDescending { it.isOriginal }
+                    )
+                    if (list.isNotEmpty()) {
+                        val ru = list.firstOrNull { it.isRussian }
+                        val checkTrack = ru ?: list.first()
+                        if (probeStreamErrorSuspend(checkTrack.url, checkTrack.userAgent, checkTrack.isHls) == null) {
+                            synchronized(audioTracksCache) { audioTracksCache.put(safeId, list) }
+                            if (ru != null) {
+                                synchronized(nativeRuAudioCache) {
+                                    nativeRuAudioCache.put(safeId, RussianAudioTrack(ru.url, ru.userAgent, ru.isHls, ru.isMp4))
+                                }
+                            }
+                            NetworkClient.log("YT аудиодорожки (${profile.label}): ${list.size} шт.${if (ru != null) " • RU OK" else ""}")
+                            return@withTimeoutOrNull list
+                        }
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                }
+            }
+            emptyList()
+        } ?: emptyList()
+    }
+
+    private suspend fun parseAllHlsAudioTracks(masterUrl: String, ua: String): List<YouTubeAudioTrackOption> {
+        return try {
+            val req = Request.Builder().url(masterUrl).header("User-Agent", ua).get().build()
+            val text = NetworkClient.executeCancellable(NetworkClient.probeHttpClient, req).use { resp ->
+                if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
+            }
+            if (text.isBlank()) return emptyList()
+            val map = LinkedHashMap<String, YouTubeAudioTrackOption>()
+            for (line in text.lines()) {
+                val trimmed = line.trim()
+                if (!trimmed.startsWith("#EXT-X-MEDIA:") || !trimmed.contains("TYPE=AUDIO", true)) continue
+                val low = trimmed.lowercase(Locale.US)
+                if (low.contains("descriptive") || low.contains("describes-video") || low.contains("описан")) continue
+                val uri = Regex("URI=\"([^\"]+)\"").find(trimmed)?.groupValues?.get(1) ?: continue
+                val lang = Regex("LANGUAGE=\"([^\"]+)\"").find(trimmed)?.groupValues?.get(1).orEmpty().lowercase(Locale.US)
+                val name = Regex("NAME=\"([^\"]+)\"").find(trimmed)?.groupValues?.get(1).orEmpty()
+                val isRu = lang == "ru" || lang.startsWith("ru-") || name.lowercase(Locale.US).contains("рус") || name.lowercase(Locale.US).contains("russian")
+                val isOrig = low.contains("оригинал") || low.contains("original") || (low.contains("default=yes") && !isRu)
+                val isAuto = low.contains("auto") || low.contains("авто")
+                val key = "hls_${lang.ifBlank { name.lowercase(Locale.US) }}_${if (isAuto) "auto" else "std"}"
+                if (!map.containsKey(key)) {
+                    map[key] = YouTubeAudioTrackOption(
+                        id = key,
+                        label = when {
+                            isRu && isAuto -> "Русский (Автодубляж YouTube)"
+                            isRu -> "Русский (Дубляж YouTube)"
+                            name.isNotBlank() -> name
+                            isOrig -> "Оригинал"
+                            else -> lang.uppercase(Locale.US).ifBlank { "Аудио" }
+                        },
+                        languageCode = if (isRu) "ru" else lang.ifBlank { "orig" },
+                        url = resolveUrl(masterUrl, uri),
+                        userAgent = ua,
+                        isRussian = isRu,
+                        isOriginal = isOrig,
+                        isAutoDub = isAuto,
+                        isHls = true,
+                        isMp4 = false
+                    )
+                }
+            }
+            map.values.toList()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            emptyList()
+        }
     }
 
     suspend fun fetchRussianAudioStream(videoId: String): Pair<String, String>? {
@@ -520,15 +705,18 @@ object InnerTubeFallback {
                     val trackName = audioTrack?.optString("displayName", "").orEmpty()
                     val xtags = item.optString("xtags", "")
                     val isDefault = audioTrack?.optBoolean("audioIsDefault", false) == true
-                    val isRussian = isExplicitRussianTrack(trackId, trackName, xtags)
+                    val urlRu = url.contains("lang%3Dru", true) || url.contains("lang=ru", true)
+                    val isRussian = isExplicitRussianTrack(trackId, trackName, xtags) || urlRu
+                    val isAutoDub = isAutoDubTrack(trackName, xtags, url)
                     val isDesc = isAudioDescriptionTrack(trackName, xtags)
                     val lowName = trackName.lowercase(Locale.US)
                     val isOriginal = lowName.contains("оригинал") || lowName.contains("original")
+                    val wantRu = AppSettings.autoYtRuDub.value
                     var score = bitrate
                     if (mime.contains("mp4") || mime.contains("mp4a")) score += 400_000_000L
                     if (isDefault) score += 500_000_000L
                     if (isOriginal) score += 1_000_000_000L
-                    if (isRussian) score += 5_000_000_000L
+                    if (wantRu && isRussian) score += if (isAutoDub) 4_000_000_000L else 6_000_000_000L
                     if (isDesc) score -= 2_500_000_000L
                     if (score > bestAudioScore) {
                         bestAudioScore = score
