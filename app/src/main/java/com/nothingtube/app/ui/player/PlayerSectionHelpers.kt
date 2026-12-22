@@ -893,15 +893,28 @@ internal fun PlayerSecondaryModalsHost(
 ) {
     val allCommentReactions by WatchHistoryManager.commentReactions.collectAsState()
 
+    val wpActiveNow by WatchPartyManager.state.collectAsState()
+    var forceFullWpDialog by remember(state.showWatchPartySheet) { mutableStateOf(false) }
     if (state.showWatchPartySheet && !state.compactMini && !state.isInPipMode) {
-        WatchPartyDialog(
-            currentVideo = state.latestHistoryVideo,
-            currentSec = state.curSec,
-            isPlaying = state.currentlyPlaying,
-            playbackRate = state.playbackRate,
-            onOpenRoomVideo = { nextCard, _ -> actions.onSelectVideo(nextCard) },
-            onDismiss = actions.onDismissWatchParty
-        )
+        if (state.isFullscreen && wpActiveNow.isActive && !forceFullWpDialog) {
+            WatchPartyFullscreenChatDrawer(
+                onOpenFullDialog = { forceFullWpDialog = true },
+                onDismiss = actions.onDismissWatchParty,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            WatchPartyDialog(
+                currentVideo = state.latestHistoryVideo,
+                currentSec = state.curSec,
+                isPlaying = state.currentlyPlaying,
+                playbackRate = state.playbackRate,
+                onOpenRoomVideo = { nextCard, _ -> actions.onSelectVideo(nextCard) },
+                onDismiss = {
+                    forceFullWpDialog = false
+                    actions.onDismissWatchParty()
+                }
+            )
+        }
     }
 
     AnimatedVisibility(

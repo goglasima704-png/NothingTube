@@ -226,12 +226,37 @@ internal fun VotDubPlayerBridge(
         }
     }
 
-    // Страховка: если аудиодорожка не стартанула за 8 секунд — откат на Яндекс VOT / оригинал
+    // Страховка 1: если аудиодорожка не готова за 6 секунд — откат на Яндекс VOT / оригинал
     LaunchedEffect(votActiveForCurrent, vot.audioUrl, audioReady) {
         if (!votActiveForCurrent || audioReady) return@LaunchedEffect
-        delay(8_000L)
+        delay(6_000L)
         if (!audioReady && latestVot.videoId == videoId && latestVot.enabled) {
             YandexVotManager.onPlaybackFailed(videoId, latestDurSec, latestVot.isOfficialYtDub, "timeout")
+        }
+    }
+
+    // Страховка 2: если дорожка якобы готова, но позиция не двигается при играющем видео — откат на Яндекс
+    LaunchedEffect(votActiveForCurrent, audioReady, vot.audioUrl) {
+        if (!votActiveForCurrent || !audioReady) return@LaunchedEffect
+        var stalledMs = 0L
+        var prevPos = audioPlayer.currentPosition
+        while (true) {
+            delay(700L)
+            if (latestPlaying && !latestBuffering) {
+                val curPos = audioPlayer.currentPosition
+                if (curPos == prevPos && !audioPlayer.isPlaying) {
+                    stalledMs += 700L
+                    if (stalledMs >= 3_500L && latestVot.videoId == videoId && latestVot.enabled) {
+                        YandexVotManager.onPlaybackFailed(videoId, latestDurSec, latestVot.isOfficialYtDub, "stalled")
+                        return@LaunchedEffect
+                    }
+                } else {
+                    stalledMs = 0L
+                }
+                prevPos = curPos
+            } else {
+                stalledMs = 0L
+            }
         }
     }
 

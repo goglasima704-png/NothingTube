@@ -703,10 +703,16 @@ object YandexVotManager {
         if (videoId.isNullOrBlank() || videoId.length != 11) return
         val cur = _state.value
         if (cur.videoId == videoId && cur.enabled) {
-            if (cur.isNativeInline) return
-            autoStartedVideoId = videoId
-            manuallyDisabledIds.add(videoId)
-            stop()
+            if (cur.isOfficialYtDub && !cur.isLoading) {
+                // Переключаем с дубляжа YouTube на нейросетевой перевод Яндекса
+                manuallyDisabledIds.remove(videoId)
+                autoStartedVideoId = videoId
+                startForVideo(videoId, durationSec, skipYoutubeNative = true)
+            } else {
+                autoStartedVideoId = videoId
+                manuallyDisabledIds.add(videoId)
+                stop()
+            }
         } else {
             manuallyDisabledIds.remove(videoId)
             autoStartedVideoId = videoId

@@ -31,8 +31,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Groups
@@ -448,6 +451,25 @@ fun WatchPartyDialog(
     var codeInput by remember { mutableStateOf("") }
     var friendCodeInput by remember { mutableStateOf("") }
     var chatInput by remember { mutableStateOf("") }
+    var dmFriend by remember { mutableStateOf<com.nothingtube.app.data.FriendEntry?>(null) }
+    var dmInput by remember { mutableStateOf("") }
+    val allDmMap by SocialFriendsManager.dmMessages.collectAsState()
+    val dmListState = rememberLazyListState()
+
+    LaunchedEffect(dmFriend?.code) {
+        val target = dmFriend ?: return@LaunchedEffect
+        while (true) {
+            SocialFriendsManager.fetchDirectMessages(target.code)
+            delay(3_500L)
+        }
+    }
+
+    val activeDmMsgs = dmFriend?.let { allDmMap[it.code].orEmpty() }.orEmpty()
+    LaunchedEffect(dmFriend?.code, activeDmMsgs.size) {
+        if (dmFriend != null && activeDmMsgs.isNotEmpty()) {
+            try { dmListState.animateScrollToItem(activeDmMsgs.lastIndex) } catch (_: Throwable) {}
+        }
+    }
     var busy by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
     var err by remember { mutableStateOf<String?>(null) }
@@ -770,7 +792,166 @@ fun WatchPartyDialog(
                     }
 
                     "friends" -> {
-                        Column(
+                        val openDm = dmFriend
+                        if (openDm != null) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(CircleShape)
+                                            .background(NothingColors.SurfaceElevated)
+                                            .clickable { dmFriend = null }
+                                    ) {
+                                        Icon(Icons.Rounded.ArrowBack, contentDescription = "Назад", tint = Color.White, modifier = Modifier.size(16.dp))
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(openDm.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(if (openDm.isOnline) "Онлайн • Личный чат" else "Личный чат • ${openDm.code}", color = if (openDm.isOnline) Color(0xFF30D158) else NothingColors.TextMuted, fontSize = 10.sp)
+                                    }
+                                    if (currentVideo != null && !currentVideo.url.startsWith("file://")) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(NothingColors.Red)
+                                                .clickable(enabled = !busy) {
+                                                    busy = true
+                                                    scope.launch {
+                                                        SocialFriendsManager.sendDirectMessage(openDm.code, "Посмотри это видео!", currentVideo)
+                                                        NothingHaptics.confirm()
+                                                        busy = false
+                                                    }
+                                                }
+                                                .padding(horizontal = 9.dp, vertical = 6.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.VideoLibrary, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("ВИДЕО", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 8.5.sp)
+                                        }
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(260.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(NothingColors.SurfaceElevated)
+                                        .border(1.dp, NothingColors.Border, RoundedCornerShape(16.dp))
+                                ) {
+                                    if (activeDmMsgs.isEmpty()) {
+                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.matchParentSize().padding(16.dp)) {
+                                            Text("Напиши ${openDm.name} или отправь видео", color = NothingColors.TextMuted, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                                        }
+                                    } else {
+                                        LazyColumn(
+                                            state = dmListState,
+                                            contentPadding = PaddingValues(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            items(activeDmMsgs, key = { it.id }) { msg ->
+                                                val isMine = msg.senderCode == myCode
+                                                val timeStr = if (msg.timestampMs > 0L) msgTimeFmt.format(Date(msg.timestampMs)) else ""
+                                                Column(
+                                                    horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier
+                                                            .widthIn(max = 270.dp)
+                                                            .clip(RoundedCornerShape(14.dp))
+                                                            .background(if (isMine) NothingColors.Red else NothingColors.Surface)
+                                                            .border(1.dp, if (isMine) NothingColors.Red else NothingColors.Border, RoundedCornerShape(14.dp))
+                                                            .padding(horizontal = 11.dp, vertical = 7.dp)
+                                                    ) {
+                                                        if (msg.text.isNotBlank()) {
+                                                            Text(msg.text, color = Color.White, fontSize = 13.sp, lineHeight = 17.sp)
+                                                        }
+                                                        val vCard = msg.toVideoCard()
+                                                        if (vCard != null) {
+                                                            Spacer(modifier = Modifier.height(5.dp))
+                                                            Row(
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                                modifier = Modifier
+                                                                    .clip(RoundedCornerShape(10.dp))
+                                                                    .background(Color(0x33000000))
+                                                                    .clickable {
+                                                                        onDismiss()
+                                                                        onOpenRoomVideo?.invoke(vCard, 0f)
+                                                                    }
+                                                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                                                            ) {
+                                                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color(0xFF30D158), modifier = Modifier.size(16.dp))
+                                                                Text(
+                                                                    text = vCard.title,
+                                                                    color = Color.White,
+                                                                    fontWeight = FontWeight.SemiBold,
+                                                                    fontSize = 11.sp,
+                                                                    maxLines = 2,
+                                                                    overflow = TextOverflow.Ellipsis,
+                                                                    modifier = Modifier.weight(1f)
+                                                                )
+                                                            }
+                                                        }
+                                                        if (timeStr.isNotBlank()) {
+                                                            Spacer(modifier = Modifier.height(2.dp))
+                                                            Text(timeStr, color = if (isMine) Color(0xCCFFFFFF) else NothingColors.TextMuted, fontFamily = FontFamily.Monospace, fontSize = 8.sp, modifier = Modifier.align(Alignment.End))
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    OutlinedTextField(
+                                        value = dmInput,
+                                        onValueChange = { dmInput = it.take(240) },
+                                        placeholder = { Text("Личное сообщение...", color = NothingColors.TextMuted, fontSize = 12.sp) },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedContainerColor = NothingColors.SurfaceElevated,
+                                            unfocusedContainerColor = NothingColors.SurfaceElevated,
+                                            focusedBorderColor = NothingColors.Red,
+                                            unfocusedBorderColor = NothingColors.Border,
+                                            focusedTextColor = NothingColors.White,
+                                            unfocusedTextColor = NothingColors.White,
+                                            cursorColor = NothingColors.Red
+                                        ),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(CircleShape)
+                                            .background(if (dmInput.isNotBlank()) NothingColors.Red else NothingColors.SurfaceElevated)
+                                            .clickable(enabled = dmInput.isNotBlank()) {
+                                                val txt = dmInput
+                                                dmInput = ""
+                                                NothingHaptics.tick()
+                                                scope.launch { SocialFriendsManager.sendDirectMessage(openDm.code, txt) }
+                                            }
+                                    ) {
+                                        Icon(Icons.Rounded.Send, contentDescription = "Отправить", tint = Color.White, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        } else Column(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1069,6 +1250,20 @@ fun WatchPartyDialog(
                                             ) {
                                                 Text("ПОЗВАТЬ", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 8.sp)
                                             }
+                                        }
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .clip(CircleShape)
+                                                .background(NothingColors.Surface)
+                                                .border(1.dp, NothingColors.Border, CircleShape)
+                                                .clickable {
+                                                    NothingHaptics.tick()
+                                                    dmFriend = friend
+                                                }
+                                        ) {
+                                            Icon(Icons.Rounded.ChatBubbleOutline, contentDescription = "Чат", tint = Color.White, modifier = Modifier.size(14.dp))
                                         }
                                         Icon(
                                             imageVector = Icons.Rounded.Delete,
@@ -1400,6 +1595,155 @@ fun WatchPartyDialog(
                 } else if (!note.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(text = note ?: "", color = Color(0xFF30D158), fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun WatchPartyFullscreenChatDrawer(
+    onOpenFullDialog: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val wp by WatchPartyManager.state.collectAsState()
+    var chatInput by remember { mutableStateOf("") }
+    val quickReactions = remember { listOf("🔥", "😂", "😱", "❤️", "👍") }
+    val listState = rememberLazyListState()
+    val myClientId = remember { WatchPartyManager.getClientId() }
+
+    DisposableEffect(Unit) {
+        WatchPartyManager.setChatTabOpen(true)
+        onDispose { WatchPartyManager.setChatTabOpen(false) }
+    }
+
+    LaunchedEffect(wp.messages.size) {
+        if (wp.messages.isNotEmpty()) {
+            try { listState.animateScrollToItem(wp.messages.lastIndex) } catch (_: Throwable) {}
+        }
+    }
+
+    Box(modifier = modifier) {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(Color(0x55000000))
+                .clickable(onClick = onDismiss)
+        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .width(310.dp)
+                .padding(10.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(Color(0xDC0E0E12))
+                .border(1.dp, Color(0x36FFFFFF), RoundedCornerShape(20.dp))
+                .padding(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("ЧАТ • ${wp.roomCode}", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    Text("Зрителей: ${wp.memberCount}", color = Color(0xFF30D158), fontFamily = FontFamily.Monospace, fontSize = 9.sp)
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color(0x26FFFFFF))
+                        .clickable(onClick = onOpenFullDialog)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text("МЕНЮ", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 8.5.sp)
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Закрыть",
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp).clickable(onClick = onDismiss)
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            LazyColumn(
+                state = listState,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            ) {
+                items(wp.messages, key = { it.id }) { msg ->
+                    val isMine = msg.senderId == myClientId
+                    Column(
+                        horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (!isMine) {
+                            Text(msg.senderName, color = Color(0xFF30D158), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 8.5.sp)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (isMine) NothingColors.Red else Color(0x26FFFFFF))
+                                .padding(horizontal = 9.dp, vertical = 5.dp)
+                        ) {
+                            Text(msg.text, color = Color.White, fontSize = 12.sp, lineHeight = 15.sp)
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
+                quickReactions.forEach { emoji ->
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(CircleShape)
+                            .background(Color(0x22FFFFFF))
+                            .clickable {
+                                NothingHaptics.tick()
+                                WatchPartyManager.sendChatOrReaction(emoji)
+                            }
+                            .padding(vertical = 4.dp)
+                    ) {
+                        Text(emoji, fontSize = 14.sp)
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(
+                    value = chatInput,
+                    onValueChange = { chatInput = it.take(180) },
+                    placeholder = { Text("Сообщение...", color = NothingColors.TextMuted, fontSize = 11.sp) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = Color(0x22FFFFFF),
+                        unfocusedContainerColor = Color(0x18FFFFFF),
+                        focusedBorderColor = NothingColors.Red,
+                        unfocusedBorderColor = Color(0x30FFFFFF),
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        cursorColor = NothingColors.Red
+                    ),
+                    modifier = Modifier.weight(1f)
+                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(if (chatInput.isNotBlank()) NothingColors.Red else Color(0x22FFFFFF))
+                        .clickable(enabled = chatInput.isNotBlank()) {
+                            WatchPartyManager.sendChatOrReaction(chatInput)
+                            chatInput = ""
+                            NothingHaptics.tick()
+                        }
+                ) {
+                    Icon(Icons.Rounded.Send, contentDescription = "Отправить", tint = Color.White, modifier = Modifier.size(16.dp))
                 }
             }
         }

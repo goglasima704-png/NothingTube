@@ -44,6 +44,35 @@ data class FriendRequestEntry(
     val createdAtMs: Long
 )
 
+data class DirectMessage(
+    val id: String,
+    val senderCode: String,
+    val senderName: String,
+    val text: String,
+    val videoId: String = "",
+    val videoUrl: String = "",
+    val videoTitle: String = "",
+    val videoChannel: String = "",
+    val videoThumb: String = "",
+    val timestampMs: Long = 0L
+) {
+    fun toVideoCard(): VideoCardItem? {
+        if (videoId.length != 11) return null
+        val safeUrl = videoUrl.ifBlank { "https://www.youtube.com/watch?v=$videoId" }
+        return VideoCardItem(
+            id = safeUrl,
+            url = safeUrl,
+            title = videoTitle.ifBlank { "Видео от $senderName" },
+            channel = videoChannel.ifBlank { "YouTube" },
+            avatarUrl = null,
+            thumbnailUrl = videoThumb.ifBlank { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" },
+            durationText = "",
+            metaText = "ОТ ДРУГА • $senderName",
+            isLive = false
+        )
+    }
+}
+
 data class WatchInvite(
     val id: String,
     val fromCode: String,
@@ -101,6 +130,125 @@ object SocialFriendsManager {
 
     private val _incomingInvites = MutableStateFlow<List<WatchInvite>>(emptyList())
     val incomingInvites: StateFlow<List<WatchInvite>> = _incomingInvites.asStateFlow()
+
+    private val _dmMessages = MutableStateFlow>>(emptyMap())
+    val dmMessages: StateFlow>> = _dmMessages.asStateFlow()
+
+    private fun dmRoomId(friendCode: String): String {
+        val a = _myFriendCode.value.uppercase(Locale.US)
+        val b = friendCode.uppercase(Locale.US)
+        return if (a <= b) "DM_${a}_${b}" else "DM_${b}_${a}"
+    }
+
+    suspend fun fetchDirectMessages(friendCode: String): List<DirectMessage> = withContext(Dispatchers.IO) {
+        val cleanCode = friendCode.trim().uppercase(Locale.US)
+        if (cleanCode.length != 6 || _myFriendCode.value.length != 6) return@withContext emptyList()
+        val roomId = dmRoomId(cleanCode)
+        try {
+            val req = Request.Builder()
+                .url("$DB_BASE_URL/rooms/$roomId/messages.json")
+                .header("Accept", "application/json")
+                .get()
+                .build()
+            val raw = apiClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext _dmMessages.value[cleanCode].orEmpty()
+                resp.body?.string()?.trim().orEmpty()
+            }
+            if (raw.isBlank() || raw == "null" || !raw.startsWith("{")) {
+                val map = _dmMessages.value.toMutableMap()
+                map[cleanCode] = emptyList()
+                _dmMessages.value = map
+                return@withContext emptyList()
+            }
+            val root = JSONObject(raw)
+            val out = ArrayList<DirectMessage>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val o = root.optJSONObject(k) ?: continue
+                val txt = o.optString("text", "").trim()
+                val vid = o.optString("videoId", "").trim()
+                if (txt.isBlank() && vid.length != 11) continue
+                out.add(
+                    DirectMessage(
+                        id = k,
+                        senderCode = o.optString("senderCode", ""),
+                        senderName = o.optString("senderName", "Друг").ifBlank { "Друг" },
+                        text = txt,
+                        videoId = vid,
+                        videoUrl = o.optString("videoUrl", ""),
+                        videoTitle = o.optString("videoTitle", ""),
+                        videoChannel = o.optString("videoChannel", ""),
+                        videoThumb = o.optString("videoThumb", ""),
+                        timestampMs = o.optLong("ts", 0L)
+                    )
+                )
+            }
+            val sorted = out.sortedBy { it.timestampMs }.takeLast(80)
+            val map = _dmMessages.value.toMutableMap()
+            map[cleanCode] = sorted
+            _dmMessages.value = map
+            sorted
+        } catch (_: Throwable) {
+            _dmMessages.value[cleanCode].orEmpty()
+        }
+    }
+
+    suspend fun sendDirectMessage(
+        friendCode: String,
+        text: String,
+        video: VideoCardItem? = null
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val cleanCode = friendCode.trim().uppercase(Locale.US)
+        val myCode = _myFriendCode.value
+        val cleanText = text.trim().take(240)
+        val vid = video?.url?.let { InnerTubeFallback.extractVideoId(it) }.orEmpty()
+        if (cleanCode.length != 6 || myCode.length != 6) {
+            return@withContext Result.failure(IllegalArgumentException("Некорректный код друга"))
+        }
+        if (cleanText.isBlank() && vid.length != 11) {
+            return@withContext Result.failure(IllegalArgumentException("Пустое сообщение"))
+        }
+        val roomId = dmRoomId(cleanCode)
+        val nowMs = WatchPartyManager.estimatedServerNowMs()
+        val msgId = "dm_${nowMs}_${generateCode(4)}"
+        val localMsg = DirectMessage(
+            id = msgId,
+            senderCode = myCode,
+            senderName = WatchPartyManager.nickname.value,
+            text = cleanText,
+            videoId = vid,
+            videoUrl = if (vid.length == 11) "https://www.youtube.com/watch?v=$vid" else "",
+            videoTitle = video?.title?.take(120).orEmpty(),
+            videoChannel = video?.channel?.take(70).orEmpty(),
+            videoThumb = if (vid.length == 11) (video?.thumbnailUrl ?: "https://i.ytimg.com/vi/$vid/hqdefault.jpg") else "",
+            timestampMs = nowMs
+        )
+        val curMap = _dmMessages.value.toMutableMap()
+        curMap[cleanCode] = (curMap[cleanCode].orEmpty() + localMsg).sortedBy { it.timestampMs }.takeLast(80)
+        _dmMessages.value = curMap
+        try {
+            val body = JSONObject().apply {
+                put("senderCode", myCode)
+                put("senderName", WatchPartyManager.nickname.value)
+                put("text", cleanText)
+                if (vid.length == 11) {
+                    put("videoId", vid)
+                    put("videoUrl", "https://www.youtube.com/watch?v=$vid")
+                    put("videoTitle", video?.title?.take(120).orEmpty())
+                    put("videoChannel", video?.channel?.take(70).orEmpty())
+                    put("videoThumb", video?.thumbnailUrl ?: "https://i.ytimg.com/vi/$vid/hqdefault.jpg")
+                }
+                put("ts", JSONObject().put(".sv", "timestamp"))
+            }
+            executeJson("PUT", "$DB_BASE_URL/rooms/$roomId/messages/$msgId.json", body)
+            Result.success(Unit)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
 
     private val apiClient: OkHttpClient by lazy {
         NetworkClient.okHttpClient.newBuilder()
