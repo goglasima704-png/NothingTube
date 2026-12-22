@@ -107,21 +107,29 @@ fun NothingPillTag(
     accent: Boolean = false,
     onClick: (() -> Unit)? = null
 ) {
-    val bg = if (accent) NothingColors.Red else NothingColors.SurfaceElevated
-    val border = if (accent) NothingColors.Red else NothingColors.Border
+    val isLight = NothingColors.isLightTheme
+    val bg = if (accent) NothingColors.Red else if (isLight) NothingColors.Surface else Color(0xD815151B)
+    val borderBrush = if (accent) {
+        Brush.verticalGradient(listOf(Color(0x55FFFFFF), NothingColors.Red))
+    } else {
+        Brush.verticalGradient(listOf(if (isLight) NothingColors.Border else Color(0x32FFFFFF), NothingColors.Border))
+    }
     Surface(
         shape = CircleShape,
         color = bg,
-        border = BorderStroke(1.dp, border),
-        modifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
+        border = BorderStroke(1.dp, borderBrush),
+        modifier = if (onClick != null) Modifier.clip(CircleShape).clickable(onClick = onClick) else Modifier
     ) {
         Text(
             text = text,
-            color = NothingColors.White,
+            color = if (accent) Color.White else NothingColors.White,
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.Bold,
             fontSize = 10.sp,
-            letterSpacing = 1.2.sp,
+            letterSpacing = 1.sp,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
         )
     }

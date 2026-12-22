@@ -154,7 +154,7 @@ internal fun PlayerAmbientGlowBackdrop(
     val centerColor by animateColorAsState(palette.center, tween(650), label = "ambCenter")
     val rightColor by animateColorAsState(palette.right, tween(650), label = "ambRight")
     val topColor by animateColorAsState(palette.top, tween(650), label = "ambTop")
-    val glowAlpha by animateFloatAsState(if (isPlaying) 0.50f else 0.26f, tween(550), label = "ambAlpha")
+    val glowAlpha by animateFloatAsState(if (isPlaying) 0.58f else 0.30f, tween(550), label = "ambAlpha")
 
     Canvas(modifier = modifier) {
         val w = size.width

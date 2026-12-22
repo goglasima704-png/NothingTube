@@ -300,18 +300,23 @@ fun LiquidGlassFloatingNavBar(
         label = "glassPillScale"
     )
 
-    val barBg = if (isLight) Color(0xF5FFFFFF) else Color(0xEB111116)
-    val barBorder = if (isLight) accentColor.copy(alpha = 0.28f) else accentColor.copy(alpha = 0.34f)
-    val glassFillTop = if (isLight) Color(0xFFFFFFFF) else accentColor.copy(alpha = 0.28f)
-    val glassFillBottom = if (isLight) accentColor.copy(alpha = 0.14f) else Color(0x22FFFFFF)
-    val glassRim = if (isLight) accentColor.copy(alpha = 0.45f) else accentColor.copy(alpha = 0.65f)
-    val barWidthDp = (count * 63).coerceIn(176, 320).dp
+    val barBg = if (isLight) Color(0xFAFFFFFF) else Color(0xED101016)
+    val barBorderBrush = Brush.verticalGradient(
+        listOf(
+            if (isLight) Color(0xFFFFFFFF) else Color(0x42FFFFFF),
+            if (isLight) accentColor.copy(alpha = 0.30f) else accentColor.copy(alpha = 0.36f)
+        )
+    )
+    val glassFillTop = if (isLight) Color(0xFFFFFFFF) else accentColor.copy(alpha = 0.26f)
+    val glassFillBottom = if (isLight) accentColor.copy(alpha = 0.12f) else Color(0x1DFFFFFF)
+    val glassRim = if (isLight) accentColor.copy(alpha = 0.45f) else accentColor.copy(alpha = 0.72f)
+    val barWidthDp = (count * 64).coerceIn(184, 322).dp
 
     Surface(
         shape = CircleShape,
         color = barBg,
-        border = BorderStroke(1.dp, barBorder),
-        shadowElevation = 12.dp,
+        border = BorderStroke(1.dp, barBorderBrush),
+        shadowElevation = 16.dp,
         modifier = modifier
     ) {
         Box(

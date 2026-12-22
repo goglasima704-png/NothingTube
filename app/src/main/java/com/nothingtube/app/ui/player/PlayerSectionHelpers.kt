@@ -87,9 +87,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.schabi.newpipe.extractor.Page
 
-private val GlassCardFill = Color(0xA6121216)
+private val GlassCardFill = Color(0xA8121218)
+private val GlassCardGradient = Brush.verticalGradient(
+    colors = listOf(Color(0xB8181822), Color(0xCC0D0D12))
+)
 private val GlassBorderBrush = Brush.verticalGradient(
-    colors = listOf(Color(0x36FFFFFF), Color(0x12FFFFFF))
+    colors = listOf(Color(0x3BFFFFFF), Color(0x12FFFFFF))
 )
 
 internal data class PlayerAppSettings(
@@ -346,10 +349,10 @@ internal fun PlayerPortraitFeedSection(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(GlassCardFill)
-                    .border(1.dp, Brush.verticalGradient(listOf(glassAccent.copy(alpha = 0.48f), Color(0x16FFFFFF))), RoundedCornerShape(22.dp))
-                    .padding(14.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(GlassCardGradient)
+                    .border(1.dp, Brush.verticalGradient(listOf(glassAccent.copy(alpha = 0.52f), Color(0x16FFFFFF))), RoundedCornerShape(24.dp))
+                    .padding(15.dp)
             ) {
                 Column(
                     modifier = Modifier
@@ -667,9 +670,9 @@ internal fun PlayerPortraitFeedSection(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(GlassCardFill)
-                        .border(1.dp, GlassBorderBrush, RoundedCornerShape(20.dp))
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(GlassCardGradient)
+                        .border(1.dp, GlassBorderBrush, RoundedCornerShape(22.dp))
                         .clickable {
                             NothingHaptics.tick()
                             actions.onOpenComments()

@@ -43,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -61,6 +62,7 @@ import com.nothingtube.app.data.VideoChapter
 import com.nothingtube.app.data.YouTubeRepository
 import com.nothingtube.app.data.findCurrentChapter
 import com.nothingtube.app.ui.theme.NothingColors
+import kotlin.math.abs
 
 @Composable
 internal fun ScrubPreviewOverlay(
@@ -71,13 +73,22 @@ internal fun ScrubPreviewOverlay(
     storyboardLevel: StoryboardLevel?,
     fallbackThumbnailUrl: String?,
     chapters: List<VideoChapter>,
+    currentSec: Float = -1f,
     modifier: Modifier = Modifier
 ) {
-    val cardWidth = if (isFullscreen) 168.dp else 132.dp
-    val bottomPad = if (isFullscreen) 84.dp else 58.dp
+    val cardWidth = if (isFullscreen) 178.dp else 142.dp
+    val bottomPad = if (isFullscreen) 88.dp else 62.dp
     val maxX = (containerWidth - cardWidth - 8.dp).coerceAtLeast(8.dp)
     val xOffset = ((containerWidth * fraction) - (cardWidth / 2f)).coerceIn(8.dp, maxX)
     val activeChapter = remember(chapters, dragSec) { findCurrentChapter(chapters, dragSec) }
+    val activeChapterIdx = remember(chapters, activeChapter) {
+        if (activeChapter == null) -1 else chapters.indexOfFirst { it.startSec == activeChapter.startSec }
+    }
+    val deltaSec = if (currentSec >= 0f) (dragSec - currentSec).toLong() else 0L
+    val deltaLabel = if (currentSec >= 0f && abs(deltaSec) >= 1L) {
+        val sign = if (deltaSec > 0L) "+" else "-"
+        "$sign${YouTubeRepository.formatDuration(abs(deltaSec))}"
+    } else ""
 
     var frameBitmap by remember(storyboardLevel) { mutableStateOf<ImageBitmap?>(null) }
     val bucketSec = remember(dragSec, storyboardLevel) {
@@ -101,9 +112,13 @@ internal fun ScrubPreviewOverlay(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(12.dp))
                 .background(Color.Black)
-                .border(1.5.dp, Color.White, RoundedCornerShape(10.dp))
+                .border(
+                    1.5.dp,
+                    Brush.verticalGradient(listOf(NothingColors.Red, Color(0x88FFFFFF))),
+                    RoundedCornerShape(12.dp)
+                )
         ) {
             val bmp = frameBitmap
             if (bmp != null) {
@@ -121,13 +136,32 @@ internal fun ScrubPreviewOverlay(
                     modifier = Modifier.fillMaxSize()
                 )
             }
+            if (deltaLabel.isNotBlank()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(4.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xD90A0A0D))
+                        .border(1.dp, NothingColors.Red.copy(alpha = 0.7f), CircleShape)
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                ) {
+                    Text(
+                        text = deltaLabel,
+                        color = Color.White,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 8.5.sp
+                    )
+                }
+            }
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 4.dp)
                     .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xD9000000))
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                    .background(Color(0xDC0A0A0D))
+                    .padding(horizontal = 7.dp, vertical = 2.dp)
             ) {
                 Text(
                     text = YouTubeRepository.formatDuration(dragSec.toLong()),
@@ -140,18 +174,21 @@ internal fun ScrubPreviewOverlay(
         }
         if (activeChapter != null) {
             Spacer(modifier = Modifier.height(4.dp))
+            val prefix = if (activeChapterIdx >= 0 && chapters.size > 1) "${activeChapterIdx + 1}/${chapters.size} • " else ""
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xCC0A0A0D))
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xDE0E0E14))
+                    .border(1.dp, NothingColors.Red.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 7.dp, vertical = 3.dp)
             ) {
                 Text(
-                    text = activeChapter.title,
+                    text = "$prefix${activeChapter.title}",
                     color = Color.White,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 10.sp,
-                    maxLines = 1,
+                    fontSize = 9.5.sp,
+                    maxLines = 2,
+                    lineHeight = 12.sp,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center
                 )
@@ -260,10 +297,14 @@ internal fun ChaptersSheetOverlay(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    itemsIndexed(chapters) { _, chapter ->
+                    itemsIndexed(chapters) { idx, chapter ->
                         val isCurrent = activeChapter?.startSec == chapter.startSec
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                        val nextStart = chapters.getOrNull(idx + 1)?.startSec
+                        val chapterLenSec = if (nextStart != null && nextStart > chapter.startSec) (nextStart - chapter.startSec) else 0f
+                        val chapterProg = if (isCurrent && chapterLenSec > 1f) {
+                            ((currentSec - chapter.startSec) / chapterLenSec).coerceIn(0f, 1f)
+                        } else 0f
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
@@ -276,38 +317,67 @@ internal fun ChaptersSheetOverlay(
                                 .clickable { onSelectChapter(chapter) }
                                 .padding(horizontal = 12.dp, vertical = 11.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (isCurrent) NothingColors.Red else NothingColors.Surface)
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    text = YouTubeRepository.formatDuration(chapter.startSec.toLong()),
-                                    color = if (isCurrent) Color.White else Color(0xFF3EA6FF),
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp
-                                )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (isCurrent) NothingColors.Red else NothingColors.Surface)
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = YouTubeRepository.formatDuration(chapter.startSec.toLong()),
+                                        color = if (isCurrent) Color.White else Color(0xFF3EA6FF),
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = chapter.title,
+                                        color = NothingColors.White,
+                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                        fontSize = 14.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (chapterLenSec >= 2f) {
+                                        Text(
+                                            text = "Глава ${idx + 1} • ${YouTubeRepository.formatDuration(chapterLenSec.toLong())}",
+                                            color = NothingColors.TextMuted,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 9.5.sp
+                                        )
+                                    }
+                                }
+                                if (isCurrent) {
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayArrow,
+                                        contentDescription = null,
+                                        tint = NothingColors.Red,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text(
-                                text = chapter.title,
-                                color = NothingColors.White,
-                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-                                fontSize = 14.sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (isCurrent) {
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Icon(
-                                    imageVector = Icons.Rounded.PlayArrow,
-                                    contentDescription = null,
-                                    tint = NothingColors.Red,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                            if (isCurrent && chapterProg > 0.01f) {
+                                Spacer(modifier = Modifier.height(7.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(3.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0x33FFFFFF))
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(chapterProg)
+                                            .height(3.dp)
+                                            .clip(CircleShape)
+                                            .background(NothingColors.Red)
+                                    )
+                                }
                             }
                         }
                     }

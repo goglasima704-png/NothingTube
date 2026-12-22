@@ -326,10 +326,11 @@ internal fun VideoLikeDislikePill(
         modifier = Modifier
             .width(androidx.compose.foundation.layout.IntrinsicSize.Max)
             .clip(RoundedCornerShape(20.dp))
-            .background(NothingColors.SurfaceElevated)
+            .background(Color(0x20FFFFFF))
             .border(
                 1.dp,
-                if (videoReaction != 0) NothingColors.Red else NothingColors.Border,
+                if (videoReaction != 0) Brush.verticalGradient(listOf(NothingColors.Red, NothingColors.Red.copy(alpha = 0.45f)))
+                else Brush.verticalGradient(listOf(Color(0x36FFFFFF), Color(0x14FFFFFF))),
                 RoundedCornerShape(20.dp)
             )
     ) {
@@ -2212,6 +2213,16 @@ fun NothingPlayerScreen(
                         }
                     },
                     qualityBadge = if (appCfg.aiEnhanceMode != "off") "$topQualityBadge • MAX" else topQualityBadge,
+                    getBufferedSec = { if (usingExo) (exoPlayer.bufferedPosition.coerceAtLeast(0L) / 1000f) else 0f },
+                    onOpenQuality = {
+                        hudTouchNonce++
+                        settingsSubPage = "quality"
+                        showSettingsSheet = true
+                    },
+                    onOpenWatchParty = {
+                        hudTouchNonce++
+                        showWatchPartySheet = true
+                    },
                     onCollapse = handleCollapse,
                     title = resolvedTitle,
                     channel = resolvedChannel,
@@ -2420,6 +2431,7 @@ fun NothingPlayerScreen(
                         storyboardLevel = storyboardLevel,
                         fallbackThumbnailUrl = initialVideo.thumbnailUrl,
                         chapters = videoChapters,
+                        currentSec = curSec,
                         modifier = Modifier.align(Alignment.BottomStart)
                     )
                 }
@@ -2819,10 +2831,28 @@ fun NothingPlayerScreen(
             )
         )
 
-        // Постоянная нижняя панель навигации в портретном режиме (не пропадает при входе в видео)
+        // Постоянная нижняя панель навигации в портретном режиме с мягким затемнением снизу
         if (!inPip) {
+            val showBottomNavNow = !isFullscreen && !compactMini && !isRoadMode && !showChaptersSheet && !descriptionExpanded && onSelectNavTab != null && !showCommentsSheet && !showSettingsSheet && !showDownloadDialog && !showWatchPartySheet
+            if (showBottomNavNow) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(100.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.Transparent,
+                                    NothingColors.Black.copy(alpha = 0.72f),
+                                    NothingColors.Black.copy(alpha = 0.94f)
+                                )
+                            )
+                        )
+                )
+            }
             androidx.compose.animation.AnimatedVisibility(
-                visible = !isFullscreen && !compactMini && !isRoadMode && !showChaptersSheet && !descriptionExpanded && onSelectNavTab != null && !showCommentsSheet && !showSettingsSheet && !showDownloadDialog && !showWatchPartySheet,
+                visible = showBottomNavNow,
                 enter = slideInVertically(initialOffsetY = { it }, animationSpec = tween(220)) + fadeIn(tween(180)),
                 exit = slideOutVertically(targetOffsetY = { it }, animationSpec = tween(180)) + fadeOut(tween(150)),
                 modifier = Modifier
@@ -3434,6 +3464,9 @@ private fun NothingPlayerHud(
     onOpenComments: () -> Unit = {},
     onShare: () -> Unit = {},
     qualityBadge: String = "HD",
+    getBufferedSec: () -> Float = { 0f },
+    onOpenQuality: () -> Unit = {},
+    onOpenWatchParty: () -> Unit = {},
     onCollapse: () -> Unit = {},
     title: String,
     channel: String,
@@ -3494,6 +3527,16 @@ private fun NothingPlayerHud(
     var showUnlockHint by remember { mutableStateOf(false) }
     val displaySec = if (isDragging) dragSec else currentSec
     val safeMax = durationSec.coerceAtLeast(1f)
+    val currentGetBuffered by rememberUpdatedState(getBufferedSec)
+    var bufferedSec by remember { mutableStateOf(0f) }
+    val wpState by com.nothingtube.app.data.WatchPartyManager.state.collectAsState()
+    LaunchedEffect(visible, isPlaying) {
+        if (!visible) return@LaunchedEffect
+        while (true) {
+            bufferedSec = currentGetBuffered().coerceAtLeast(0f)
+            delay(400L)
+        }
+    }
 
     LaunchedEffect(seekBadge) {
         if (seekBadge != null) {
@@ -3979,19 +4022,32 @@ private fun NothingPlayerHud(
                             .fillMaxWidth()
                             .height(28.dp)
                     ) {
+                        val barHeightDp by animateDpAsState(
+                            targetValue = if (isDragging) 6.dp else 4.dp,
+                            animationSpec = tween(140),
+                            label = "barHeight"
+                        )
                         Canvas(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 10.dp)
-                                .height(4.dp)
+                                .height(barHeightDp)
                         ) {
                             val h = size.height
                             val w = size.width
                             val r = CornerRadius(h / 2f, h / 2f)
                             drawRoundRect(
-                                color = Color(0x55FFFFFF),
+                                color = Color(0x3DFFFFFF),
                                 cornerRadius = r
                             )
+                            val bufW = ((bufferedSec / safeMax).coerceIn(0f, 1f)) * w
+                            if (bufW > 0f) {
+                                drawRoundRect(
+                                    color = Color(0x88FFFFFF),
+                                    size = Size(bufW, h),
+                                    cornerRadius = r
+                                )
+                            }
                             val playedW = ((displaySec / safeMax).coerceIn(0f, 1f)) * w
                             if (playedW > 0f) {
                                 drawRoundRect(
@@ -4078,6 +4134,30 @@ private fun NothingPlayerHud(
                                 letterSpacing = 0.8.sp,
                                 maxLines = 1
                             )
+                            val bufAheadSec = (bufferedSec - currentSec).toInt()
+                            val qPillText = if (isFullscreen && bufAheadSec >= 3) {
+                                "$qualityBadge • +${bufAheadSec}с"
+                            } else {
+                                qualityBadge
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color(0x990A0A0D))
+                                    .border(1.dp, NothingColors.Red.copy(alpha = 0.75f), CircleShape)
+                                    .clickable { onOpenQuality() }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = qPillText,
+                                    color = Color.White,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 8.5.sp,
+                                    maxLines = 1
+                                )
+                            }
                             if (activeChapter != null && hudShowChapter) {
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Row(
@@ -4186,6 +4266,42 @@ private fun NothingPlayerHud(
                                     accentBorder = false,
                                     onClick = onShare
                                 )
+                                if (wpState.isActive) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(Color(0xCC0A0A0D))
+                                            .border(1.dp, Color(0xFF30D158).copy(alpha = 0.85f), CircleShape)
+                                            .clickable(onClick = onOpenWatchParty)
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Groups,
+                                            contentDescription = "Чат комнаты",
+                                            tint = Color(0xFF30D158),
+                                            modifier = Modifier.size((15f * btnSc).dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        val unread = if (wpState.unreadChatCount > 0) " • +${wpState.unreadChatCount}" else ""
+                                        Text(
+                                            text = "ВМЕСТЕ (${wpState.memberCount})$unread",
+                                            color = Color.White,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 9.sp
+                                        )
+                                    }
+                                } else {
+                                    HudCircleButton(
+                                        icon = Icons.Rounded.Groups,
+                                        desc = "Смотреть вместе",
+                                        size = (30f * btnSc).dp,
+                                        iconSize = (15f * btnSc).dp,
+                                        accentBorder = false,
+                                        onClick = onOpenWatchParty
+                                    )
+                                }
                             }
                         }
                     }
@@ -4325,10 +4441,15 @@ internal fun ActionChip(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .clip(CircleShape)
-            .background(if (accent) NothingColors.Red else NothingColors.SurfaceElevated)
-            .border(1.dp, if (accent) NothingColors.Red else NothingColors.Border, CircleShape)
+            .background(if (accent) NothingColors.Red else Color(0x20FFFFFF))
+            .border(
+                1.dp,
+                if (accent) Brush.verticalGradient(listOf(Color(0x55FFFFFF), NothingColors.Red))
+                else Brush.verticalGradient(listOf(Color(0x36FFFFFF), Color(0x14FFFFFF))),
+                CircleShape
+            )
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
         val chipFg = if (accent) Color.White else NothingColors.White
         Icon(

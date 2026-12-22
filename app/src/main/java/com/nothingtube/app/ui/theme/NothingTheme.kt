@@ -1,6 +1,8 @@
 package com.nothingtube.app.ui.theme
 
 import android.app.Activity
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
@@ -20,9 +22,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import com.nothingtube.app.data.AppSettings
+import com.nothingtube.app.ui.player.PlayerAmbientBridge
 
 object NothingColors {
     var isLightTheme by mutableStateOf(false)
+    var accentColor by mutableStateOf(Color(0xFFD71921))
 
     val Black: Color get() = if (isLightTheme) Color(0xFFF5F5F7) else Color(0xFF000000)
     val Surface: Color get() = if (isLightTheme) Color(0xFFFFFFFF) else Color(0xFF0E0E10)
@@ -33,8 +37,8 @@ object NothingColors {
     val TextPrimary: Color get() = if (isLightTheme) Color(0xFF111114) else Color(0xFFFFFFFF)
     val TextSecondary: Color get() = if (isLightTheme) Color(0xFF555562) else Color(0xFF9A9AA6)
     val TextMuted: Color get() = if (isLightTheme) Color(0xFF828290) else Color(0xFF6B6B76)
-    val Red: Color = Color(0xFFD71921)
-    val RedGlow: Color = Color(0x33D71921)
+    val Red: Color get() = accentColor
+    val RedGlow: Color get() = accentColor.copy(alpha = 0.20f)
     val DotGrid: Color get() = if (isLightTheme) Color(0x18111114) else Color(0x22FFFFFF)
 }
 
@@ -72,6 +76,22 @@ val NothingTypography = Typography(
 @Composable
 fun NothingTubeTheme(content: @Composable () -> Unit) {
     val themeMode by AppSettings.themeMode.collectAsState()
+    val accentId by AppSettings.accentColor.collectAsState()
+    val liveAmb by PlayerAmbientBridge.liveAccentColor.collectAsState()
+    val targetAccent = if (accentId == "ambilight") {
+        liveAmb
+    } else {
+        Color(AppSettings.accentColorArgb(accentId))
+    }
+    val animatedAccent by animateColorAsState(
+        targetValue = targetAccent,
+        animationSpec = tween(420),
+        label = "globalAccent"
+    )
+    if (NothingColors.accentColor != animatedAccent) {
+        NothingColors.accentColor = animatedAccent
+    }
+
     val systemDark = isSystemInDarkTheme()
     val useDark = when (themeMode) {
         "dark" -> true
@@ -94,7 +114,7 @@ fun NothingTubeTheme(content: @Composable () -> Unit) {
 
     val scheme = if (useDark) {
         darkColorScheme(
-            primary = NothingColors.Red,
+            primary = animatedAccent,
             onPrimary = Color.White,
             background = Color(0xFF000000),
             onBackground = Color.White,
@@ -106,7 +126,7 @@ fun NothingTubeTheme(content: @Composable () -> Unit) {
         )
     } else {
         lightColorScheme(
-            primary = NothingColors.Red,
+            primary = animatedAccent,
             onPrimary = Color.White,
             background = Color(0xFFF5F5F7),
             onBackground = Color(0xFF111114),

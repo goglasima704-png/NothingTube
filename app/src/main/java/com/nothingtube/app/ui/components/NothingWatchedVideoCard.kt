@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -29,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -63,6 +65,7 @@ fun NothingWatchedVideoCard(
     val compactCards by AppSettings.compactFeedCards.collectAsState()
     val antiClickbaitEnabled by AppSettings.antiClickbaitEnabled.collectAsState()
     val turboScroll by com.nothingtube.app.data.DevModeManager.turboScrollEnabled.collectAsState()
+    val isLight = NothingColors.isLightTheme
 
     var displayTitle = title
     var effectiveThumbUrl = thumbnailUrl
@@ -108,8 +111,15 @@ fun NothingWatchedVideoCard(
             .allowHardware(true)
             .build()
     }
-    val cornerRadius = if (compactCards) 16.dp else 22.dp
+    val cornerRadius = if (compactCards) 18.dp else 24.dp
     val cardShape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val cardFill = if (isLight) NothingColors.Surface else Color(0xE8111116)
+    val cardBorderBrush = remember(isLight) {
+        Brush.verticalGradient(
+            if (isLight) listOf(Color(0xFFD6D6E2), Color(0xFFE8E8F0))
+            else listOf(Color(0x2EFFFFFF), Color(0x0EFFFFFF))
+        )
+    }
     val resolvedQuickUrl = remember(videoUrl, thumbnailUrl) {
         videoUrl?.takeIf { it.isNotBlank() && !it.startsWith("file://") }
             ?: DeArrowManager.extractVideoId(videoUrl, thumbnailUrl)?.let { "https://www.youtube.com/watch?v=$it" }
@@ -118,8 +128,8 @@ fun NothingWatchedVideoCard(
 
     Surface(
         shape = cardShape,
-        color = NothingColors.Surface,
-        border = BorderStroke(1.dp, NothingColors.Border),
+        color = cardFill,
+        border = BorderStroke(1.dp, cardBorderBrush),
         modifier = modifier
             .fillMaxWidth()
             .clip(cardShape)
@@ -139,13 +149,13 @@ fun NothingWatchedVideoCard(
         if (compactCards) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().padding(8.dp)
+                modifier = Modifier.fillMaxWidth().padding(9.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .width(142.dp)
+                        .width(144.dp)
                         .aspectRatio(16f / 9f)
-                        .clip(RoundedCornerShape(11.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(NothingColors.SurfaceElevated)
                 ) {
                     if (thumbRequest != null) {
@@ -161,13 +171,21 @@ fun NothingWatchedVideoCard(
                             modifier = Modifier.fillMaxSize()
                         )
                     }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(28.dp)
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x88000000))))
+                    )
                     if (duration.isNotBlank()) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .padding(end = 5.dp, bottom = if (hasProgress) 7.dp else 5.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (isLive) NothingColors.Red else Color(0xD90A0A0D))
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(if (isLive) NothingColors.Red else Color(0xCC0A0A0E))
+                                .border(1.dp, if (isLive) NothingColors.Red else Color(0x33FFFFFF), RoundedCornerShape(7.dp))
                                 .padding(horizontal = 5.dp, vertical = 2.dp)
                         ) {
                             Text(
@@ -185,12 +203,13 @@ fun NothingWatchedVideoCard(
                                 .align(Alignment.BottomStart)
                                 .fillMaxWidth()
                                 .height(3.dp)
-                                .background(Color(0x66FFFFFF))
+                                .background(Color(0x55FFFFFF))
                         ) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxHeight()
                                     .fillMaxWidth(clampedProgress)
+                                    .clip(CircleShape)
                                     .background(NothingColors.Red)
                             )
                         }
@@ -258,16 +277,23 @@ fun NothingWatchedVideoCard(
                             modifier = Modifier.fillMaxSize()
                         )
                     }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x96000000))))
+                    )
                     if (duration.isNotBlank()) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .padding(end = 10.dp, bottom = if (hasProgress) 12.dp else 10.dp)
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(if (isLive) NothingColors.Red else Color(0xD90A0A0D))
+                                .background(if (isLive) NothingColors.Red else Color(0xCC0A0A0F))
                                 .border(
                                     1.dp,
-                                    if (isLive) NothingColors.Red else Color(0x44FFFFFF),
+                                    if (isLive) NothingColors.Red else Color(0x3DFFFFFF),
                                     RoundedCornerShape(8.dp)
                                 )
                                 .padding(horizontal = 7.dp, vertical = 3.dp)
@@ -287,13 +313,14 @@ fun NothingWatchedVideoCard(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
                                 .fillMaxWidth()
-                                .height(4.dp)
-                                .background(Color(0x66FFFFFF))
+                                .height(3.5.dp)
+                                .background(Color(0x55FFFFFF))
                         ) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxHeight()
                                     .fillMaxWidth(clampedProgress)
+                                    .clip(CircleShape)
                                     .background(NothingColors.Red)
                             )
                         }
@@ -306,20 +333,26 @@ fun NothingWatchedVideoCard(
                         .fillMaxWidth()
                         .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
-                    YouTubeAvatar(
-                        name = channel,
-                        avatarUrl = avatarUrl,
-                        size = 34.dp,
-                        fontSize = 14.sp
-                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .border(1.dp, if (isLight) Color(0x22000000) else Color(0x30FFFFFF), CircleShape)
+                    ) {
+                        YouTubeAvatar(
+                            name = channel,
+                            avatarUrl = avatarUrl,
+                            size = 36.dp,
+                            fontSize = 14.sp
+                        )
+                    }
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = displayTitle,
                             color = NothingColors.White,
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp,
-                            lineHeight = 19.sp,
+                            fontSize = 14.5.sp,
+                            lineHeight = 19.5.sp,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
