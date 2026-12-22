@@ -36,6 +36,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +63,23 @@ import com.nothingtube.app.data.NothingHaptics
 import com.nothingtube.app.ui.theme.NothingColors
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+@Composable
+fun rememberLiquidGlassAccentColor(): Color {
+    val accentId by com.nothingtube.app.data.AppSettings.accentColor.collectAsState()
+    val liveAmb by com.nothingtube.app.ui.player.PlayerAmbientBridge.liveAccentColor.collectAsState()
+    val target = if (accentId == "ambilight") {
+        liveAmb
+    } else {
+        Color(com.nothingtube.app.data.AppSettings.accentColorArgb(accentId))
+    }
+    val animated by animateColorAsState(
+        targetValue = target,
+        animationSpec = tween(360),
+        label = "lgAccent"
+    )
+    return animated
+}
 
 fun buildOrderedNavItems(
     order: List<String>,
@@ -92,6 +110,7 @@ fun CustomMainNavBar(
 ) {
     val items = remember(tabOrder, hiddenTabs) { buildOrderedNavItems(tabOrder, hiddenTabs) }
     val isLight = NothingColors.isLightTheme
+    val accentColor = rememberLiquidGlassAccentColor()
     when (style) {
         "dock" -> {
             val bg = if (isLight) Color(0xF7FFFFFF) else Color(0xF2101015)
@@ -113,12 +132,12 @@ fun CustomMainNavBar(
                     items.forEach { (id, label, icon) ->
                         val selected = id == activeTab
                         val pillBg by animateColorAsState(
-                            targetValue = if (selected) NothingColors.Red.copy(alpha = if (isLight) 0.12f else 0.18f) else Color.Transparent,
+                            targetValue = if (selected) accentColor.copy(alpha = if (isLight) 0.14f else 0.22f) else Color.Transparent,
                             animationSpec = tween(240),
                             label = "dockBg"
                         )
                         val iconTint by animateColorAsState(
-                            targetValue = if (selected) NothingColors.Red else NothingColors.TextSecondary,
+                            targetValue = if (selected) accentColor else NothingColors.TextSecondary,
                             animationSpec = tween(220),
                             label = "dockTint"
                         )
@@ -205,7 +224,7 @@ fun CustomMainNavBar(
                                     modifier = Modifier
                                         .size(5.dp)
                                         .clip(CircleShape)
-                                        .background(NothingColors.Red)
+                                        .background(accentColor)
                                 )
                                 Spacer(modifier = Modifier.width(5.dp))
                                 Text(
@@ -245,6 +264,7 @@ fun LiquidGlassFloatingNavBar(
     val currentItems by rememberUpdatedState(items)
     val currentActiveTab by rememberUpdatedState(activeTab)
     val isLight = NothingColors.isLightTheme
+    val accentColor = rememberLiquidGlassAccentColor()
     val count = items.size.coerceAtLeast(1)
     val selectedIdx = items.indexOfFirst { it.first == activeTab }.coerceAtLeast(0)
 
@@ -281,10 +301,10 @@ fun LiquidGlassFloatingNavBar(
     )
 
     val barBg = if (isLight) Color(0xF5FFFFFF) else Color(0xEB111116)
-    val barBorder = if (isLight) Color(0xFFD5D5DF) else Color(0xFF2B2B34)
-    val glassFillTop = if (isLight) Color(0xFFFFFFFF) else Color(0x45FFFFFF)
-    val glassFillBottom = if (isLight) Color(0xFFE5E6EE) else Color(0x1EFFFFFF)
-    val glassRim = if (isLight) Color(0xFFBFC0CE) else Color(0x66FFFFFF)
+    val barBorder = if (isLight) accentColor.copy(alpha = 0.28f) else accentColor.copy(alpha = 0.34f)
+    val glassFillTop = if (isLight) Color(0xFFFFFFFF) else accentColor.copy(alpha = 0.28f)
+    val glassFillBottom = if (isLight) accentColor.copy(alpha = 0.14f) else Color(0x22FFFFFF)
+    val glassRim = if (isLight) accentColor.copy(alpha = 0.45f) else accentColor.copy(alpha = 0.65f)
     val barWidthDp = (count * 63).coerceIn(176, 320).dp
 
     Surface(
@@ -388,7 +408,7 @@ fun LiquidGlassFloatingNavBar(
                         .background(
                             Brush.verticalGradient(listOf(glassFillTop, glassFillBottom))
                         )
-                        .border(1.dp, if (isHoldingDrag) NothingColors.Red.copy(alpha = 0.65f) else glassRim, CircleShape)
+                        .border(1.dp, if (isHoldingDrag) accentColor else glassRim, CircleShape)
                 )
             }
 
@@ -429,7 +449,7 @@ fun LiquidGlassFloatingNavBar(
                                     modifier = Modifier
                                         .size(4.5.dp)
                                         .clip(CircleShape)
-                                        .background(NothingColors.Red)
+                                        .background(accentColor)
                                 )
                             }
                         }

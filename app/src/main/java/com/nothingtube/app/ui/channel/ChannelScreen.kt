@@ -792,6 +792,7 @@ fun ChannelScreen(
                                 avatarUrl = video.avatarUrl,
                                 isLive = video.isLive,
                                 watchProgress = progressMap[key] ?: 0f,
+                                videoUrl = video.url,
                                 onClick = { onSelectVideo(video) }
                             )
                         }

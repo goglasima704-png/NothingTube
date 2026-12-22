@@ -81,6 +81,7 @@ object AppSettings {
     private const val KEY_DEFAULT_ZOOM_FILL = "player_default_zoom_fill"
     private const val KEY_TARGET_FPS = "display_target_fps"
     private const val KEY_SAFE_DTAP_ZONE = "gest_safe_dtap_zone"
+    private const val KEY_ACCENT_COLOR = "ui_accent_color"
 
     val defaultNavTabOrder = listOf("feed", "shorts", "downloads", "profile", "system")
     val defaultSbCategories = setOf("sponsor", "selfpromo")
@@ -299,6 +300,9 @@ object AppSettings {
     private val _safeDoubleTapZone = MutableStateFlow(true)
     val safeDoubleTapZone: StateFlow<Boolean> = _safeDoubleTapZone.asStateFlow()
 
+    private val _accentColor = MutableStateFlow("red")
+    val accentColor: StateFlow<String> = _accentColor.asStateFlow()
+
     fun init(context: Context) {
         if (prefs == null) {
             val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -407,7 +411,33 @@ object AppSettings {
             val savedFps = sp.getInt(KEY_TARGET_FPS, 120)
             _targetFps.value = if (savedFps == 0 || savedFps in 30..144) savedFps else 120
             _safeDoubleTapZone.value = sp.getBoolean(KEY_SAFE_DTAP_ZONE, true)
+            val savedAccent = sp.getString(KEY_ACCENT_COLOR, "red") ?: "red"
+            _accentColor.value = if (savedAccent in listOf("red", "emerald", "ice", "violet", "amber", "ambilight")) savedAccent else "red"
         }
+    }
+
+    fun setAccentColor(id: String) {
+        val safe = if (id in listOf("red", "emerald", "ice", "violet", "amber", "ambilight")) id else "red"
+        _accentColor.value = safe
+        prefs?.edit()?.putString(KEY_ACCENT_COLOR, safe)?.apply()
+        NetworkClient.log("Цвет акцента Liquid Glass: ${accentColorLabel(safe)}")
+    }
+
+    fun accentColorLabel(id: String): String = when (id) {
+        "emerald" -> "Cyber Green"
+        "ice" -> "Ice Blue"
+        "violet" -> "Neon Violet"
+        "amber" -> "Solar Amber"
+        "ambilight" -> "Авто-Ambilight"
+        else -> "Nothing Red"
+    }
+
+    fun accentColorArgb(id: String): Long = when (id) {
+        "emerald" -> 0xFF30D158L
+        "ice" -> 0xFF38BDF8L
+        "violet" -> 0xFFA855F7L
+        "amber" -> 0xFFFFB300L
+        else -> 0xFFD71921L
     }
 
     private fun parseNavOrder(csv: String?): List<String> {
@@ -803,6 +833,7 @@ object AppSettings {
         setPlayerShowSpeed(true)
         setPlayerShowSubtitles(true)
         setPlayerShowNightAudio(true)
+        setAccentColor("red")
     }
 
     fun hapticProfileLabel(profile: String): String = when (profile) {
@@ -914,6 +945,7 @@ object AppSettings {
             put(KEY_DEFAULT_ZOOM_FILL, _defaultZoomFill.value)
             put(KEY_TARGET_FPS, _targetFps.value)
             put(KEY_SAFE_DTAP_ZONE, _safeDoubleTapZone.value)
+            put(KEY_ACCENT_COLOR, _accentColor.value)
         }
         val root = JSONObject().apply {
             put("app", "NothingTube")
@@ -1026,6 +1058,7 @@ object AppSettings {
             if (s.has(KEY_DEFAULT_ZOOM_FILL)) { setDefaultZoomFill(s.optBoolean(KEY_DEFAULT_ZOOM_FILL, false)); count++ }
             if (s.has(KEY_TARGET_FPS)) { setTargetFps(s.optInt(KEY_TARGET_FPS, 120)); count++ }
             if (s.has(KEY_SAFE_DTAP_ZONE)) { setSafeDoubleTapZone(s.optBoolean(KEY_SAFE_DTAP_ZONE, true)); count++ }
+            if (s.has(KEY_ACCENT_COLOR)) { setAccentColor(s.optString(KEY_ACCENT_COLOR, "red")); count++ }
 
             if (includeLibrary) {
                 val lib = root.optJSONObject("library")

@@ -72,6 +72,8 @@ fun UiCustomizerDialog(
     val hiddenNavTabs by AppSettings.hiddenNavTabs.collectAsState()
     val navBarPosition by AppSettings.navBarPosition.collectAsState()
     val navBarStyle by AppSettings.navBarStyle.collectAsState()
+    val accentColorId by AppSettings.accentColor.collectAsState()
+    val liveGlassAccent = rememberLiquidGlassAccentColor()
     val miniPlayerCorner by AppSettings.miniPlayerCorner.collectAsState()
     val compactFeedCards by AppSettings.compactFeedCards.collectAsState()
     val startupAnim by AppSettings.startupAnimationEnabled.collectAsState()
@@ -100,6 +102,7 @@ fun UiCustomizerDialog(
     val blocks = remember {
         listOf(
             "navbar" to "Навигация",
+            "accent" to "Цвет стекла",
             "player" to "Плеер ⚙",
             "quick_bar" to "Панель",
             "categories" to "Категории",
@@ -646,6 +649,90 @@ fun UiCustomizerDialog(
                             .padding(12.dp)
                     ) {
                         when (selectedBlock) {
+                            "accent" -> {
+                                Text(
+                                    text = "ЦВЕТ АКЦЕНТА LIQUID GLASS",
+                                    color = NothingColors.TextSecondary,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp
+                                )
+                                Text(
+                                    text = "Окрашивает стеклянную панель навигации, грани карточек плеера и быстрое меню",
+                                    color = NothingColors.TextMuted,
+                                    fontSize = 11.sp
+                                )
+                                val swatches = remember {
+                                    listOf(
+                                        Triple("red", "Red", Color(0xFFD71921)),
+                                        Triple("emerald", "Green", Color(0xFF30D158)),
+                                        Triple("ice", "Ice", Color(0xFF38BDF8)),
+                                        Triple("violet", "Violet", Color(0xFFA855F7)),
+                                        Triple("amber", "Amber", Color(0xFFFFB300)),
+                                        Triple("ambilight", "Авто", Color(0xFFE0E0EA))
+                                    )
+                                }
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    swatches.forEach { (id, shortLabel, swatchColor) ->
+                                        val sel = accentColorId == id
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(if (sel) liveGlassAccent.copy(alpha = 0.18f) else NothingColors.Surface)
+                                                .border(
+                                                    if (sel) 1.5.dp else 1.dp,
+                                                    if (sel) liveGlassAccent else NothingColors.Border,
+                                                    RoundedCornerShape(12.dp)
+                                                )
+                                                .clickable {
+                                                    com.nothingtube.app.data.NothingHaptics.tick()
+                                                    AppSettings.setAccentColor(id)
+                                                }
+                                                .padding(vertical = 8.dp, horizontal = 2.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(20.dp)
+                                                    .clip(CircleShape)
+                                                    .background(if (id == "ambilight") liveGlassAccent else swatchColor)
+                                                    .border(1.5.dp, Color.White.copy(alpha = 0.7f), CircleShape)
+                                            )
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text(
+                                                text = shortLabel,
+                                                color = if (sel) NothingColors.White else NothingColors.TextSecondary,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 8.5.sp,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(liveGlassAccent.copy(alpha = 0.18f))
+                                        .border(1.dp, liveGlassAccent.copy(alpha = 0.75f), RoundedCornerShape(14.dp))
+                                        .padding(vertical = 9.dp)
+                                ) {
+                                    Text(
+                                        text = "АКТИВЕН: ${AppSettings.accentColorLabel(accentColorId).uppercase()}",
+                                        color = NothingColors.White,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.sp,
+                                        letterSpacing = 1.sp
+                                    )
+                                }
+                            }
                             "player" -> {
                                 Text(
                                     text = "КНОПКИ В МЕНЮ ⚙ ВНУТРИ ВИДЕО",

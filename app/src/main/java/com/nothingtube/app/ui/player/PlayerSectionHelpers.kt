@@ -289,6 +289,7 @@ internal fun PlayerPortraitFeedSection(
     val watchLaterList by UserLibraryManager.watchLater.collectAsState()
     val watchPartyState by WatchPartyManager.state.collectAsState()
     val votState by com.nothingtube.app.data.YandexVotManager.state.collectAsState()
+    val glassAccent = com.nothingtube.app.ui.components.rememberLiquidGlassAccentColor()
     val progressMap = remember(watchHistory) { WatchHistoryManager.buildProgressMap(watchHistory) }
 
     val firstPrefetchUrl = data.relatedItems.getOrNull(0)?.url
@@ -347,7 +348,7 @@ internal fun PlayerPortraitFeedSection(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(22.dp))
                     .background(GlassCardFill)
-                    .border(1.dp, GlassBorderBrush, RoundedCornerShape(22.dp))
+                    .border(1.dp, Brush.verticalGradient(listOf(glassAccent.copy(alpha = 0.48f), Color(0x16FFFFFF))), RoundedCornerShape(22.dp))
                     .padding(14.dp)
             ) {
                 Column(
@@ -785,7 +786,7 @@ internal fun PlayerPortraitFeedSection(
                         modifier = Modifier
                             .size(6.dp)
                             .clip(CircleShape)
-                            .background(NothingColors.Red)
+                            .background(glassAccent)
                     )
                     Text(
                         text = "ДАЛЕЕ",

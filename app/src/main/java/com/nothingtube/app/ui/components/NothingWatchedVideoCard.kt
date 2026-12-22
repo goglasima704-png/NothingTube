@@ -1,9 +1,10 @@
 package com.nothingtube.app.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -43,6 +44,7 @@ import com.nothingtube.app.data.DeArrowManager
 import com.nothingtube.app.data.NothingHaptics
 import com.nothingtube.app.ui.theme.NothingColors
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun NothingWatchedVideoCard(
     title: String,
@@ -108,6 +110,11 @@ fun NothingWatchedVideoCard(
     }
     val cornerRadius = if (compactCards) 16.dp else 22.dp
     val cardShape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val resolvedQuickUrl = remember(videoUrl, thumbnailUrl) {
+        videoUrl?.takeIf { it.isNotBlank() && !it.startsWith("file://") }
+            ?: DeArrowManager.extractVideoId(videoUrl, thumbnailUrl)?.let { "https://www.youtube.com/watch?v=$it" }
+    }
+    var showQuickMenu by remember(resolvedQuickUrl) { mutableStateOf(false) }
 
     Surface(
         shape = cardShape,
@@ -116,10 +123,18 @@ fun NothingWatchedVideoCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(cardShape)
-            .clickable {
-                NothingHaptics.tap()
-                onClick()
-            }
+            .combinedClickable(
+                onClick = {
+                    NothingHaptics.tap()
+                    onClick()
+                },
+                onLongClick = {
+                    if (resolvedQuickUrl != null) {
+                        NothingHaptics.confirm()
+                        showQuickMenu = true
+                    }
+                }
+            )
     ) {
         if (compactCards) {
             Row(
@@ -321,5 +336,22 @@ fun NothingWatchedVideoCard(
                 }
             }
         }
+    }
+    if (showQuickMenu && resolvedQuickUrl != null) {
+        VideoCardQuickActionDialog(
+            video = com.nothingtube.app.data.VideoCardItem(
+                id = resolvedQuickUrl,
+                url = resolvedQuickUrl,
+                title = title,
+                channel = channel,
+                avatarUrl = avatarUrl,
+                thumbnailUrl = thumbnailUrl,
+                durationText = duration,
+                metaText = meta,
+                isLive = isLive
+            ),
+            onOpenVideo = onClick,
+            onDismiss = { showQuickMenu = false }
+        )
     }
 }

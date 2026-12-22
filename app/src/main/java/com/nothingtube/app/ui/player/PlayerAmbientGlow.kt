@@ -43,6 +43,13 @@ internal object PlayerAmbientBridge {
     @Volatile
     private var exoSurfaceRef: WeakReference<View>? = null
 
+    private val _liveAccentColor = kotlinx.coroutines.flow.MutableStateFlow(Color(0xFFD71921))
+    val liveAccentColor: kotlinx.coroutines.flow.StateFlow<Color> = _liveAccentColor
+
+    fun updateLiveAccent(color: Color) {
+        _liveAccentColor.value = color
+    }
+
     private val copyThread: HandlerThread by lazy {
         HandlerThread("AmbientPixelCopy", android.os.Process.THREAD_PRIORITY_BACKGROUND).apply {
             isDaemon = true
@@ -115,6 +122,7 @@ internal fun PlayerAmbientGlowBackdrop(
         }
         if (extracted != null) {
             palette = extracted
+            PlayerAmbientBridge.updateLiveAccent(extracted.center)
         }
     }
 
@@ -135,6 +143,7 @@ internal fun PlayerAmbientGlowBackdrop(
                 }
                 if (next != null) {
                     palette = next
+                    PlayerAmbientBridge.updateLiveAccent(next.center)
                 }
             }
             delay(480L)
