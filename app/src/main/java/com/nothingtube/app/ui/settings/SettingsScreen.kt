@@ -1,11 +1,19 @@
 package com.nothingtube.app.ui.settings
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -16,6 +24,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,14 +41,24 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.PlayCircleOutline
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
-import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -56,21 +75,36 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.platform.LocalContext
+import coil.compose.AsyncImage
 import com.nothingtube.app.data.AppSettings
 import com.nothingtube.app.data.AppUpdater
 import com.nothingtube.app.data.DisplayRefreshManager
 import com.nothingtube.app.data.NetworkClient
 import com.nothingtube.app.data.NothingDpiProxy
 import com.nothingtube.app.data.NothingHaptics
+import com.nothingtube.app.data.SponsorBlockApi
+import com.nothingtube.app.data.YouTubeRepository
+import com.nothingtube.app.ui.components.FullColorPalettePicker
+import com.nothingtube.app.ui.components.NothingImageLoader
 import com.nothingtube.app.ui.components.NothingPillTag
-import com.nothingtube.app.ui.components.staggeredEntrance
+import com.nothingtube.app.ui.components.SmoothSegmentedControl
+import com.nothingtube.app.ui.components.bounceClickable
+import com.nothingtube.app.ui.components.rememberLiquidGlassAccentColor
+import com.nothingtube.app.ui.components.saveDownscaledWallpaper
 import com.nothingtube.app.ui.theme.NothingColors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun SettingsScreen(
@@ -88,694 +122,621 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var section by remember { mutableStateOf("home") }
-    val updaterState by AppUpdater.state.collectAsState()
+    val liteMode by AppSettings.liteModeEnabled.collectAsState()
+    val liveAccent = rememberLiquidGlassAccentColor()
 
-    val themeMode by AppSettings.themeMode.collectAsState()
-    val targetFps by AppSettings.targetFps.collectAsState()
-    val maxSupportedHz by DisplayRefreshManager.maxSupportedHz.collectAsState()
-    val availableFpsTargets by DisplayRefreshManager.availableTargets.collectAsState()
-    val hapticProfile by AppSettings.hapticProfile.collectAsState()
-    val startupAnim by AppSettings.startupAnimationEnabled.collectAsState()
-    val tabAnim by AppSettings.tabTransitionsEnabled.collectAsState()
-    val wifiQualityHeight by AppSettings.wifiQualityHeight.collectAsState()
-    val mobileQualityHeight by AppSettings.mobileQualityHeight.collectAsState()
-    val aiEnhanceMode by AppSettings.aiEnhanceMode.collectAsState()
-    val subtitleSizeSp by AppSettings.subtitleSizeSp.collectAsState()
-    val subtitleAlign by AppSettings.subtitleAlign.collectAsState()
-    val nightAudioEnabled by AppSettings.nightAudioEnabled.collectAsState()
-    val miniPlayerEnabled by AppSettings.miniPlayerEnabled.collectAsState()
-    val pipEnabled by AppSettings.pipEnabled.collectAsState()
-    val swipeGesturesEnabled by AppSettings.swipeGesturesEnabled.collectAsState()
-    val brightnessOnLeft by AppSettings.brightnessOnLeft.collectAsState()
-    val brightnessZonePercent by AppSettings.brightnessZonePercent.collectAsState()
-    val volumeZonePercent by AppSettings.volumeZonePercent.collectAsState()
-    val gestureHudScale by AppSettings.gestureHudScale.collectAsState()
-    val autoSkipAds by AppSettings.autoSkipAds.collectAsState()
-    val sbEnabled by AppSettings.sbEnabled.collectAsState()
-    val sbCategories by AppSettings.sbCategories.collectAsState()
-    val antiClickbaitEnabled by AppSettings.antiClickbaitEnabled.collectAsState()
-    val antiClickbaitTitles by AppSettings.antiClickbaitTitles.collectAsState()
-    val antiClickbaitThumbs by AppSettings.antiClickbaitThumbs.collectAsState()
-    val antiClickbaitApi by AppSettings.antiClickbaitDeArrowApi.collectAsState()
-    val dpiBypassMode by AppSettings.dpiBypassMode.collectAsState()
-    val dpiAutoVpn by AppSettings.dpiAutoVpn.collectAsState()
-    val vpnActive by NothingDpiProxy.isVpnActive.collectAsState()
-
-    var diagResults by remember { mutableStateOf<List<String>>(emptyList()) }
+    var page by remember { mutableStateOf("main") }
+    var statusNote by remember { mutableStateOf<String?>(null) }
+    var confirmLogout by remember { mutableStateOf(false) }
     var diagRunning by remember { mutableStateOf(false) }
-    var logLines by remember { mutableStateOf(NetworkClient.getLogs()) }
+    var diagLines by remember { mutableStateOf<List<String>>(emptyList()) }
+    var cacheMb by remember { mutableStateOf(NothingImageLoader.getDiskCacheSizeBytes(context) / (1024.0 * 1024.0)) }
 
-    BackHandler(enabled = section != "home") {
-        section = "home"
+    BackHandler(enabled = page != "main") {
+        NothingHaptics.tick()
+        page = "main"
+        confirmLogout = false
+    }
+
+    val pickWallpaper = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) { saveDownscaledWallpaper(context, uri) }
+            if (saved != null) {
+                AppSettings.setWallpaperPath(saved.absolutePath)
+                NothingHaptics.confirm()
+                statusNote = "Обои установлены"
+            } else {
+                statusNote = "Не удалось открыть изображение"
+            }
+        }
     }
 
     AnimatedContent(
-        targetState = section,
+        targetState = page,
         transitionSpec = {
-            val glide = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
-            val forward = targetState != "home"
-            if (forward) {
-                (slideInHorizontally(tween(240, easing = glide)) { it / 5 } + fadeIn(tween(180)))
-                    .togetherWith(slideOutHorizontally(tween(180, easing = glide)) { -it / 7 } + fadeOut(tween(140)))
+            if (liteMode) {
+                EnterTransition.None togetherWith ExitTransition.None
             } else {
-                (slideInHorizontally(tween(240, easing = glide)) { -it / 5 } + fadeIn(tween(180)))
-                    .togetherWith(slideOutHorizontally(tween(180, easing = glide)) { it / 7 } + fadeOut(tween(140)))
+                val glide = CubicBezierEasing(0.18f, 1f, 0.3f, 1f)
+                val forward = initialState == "main" && targetState != "main"
+                if (forward) {
+                    (slideInHorizontally(tween(240, easing = glide)) { it / 4 } + fadeIn(tween(180)))
+                        .togetherWith(slideOutHorizontally(tween(200, easing = glide)) { -it / 8 } + fadeOut(tween(140)))
+                } else {
+                    (slideInHorizontally(tween(240, easing = glide)) { -it / 4 } + fadeIn(tween(180)))
+                        .togetherWith(slideOutHorizontally(tween(200, easing = glide)) { it / 8 } + fadeOut(tween(140)))
+                }
             }
         },
-        label = "settingsSectionTransition",
+        label = "settingsNav",
         modifier = Modifier.fillMaxSize()
-    ) { currentSection ->
-        if (currentSection == "home") {
-            LazyColumn(
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 108.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxSize()
+    ) { currentPage ->
+        when (currentPage) {
+            "main" -> SettingsMainPage(
+                appVersion = appVersion,
+                isLoggedIn = isLoggedIn,
+                liveAccent = liveAccent,
+                confirmLogout = confirmLogout,
+                onOpenPage = { page = it },
+                onOpenDpiDialog = onOpenDpiDialog,
+                onOpenBackupDialog = onOpenBackupDialog,
+                onAccountClick = {
+                    if (!isLoggedIn) {
+                        onOpenLogin()
+                    } else if (!confirmLogout) {
+                        confirmLogout = true
+                    } else {
+                        confirmLogout = false
+                        onLogout()
+                    }
+                },
+                onUpdateClick = {
+                    val st = AppUpdater.state.value
+                    if (st.availableRelease != null) {
+                        AppUpdater.openUpdateDialog()
+                    } else {
+                        AppUpdater.checkForUpdates(context, manual = true)
+                    }
+                }
+            )
+
+            "appearance" -> SettingsSubPageScaffold(
+                title = "Цвета, тема и обои",
+                onBack = { page = "main" }
             ) {
+                val themeMode by AppSettings.themeMode.collectAsState()
+                val accentId by AppSettings.accentColor.collectAsState()
+                val customArgb by AppSettings.customAccentArgb.collectAsState()
+                val topGlow by AppSettings.topGlowEnabled.collectAsState()
+                val wallpaperPath by AppSettings.wallpaperPath.collectAsState()
+                val wallpaperDim by AppSettings.wallpaperDim.collectAsState()
+                val activeArgb = if (accentId == "custom") customArgb else AppSettings.accentColorArgb(accentId)
+                val hasWall = wallpaperPath.isNotBlank() && File(wallpaperPath).exists()
+
                 item {
-                    Text(
-                        text = "НАСТРОЙКИ // v$appVersion",
-                        color = NothingColors.TextSecondary,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp,
-                        letterSpacing = 1.6.sp,
-                        modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)
-                    )
-                }
-                item {
-                    SettingsHubCard(
-                        icon = Icons.Rounded.Palette,
-                        accent = Color(0xFF3EA6FF),
-                        title = "Внешний вид и интерфейс",
-                        subtitle = "Частота кадров (${AppSettings.fpsLabel(DisplayRefreshManager.effectiveTarget(targetFps))}), тема, конструктор и анимации",
-                        badge = if (targetFps <= 0) "АВТО" else "${DisplayRefreshManager.effectiveTarget(targetFps)} ГЦ",
-                        orderIndex = 0,
-                        animEnabled = startupAnim,
-                        onClick = {
-                            NothingHaptics.tick()
-                            section = "appearance"
+                    CleanSectionHeader("Акцентный цвет")
+                    CleanGroupedCard {
+                        Box(modifier = Modifier.padding(14.dp)) {
+                            FullColorPalettePicker(
+                                selectedAccentId = accentId,
+                                currentArgb = activeArgb,
+                                liveColor = liveAccent,
+                                onPickCustomArgb = { AppSettings.setCustomAccentArgb(it) },
+                                onSelectPreset = { AppSettings.setAccentColor(it) }
+                            )
                         }
-                    )
+                    }
                 }
+
                 item {
-                    SettingsHubCard(
-                        icon = Icons.Rounded.HighQuality,
-                        accent = NothingColors.Red,
-                        title = "Видео и субтитры",
-                        subtitle = "Качество для Wi-Fi и 4G, улучшение видео, шрифт субтитров",
-                        badge = "${AppSettings.qualityHeightLabel(wifiQualityHeight)} / ${AppSettings.qualityHeightLabel(mobileQualityHeight)}",
-                        orderIndex = 1,
-                        animEnabled = startupAnim,
-                        onClick = {
-                            NothingHaptics.tick()
-                            section = "video"
+                    CleanSectionHeader("Тема")
+                    CleanGroupedCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(14.dp)) {
+                            SmoothSegmentedControl(
+                                options = listOf("system" to "Системная", "dark" to "Тёмная", "light" to "Светлая"),
+                                selectedId = themeMode,
+                                onSelect = { AppSettings.setThemeMode(it) }
+                            )
                         }
-                    )
-                }
-                item {
-                    SettingsHubCard(
-                        icon = Icons.Rounded.PlayCircleOutline,
-                        accent = Color(0xFFFF9F0A),
-                        title = "Плеер и управление",
-                        subtitle = "Ночной звук, мини-плеер, PiP и жесты яркости/громкости",
-                        badge = if (pipEnabled) "PiP ВКЛ" else "PiP ВЫКЛ",
-                        orderIndex = 2,
-                        animEnabled = startupAnim,
-                        onClick = {
-                            NothingHaptics.tick()
-                            section = "player"
-                        }
-                    )
-                }
-                item {
-                    SettingsHubCard(
-                        icon = Icons.Rounded.Shield,
-                        accent = Color(0xFF30D158),
-                        title = "Антиреклама и антикликбейт",
-                        subtitle = "SponsorBlock, пропуск интеграций и очистка обложек/заголовков",
-                        badge = if (sbEnabled) "SB: ${sbCategories.size}" else "Выкл",
-                        orderIndex = 3,
-                        animEnabled = startupAnim,
-                        onClick = {
-                            NothingHaptics.tick()
-                            section = "filters"
-                        }
-                    )
-                }
-                item {
-                    SettingsHubCard(
-                        icon = Icons.Rounded.Public,
-                        accent = Color(0xFF30D158),
-                        title = "Сеть и обход DPI",
-                        subtitle = NothingDpiProxy.statusSummary(dpiBypassMode),
-                        badge = if (dpiAutoVpn && vpnActive) "VPN" else AppSettings.dpiModeLabel(dpiBypassMode),
-                        orderIndex = 4,
-                        animEnabled = startupAnim,
-                        onClick = {
-                            NothingHaptics.tick()
-                            onOpenDpiDialog()
-                        }
-                    )
-                }
-                item {
-                    SettingsHubCard(
-                        icon = Icons.Rounded.Backup,
-                        accent = NothingColors.TextSecondary,
-                        title = "Аккаунт, обновления и система",
-                        subtitle = if (updaterState.availableRelease != null) {
-                            "Доступно обновление ${updaterState.availableRelease!!.tagName} • Бэкап и диагностика"
-                        } else if (isLoggedIn) {
-                            "Google подключён • Обновления, бэкап и диагностика"
-                        } else {
-                            "Вход в Google • Обновления, бэкап и диагностика"
-                        },
-                        badge = updaterState.availableRelease?.tagName?.uppercase() ?: if (isLoggedIn) "GOOGLE" else "ГОСТЬ",
-                        orderIndex = 5,
-                        animEnabled = startupAnim,
-                        onClick = {
-                            NothingHaptics.tick()
-                            logLines = NetworkClient.getLogs()
-                            section = "system"
-                        }
-                    )
-                }
-            }
-        } else {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(NothingColors.SurfaceElevated)
-                            .border(1.dp, NothingColors.Border, CircleShape)
-                            .clickable {
-                                NothingHaptics.tick()
-                                section = "home"
-                            }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ArrowBack,
-                            contentDescription = "Назад",
-                            tint = NothingColors.White,
-                            modifier = Modifier.size(18.dp)
+                        CleanDivider()
+                        CleanSwitchRow(
+                            title = "Мягкое свечение сверху",
+                            subtitle = "Небольшой цветовой градиент в шапке ленты",
+                            checked = topGlow,
+                            onCheckedChange = { AppSettings.setTopGlowEnabled(it) }
                         )
                     }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Text(
-                        text = when (currentSection) {
-                            "appearance" -> "ВНЕШНИЙ ВИД"
-                            "video" -> "ВИДЕО И СУБТИТРЫ"
-                            "player" -> "ПЛЕЕР И УПРАВЛЕНИЕ"
-                            "filters" -> "АНТИРЕКЛАМА И КЛИКБЕЙТ"
-                            else -> "АККАУНТ И СИСТЕМА"
-                        },
-                        color = NothingColors.White,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        letterSpacing = 1.4.sp
-                    )
                 }
 
-                LazyColumn(
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 108.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    when (currentSection) {
-                        "appearance" -> {
-                            item {
-                                SettingsCardBox {
-                                    SettingsActionTile(
-                                        title = "Конструктор интерфейса",
-                                        subtitle = "Живой макет: навигация, карточки, меню ⚙ плеера",
-                                        buttonText = "ОТКРЫТЬ",
-                                        accent = true,
-                                        onClick = {
-                                            NothingHaptics.tap()
-                                            onOpenUiCustomizer()
-                                        }
+                item {
+                    CleanSectionHeader("Фоновые обои")
+                    CleanGroupedCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(14.dp)) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(136.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(NothingColors.SurfaceElevated)
+                                    .border(0.8.dp, NothingColors.Border, RoundedCornerShape(14.dp))
+                            ) {
+                                if (hasWall) {
+                                    AsyncImage(
+                                        model = File(wallpaperPath),
+                                        contentDescription = "Обои",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
                                     )
-                                }
-                            }
-                            item {
-                                SettingsCardBox {
-                                    SettingsSectionLabel("ЦЕЛЕВАЯ ЧАСТОТА КАДРОВ (МАКС. ЭКРАНА: ${maxSupportedHz} ГЦ)")
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        text = "Удерживает плавность интерфейса и видеоплеера без сброса до 60 Гц",
-                                        color = NothingColors.TextSecondary,
-                                        fontSize = 11.sp
-                                    )
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    val activeFps = DisplayRefreshManager.effectiveTarget(targetFps)
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        items(availableFpsTargets) { hz ->
-                                            NothingPillTag(
-                                                text = if (hz == 0) "АВТО" else "${hz} FPS",
-                                                accent = activeFps == hz,
-                                                onClick = {
-                                                    NothingHaptics.tick()
-                                                    AppSettings.setTargetFps(hz)
-                                                }
-                                            )
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.height(16.dp))
-                                    SettingsSectionLabel("ТЕМА ОФОРМЛЕНИЯ")
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        items(listOf("system" to "СИСТЕМНАЯ", "dark" to "ТЁМНАЯ", "light" to "СВЕТЛАЯ")) { (id, label) ->
-                                            NothingPillTag(
-                                                text = label,
-                                                accent = themeMode == id,
-                                                onClick = {
-                                                    NothingHaptics.tick()
-                                                    AppSettings.setThemeMode(id)
-                                                }
-                                            )
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.height(14.dp))
-                                    SettingsSectionLabel("ТАКТИЛЬНЫЙ ОТКЛИК (HAPTICS)")
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        items(listOf("off" to "ВЫКЛ", "soft" to "МЯГКАЯ", "standard" to "СТАНДАРТ", "crisp" to "NOTHING")) { (id, label) ->
-                                            NothingPillTag(
-                                                text = label,
-                                                accent = hapticProfile == id,
-                                                onClick = {
-                                                    AppSettings.setHapticProfile(id)
-                                                    NothingHaptics.preview(id)
-                                                }
-                                            )
-                                        }
+                                    Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = wallpaperDim)))
+                                    Text("Предпросмотр фона", color = Color.White, fontWeight = FontWeight.Medium, fontSize = 12.sp)
+                                } else {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Icon(Icons.Rounded.Image, contentDescription = null, tint = NothingColors.TextMuted, modifier = Modifier.size(28.dp))
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text("Стандартный фон", color = NothingColors.TextSecondary, fontSize = 12.sp)
                                     }
                                 }
                             }
-                            item {
-                                SettingsCardBox {
-                                    SettingsToggleTile(
-                                        title = "Анимация при запуске",
-                                        subtitle = "Плавное выдвижение элементов интерфейса",
-                                        checked = startupAnim,
-                                        onCheckedChange = {
-                                            NothingHaptics.tap()
-                                            AppSettings.setStartupAnimationEnabled(it)
-                                        }
-                                    )
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    SettingsToggleTile(
-                                        title = "Плавные переходы вкладок",
-                                        subtitle = "Направленное скольжение при смене разделов",
-                                        checked = tabAnim,
-                                        onCheckedChange = {
-                                            NothingHaptics.tap()
-                                            AppSettings.setTabTransitionsEnabled(it)
-                                        }
-                                    )
-                                }
-                            }
-                        }
-
-                        "video" -> {
-                            item {
-                                SettingsCardBox {
-                                    SettingsSectionLabel("КАЧЕСТВО ПО WI-FI")
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        items(listOf(0 to "АВТО", 2160 to "4K", 1440 to "2K", 1080 to "1080P", 720 to "720P", 480 to "480P")) { (h, lbl) ->
-                                            NothingPillTag(
-                                                text = lbl,
-                                                accent = wifiQualityHeight == h,
-                                                onClick = {
-                                                    NothingHaptics.tick()
-                                                    AppSettings.setWifiQualityHeight(h)
-                                                }
-                                            )
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.height(14.dp))
-                                    SettingsSectionLabel("КАЧЕСТВО ПО МОБИЛЬНОЙ СЕТИ (4G/LTE)")
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        items(listOf(0 to "АВТО", 1080 to "1080P", 720 to "720P", 480 to "480P", 360 to "360P", 240 to "240P")) { (h, lbl) ->
-                                            NothingPillTag(
-                                                text = lbl,
-                                                accent = mobileQualityHeight == h,
-                                                onClick = {
-                                                    NothingHaptics.tick()
-                                                    AppSettings.setMobileQualityHeight(h)
-                                                }
-                                            )
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.height(14.dp))
-                                    SettingsSectionLabel("УЛУЧШЕНИЕ КАЧЕСТВА ВИДЕО")
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        items(listOf("off" to "СТАНДАРТ", "auto" to "МАКС. HD/4K", "sharp" to "МАКС. + ЗВУК", "vivid" to "МАКС. + HDR")) { (id, label) ->
-                                            NothingPillTag(
-                                                text = label,
-                                                accent = aiEnhanceMode == id,
-                                                onClick = {
-                                                    NothingHaptics.tick()
-                                                    AppSettings.setAiEnhanceMode(id)
-                                                }
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            item {
-                                SettingsCardBox {
-                                    SettingsSectionLabel("РАЗМЕР СУБТИТРОВ")
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        items(listOf(12, 16, 20, 24, 28)) { sz ->
-                                            NothingPillTag(
-                                                text = "${sz}SP",
-                                                accent = subtitleSizeSp == sz,
-                                                onClick = {
-                                                    NothingHaptics.tick()
-                                                    AppSettings.setSubtitleSizeSp(sz)
-                                                }
-                                            )
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.height(14.dp))
-                                    SettingsSectionLabel("ПОЗИЦИЯ СУБТИТРОВ")
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        items(listOf("left" to "СЛЕВА", "center" to "ПО ЦЕНТРУ", "right" to "СПРАВА")) { (id, label) ->
-                                            NothingPillTag(
-                                                text = label,
-                                                accent = subtitleAlign == id,
-                                                onClick = {
-                                                    NothingHaptics.tick()
-                                                    AppSettings.setSubtitleAlign(id)
-                                                }
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        "player" -> {
-                            item {
-                                SettingsCardBox {
-                                    SettingsToggleTile(
-                                        title = "Ночной режим звука",
-                                        subtitle = "Усиливает тихую речь и сглаживает резкие крики и пики",
-                                        checked = nightAudioEnabled,
-                                        onCheckedChange = {
-                                            NothingHaptics.tap()
-                                            AppSettings.setNightAudioEnabled(it)
-                                        }
-                                    )
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    SettingsToggleTile(
-                                        title = "Мини-плеер внутри приложения",
-                                        subtitle = "Сворачивать видео в компактное окно при переходе в ленту",
-                                        checked = miniPlayerEnabled,
-                                        onCheckedChange = {
-                                            NothingHaptics.tap()
-                                            AppSettings.setMiniPlayerEnabled(it)
-                                            if (!it) onMiniPlayerDisabled()
-                                        }
-                                    )
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    SettingsToggleTile(
-                                        title = "Картинка в картинке (PiP)",
-                                        subtitle = "Плавающее окно с паузой поверх других приложений",
-                                        checked = pipEnabled,
-                                        onCheckedChange = {
-                                            NothingHaptics.tap()
-                                            AppSettings.setPipEnabled(it)
-                                        }
-                                    )
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    SettingsToggleTile(
-                                        title = "Жесты яркости и громкости",
-                                        subtitle = "Вертикальные свайпы в полноэкранном режиме",
-                                        checked = swipeGesturesEnabled,
-                                        onCheckedChange = {
-                                            NothingHaptics.tap()
-                                            AppSettings.setSwipeGesturesEnabled(it)
-                                        }
-                                    )
-                                    if (swipeGesturesEnabled) {
-                                        Spacer(modifier = Modifier.height(12.dp))
-                                        val zoneDesc = if (brightnessOnLeft) {
-                                            "Яркость слева $brightnessZonePercent% • Звук справа $volumeZonePercent% • Меню ${(gestureHudScale * 100).toInt()}%"
-                                        } else {
-                                            "Звук слева $volumeZonePercent% • Яркость справа $brightnessZonePercent% • Меню ${(gestureHudScale * 100).toInt()}%"
-                                        }
-                                        SettingsActionTile(
-                                            title = "Зоны жестов и размер меню",
-                                            subtitle = zoneDesc,
-                                            buttonText = "ИЗМЕНИТЬ",
-                                            accent = false,
-                                            onClick = {
-                                                NothingHaptics.tap()
-                                                onOpenGestureZones()
-                                            }
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    SettingsActionTile(
-                                        title = "Конструктор экрана плеера и жестов",
-                                        subtitle = "Кнопки плеера, размер, щипок растяжения, двойной тап и ускорение",
-                                        buttonText = "НАСТРОИТЬ",
-                                        accent = true,
-                                        onClick = {
-                                            NothingHaptics.tap()
-                                            onOpenPlayerOverlayCustomizer()
-                                        }
-                                    )
-                                }
-                            }
-                        }
-
-                        "filters" -> {
-                            item {
-                                SettingsCardBox {
-                                    SettingsToggleTile(
-                                        title = "Автопропуск рекламы",
-                                        subtitle = "Пропускает спонсорские интеграции и встроенную рекламу",
-                                        checked = autoSkipAds,
-                                        onCheckedChange = {
-                                            NothingHaptics.tap()
-                                            AppSettings.setAutoSkipAds(it)
-                                        }
-                                    )
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    SettingsActionTile(
-                                        title = "Гибкий SponsorBlock",
-                                        subtitle = if (sbEnabled) "Включено • категорий: ${sbCategories.size}" else "Отключено",
-                                        buttonText = "НАСТРОИТЬ",
-                                        accent = sbEnabled,
-                                        onClick = {
-                                            NothingHaptics.tap()
-                                            onOpenSponsorBlock()
-                                        }
-                                    )
-                                }
-                            }
-                            item {
-                                SettingsCardBox {
-                                    SettingsToggleTile(
-                                        title = "Анти-кликбейт (DeArrow)",
-                                        subtitle = "Убирает CAPS LOCK, эмодзи и подменяет кликбейтные обложки",
-                                        checked = antiClickbaitEnabled,
-                                        onCheckedChange = {
-                                            NothingHaptics.tap()
-                                            AppSettings.setAntiClickbaitEnabled(it)
-                                        }
-                                    )
-                                    if (antiClickbaitEnabled) {
-                                        Spacer(modifier = Modifier.height(10.dp))
-                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            item {
-                                                NothingPillTag(
-                                                    text = "ЗАГОЛОВКИ",
-                                                    accent = antiClickbaitTitles,
-                                                    onClick = {
-                                                        NothingHaptics.tick()
-                                                        AppSettings.setAntiClickbaitTitles(!antiClickbaitTitles)
-                                                    }
-                                                )
-                                            }
-                                            item {
-                                                NothingPillTag(
-                                                    text = "КАДР ВМЕСТО ОБЛОЖКИ",
-                                                    accent = antiClickbaitThumbs,
-                                                    onClick = {
-                                                        NothingHaptics.tick()
-                                                        AppSettings.setAntiClickbaitThumbs(!antiClickbaitThumbs)
-                                                    }
-                                                )
-                                            }
-                                            item {
-                                                NothingPillTag(
-                                                    text = "DEARROW API",
-                                                    accent = antiClickbaitApi,
-                                                    onClick = {
-                                                        NothingHaptics.tick()
-                                                        AppSettings.setAntiClickbaitDeArrowApi(!antiClickbaitApi)
-                                                    }
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        else -> {
-                            item {
-                                SettingsCardBox(
-                                    borderColor = if (updaterState.availableRelease != null) NothingColors.Red else NothingColors.Border
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(liveAccent)
+                                        .bounceClickable(scaleDown = 0.96f) { pickWallpaper.launch("image/*") }
+                                        .padding(vertical = 11.dp)
                                 ) {
-                                    val hasUpd = updaterState.availableRelease != null
-                                    val sub = when {
-                                        updaterState.isChecking -> "Проверка новой версии на GitHub..."
-                                        updaterState.errorMessage != null -> updaterState.errorMessage!!
-                                        hasUpd -> "Вышла версия ${updaterState.availableRelease!!.tagName} — нажми для установки"
-                                        !updaterState.statusMessage.isNullOrBlank() -> updaterState.statusMessage!!
-                                        else -> "Текущая версия v$appVersion • Автообновление через GitHub Releases"
-                                    }
-                                    SettingsActionTile(
-                                        title = "Обновления NothingTube",
-                                        subtitle = sub,
-                                        buttonText = when {
-                                            updaterState.isChecking -> "..."
-                                            hasUpd -> "ОБНОВИТЬ"
-                                            else -> "ПРОВЕРИТЬ"
-                                        },
-                                        accent = hasUpd,
-                                        onClick = {
-                                            NothingHaptics.tap()
-                                            if (hasUpd) {
-                                                AppUpdater.openUpdateDialog()
-                                            } else {
-                                                AppUpdater.checkForUpdates(context, manual = true)
+                                    Text("Выбрать из галереи", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                }
+                                if (hasWall) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(NothingColors.SurfaceElevated)
+                                            .border(0.8.dp, NothingColors.Border, RoundedCornerShape(12.dp))
+                                            .bounceClickable(scaleDown = 0.92f) {
+                                                try { File(wallpaperPath).delete() } catch (_: Throwable) {}
+                                                AppSettings.setWallpaperPath("")
+                                                statusNote = "Обои сброшены"
                                             }
-                                        }
-                                    )
-                                }
-                            }
-                            item {
-                                SettingsCardBox {
-                                    SettingsActionTile(
-                                        title = "Бэкап настроек (JSON)",
-                                        subtitle = "Сохранить все настройки в файл или восстановить после переустановки",
-                                        buttonText = "ОТКРЫТЬ",
-                                        accent = true,
-                                        onClick = {
-                                            NothingHaptics.tap()
-                                            onOpenBackupDialog()
-                                        }
-                                    )
-                                }
-                            }
-                            item {
-                                SettingsCardBox(borderColor = if (isLoggedIn) Color(0xFF30D158) else NothingColors.Border) {
-                                    SettingsSectionLabel(if (isLoggedIn) "GOOGLE АККАУНТ ПОДКЛЮЧЁН" else "GOOGLE АККАУНТ")
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        text = if (isLoggedIn) {
-                                            "Активны личные рекомендации, история просмотров и подписки."
-                                        } else {
-                                            "Войди в Google, чтобы синхронизировать ленту и историю."
-                                        },
-                                        color = NothingColors.TextSecondary,
-                                        fontSize = 12.sp
-                                    )
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    NothingPillTag(
-                                        text = if (isLoggedIn) "ВЫЙТИ" else "ВОЙТИ В GOOGLE",
-                                        accent = !isLoggedIn,
-                                        onClick = {
-                                            NothingHaptics.tap()
-                                            if (isLoggedIn) onLogout() else onOpenLogin()
-                                        }
-                                    )
-                                }
-                            }
-                            item {
-                                SettingsCardBox {
-                                    SettingsSectionLabel("ДИАГНОСТИКА СЕТИ • v$appVersion")
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        text = "Проверка доступа к youtube.com, API и обложкам",
-                                        color = NothingColors.TextSecondary,
-                                        fontSize = 12.sp
-                                    )
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    NothingPillTag(
-                                        text = if (diagRunning) "ПРОВЕРКА..." else "ПРОВЕРИТЬ СЕТЬ",
-                                        accent = true,
-                                        onClick = {
-                                            if (!diagRunning) {
-                                                NothingHaptics.tap()
-                                                scope.launch {
-                                                    diagRunning = true
-                                                    diagResults = NetworkClient.runDiagnostics()
-                                                    logLines = NetworkClient.getLogs()
-                                                    diagRunning = false
-                                                }
-                                            }
-                                        }
-                                    )
-                                    if (diagResults.isNotEmpty()) {
-                                        Spacer(modifier = Modifier.height(10.dp))
-                                        diagResults.forEach { line ->
-                                            Text(
-                                                text = line,
-                                                color = if (line.contains("ОШИБКА")) NothingColors.Red else NothingColors.White,
-                                                fontFamily = FontFamily.Monospace,
-                                                fontSize = 11.sp,
-                                                modifier = Modifier.padding(vertical = 2.dp)
-                                            )
-                                        }
+                                    ) {
+                                        Icon(Icons.Rounded.Delete, contentDescription = "Удалить", tint = NothingColors.Red, modifier = Modifier.size(18.dp))
                                     }
                                 }
                             }
-                            item {
-                                SettingsCardBox {
-                                    SettingsSectionLabel("ЖУРНАЛ ЗАПРОСОВ")
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    if (logLines.isEmpty()) {
-                                        Text(
-                                            text = "Записей пока нет",
-                                            color = NothingColors.TextMuted,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 11.sp
+                            if (hasWall) {
+                                Column {
+                                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                        Text("Затемнение", color = NothingColors.TextSecondary, fontSize = 12.sp)
+                                        Text("${(wallpaperDim * 100f).roundToInt()}%", color = NothingColors.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                    }
+                                    Slider(
+                                        value = wallpaperDim,
+                                        onValueChange = { AppSettings.setWallpaperDim(it) },
+                                        valueRange = 0.25f..0.92f,
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = Color.White,
+                                            activeTrackColor = liveAccent,
+                                            inactiveTrackColor = NothingColors.Border
                                         )
-                                    } else {
-                                        logLines.forEach { line ->
-                                            Text(
-                                                text = line,
-                                                color = if (line.contains("ERR") || line.contains("ОШИБКА") || line.contains("сбой")) NothingColors.Red else NothingColors.TextSecondary,
-                                                fontFamily = FontFamily.Monospace,
-                                                fontSize = 10.sp,
-                                                modifier = Modifier.padding(vertical = 2.dp)
-                                            )
-                                        }
-                                    }
+                                    )
                                 }
                             }
                         }
+                    }
+                }
+            }
+
+            "layout" -> SettingsSubPageScaffold(
+                title = "Подсветка и интерфейс",
+                onBack = { page = "main" }
+            ) {
+                val ambEnabled by AppSettings.ambilightEnabled.collectAsState()
+                val ambIntensity by AppSettings.ambilightIntensity.collectAsState()
+                val ambLive by AppSettings.ambilightLiveMode.collectAsState()
+                val miniStyle by AppSettings.miniPlayerStyle.collectAsState()
+                val navStyle by AppSettings.navBarStyle.collectAsState()
+                val compactCards by AppSettings.compactFeedCards.collectAsState()
+
+                item {
+                    CleanSectionHeader("Подсветка вокруг видео (Ambilight)")
+                    CleanGroupedCard {
+                        CleanSwitchRow(
+                            title = "Включить подсветку",
+                            subtitle = "Мягкое свечение в цвет ролика под плеером",
+                            checked = ambEnabled,
+                            onCheckedChange = { AppSettings.setAmbilightEnabled(it) }
+                        )
+                        AnimatedVisibility(visible = ambEnabled, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                            Column {
+                                CleanDivider()
+                                CleanSwitchRow(
+                                    title = "Живое переливание по кадрам",
+                                    subtitle = "Если выключить, цвет берётся только с обложки (меньше нагрузка)",
+                                    checked = ambLive,
+                                    onCheckedChange = { AppSettings.setAmbilightLiveMode(it) }
+                                )
+                                CleanDivider()
+                                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                        Text("Яркость подсветки", color = NothingColors.White, fontSize = 13.5.sp)
+                                        Text("${(ambIntensity * 100f).roundToInt()}%", color = NothingColors.TextSecondary, fontSize = 12.sp)
+                                    }
+                                    Slider(
+                                        value = ambIntensity,
+                                        onValueChange = { AppSettings.setAmbilightIntensity(it) },
+                                        valueRange = 0.15f..1.0f,
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = Color.White,
+                                            activeTrackColor = liveAccent,
+                                            inactiveTrackColor = NothingColors.Border
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    CleanSectionHeader("Стиль элементов")
+                    CleanGroupedCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(14.dp)) {
+                            Text("Свёрнутый мини-плеер", color = NothingColors.TextSecondary, fontSize = 12.sp)
+                            SmoothSegmentedControl(
+                                options = listOf("docked" to "Полоса снизу", "floating" to "Плавающее окно"),
+                                selectedId = miniStyle,
+                                onSelect = { AppSettings.setMiniPlayerStyle(it) }
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text("Нижняя навигация", color = NothingColors.TextSecondary, fontSize = 12.sp)
+                            SmoothSegmentedControl(
+                                options = listOf("liquid" to "Стекло", "dock" to "Док", "compact" to "Компакт"),
+                                selectedId = navStyle,
+                                onSelect = { AppSettings.setNavBarStyle(it) }
+                            )
+                        }
+                        CleanDivider()
+                        CleanSwitchRow(
+                            title = "Компактные карточки в ленте",
+                            subtitle = "Больше видео помещается на одном экране",
+                            checked = compactCards,
+                            onCheckedChange = { AppSettings.setCompactFeedCards(it) }
+                        )
+                        CleanDivider()
+                        CleanNavRow(
+                            icon = Icons.Rounded.Tune,
+                            title = "Конструктор вкладок и блоков",
+                            value = "Настроить",
+                            onClick = onOpenUiCustomizer
+                        )
+                    }
+                }
+            }
+
+            "video" -> SettingsSubPageScaffold(
+                title = "Качество и звук",
+                onBack = { page = "main" }
+            ) {
+                val wifiQ by AppSettings.wifiQualityHeight.collectAsState()
+                val mobileQ by AppSettings.mobileQualityHeight.collectAsState()
+                val aiMode by AppSettings.aiEnhanceMode.collectAsState()
+                val nightAudio by AppSettings.nightAudioEnabled.collectAsState()
+                val subSize by AppSettings.subtitleSizeSp.collectAsState()
+                val subAlign by AppSettings.subtitleAlign.collectAsState()
+
+                item {
+                    CleanSectionHeader("Качество видео по умолчанию")
+                    CleanGroupedCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
+                            Text("По Wi-Fi", color = NothingColors.TextSecondary, fontSize = 12.sp)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(listOf(0 to "Авто", 2160 to "4K", 1440 to "2K", 1080 to "1080p", 720 to "720p", 480 to "480p")) { (h, lbl) ->
+                                    NothingPillTag(text = lbl, accent = wifiQ == h, onClick = { AppSettings.setWifiQualityHeight(h) })
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text("По мобильной сети (4G/5G)", color = NothingColors.TextSecondary, fontSize = 12.sp)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(listOf(0 to "Авто", 1080 to "1080p", 720 to "720p", 480 to "480p", 360 to "360p", 240 to "240p")) { (h, lbl) ->
+                                    NothingPillTag(text = lbl, accent = mobileQ == h, onClick = { AppSettings.setMobileQualityHeight(h) })
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    CleanSectionHeader("Картинка и звук")
+                    CleanGroupedCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(14.dp)) {
+                            Text("Режим улучшения видео", color = NothingColors.TextSecondary, fontSize = 12.sp)
+                            SmoothSegmentedControl(
+                                options = listOf("off" to "Обычный", "auto" to "HD/4K", "sharp" to "Звук+", "vivid" to "HDR+"),
+                                selectedId = aiMode,
+                                onSelect = { AppSettings.setAiEnhanceMode(it) }
+                            )
+                        }
+                        CleanDivider()
+                        CleanSwitchRow(
+                            title = "Ночной режим звука",
+                            subtitle = "Выравнивает тихую речь и приглушает резкие крики",
+                            checked = nightAudio,
+                            onCheckedChange = { AppSettings.setNightAudioEnabled(it) }
+                        )
+                    }
+                }
+
+                item {
+                    CleanSectionHeader("Субтитры")
+                    CleanGroupedCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
+                            Text("Размер шрифта", color = NothingColors.TextSecondary, fontSize = 12.sp)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(listOf(12, 16, 20, 24, 28)) { sz ->
+                                    NothingPillTag(text = "$sz", accent = subSize == sz, onClick = { AppSettings.setSubtitleSizeSp(sz) })
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text("Выравнивание", color = NothingColors.TextSecondary, fontSize = 12.sp)
+                            SmoothSegmentedControl(
+                                options = listOf("left" to "Слева", "center" to "По центру", "right" to "Справа"),
+                                selectedId = subAlign,
+                                onSelect = { AppSettings.setSubtitleAlign(it) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            "player" -> SettingsSubPageScaffold(
+                title = "Управление и окна",
+                onBack = { page = "main" }
+            ) {
+                val miniOn by AppSettings.miniPlayerEnabled.collectAsState()
+                val pipOn by AppSettings.pipEnabled.collectAsState()
+                val swipeOn by AppSettings.swipeGesturesEnabled.collectAsState()
+
+                item {
+                    CleanSectionHeader("Фоновые окна")
+                    CleanGroupedCard {
+                        CleanSwitchRow(
+                            title = "Мини-плеер в приложении",
+                            subtitle = "Сворачивает видео вниз при переходе в ленту или чаты",
+                            checked = miniOn,
+                            onCheckedChange = {
+                                AppSettings.setMiniPlayerEnabled(it)
+                                if (!it) onMiniPlayerDisabled()
+                            }
+                        )
+                        CleanDivider()
+                        CleanSwitchRow(
+                            title = "Картинка в картинке (PiP)",
+                            subtitle = "Маленькое окно поверх других приложений при выходе",
+                            checked = pipOn,
+                            onCheckedChange = { AppSettings.setPipEnabled(it) }
+                        )
+                    }
+                }
+
+                item {
+                    CleanSectionHeader("Жесты и кнопки")
+                    CleanGroupedCard {
+                        CleanSwitchRow(
+                            title = "Свайпы яркости и громкости",
+                            subtitle = "Работают в горизонтальном полноэкранном режиме",
+                            checked = swipeOn,
+                            onCheckedChange = { AppSettings.setSwipeGesturesEnabled(it) }
+                        )
+                        CleanDivider()
+                        CleanNavRow(
+                            icon = Icons.Rounded.Tune,
+                            title = "Зоны яркости и громкости",
+                            value = "Изменить",
+                            onClick = onOpenGestureZones
+                        )
+                        CleanDivider()
+                        CleanNavRow(
+                            icon = Icons.Rounded.Settings,
+                            title = "Кнопки и жесты плеера",
+                            value = "Конструктор",
+                            onClick = onOpenPlayerOverlayCustomizer
+                        )
+                    }
+                }
+            }
+
+            "adblock" -> SettingsSubPageScaffold(
+                title = "Антиреклама и лента",
+                onBack = { page = "main" }
+            ) {
+                val autoSkip by AppSettings.autoSkipAds.collectAsState()
+                val sbEnabled by AppSettings.sbEnabled.collectAsState()
+                val sbCats by AppSettings.sbCategories.collectAsState()
+                val antiCb by AppSettings.antiClickbaitEnabled.collectAsState()
+                val antiTitles by AppSettings.antiClickbaitTitles.collectAsState()
+                val antiThumbs by AppSettings.antiClickbaitThumbs.collectAsState()
+                val antiApi by AppSettings.antiClickbaitDeArrowApi.collectAsState()
+
+                item {
+                    CleanSectionHeader("SponsorBlock и реклама")
+                    CleanGroupedCard {
+                        CleanSwitchRow(
+                            title = "Автопропуск рекламы",
+                            subtitle = "Перематывает встроенную рекламу и спонсорские вставки",
+                            checked = autoSkip,
+                            onCheckedChange = { AppSettings.setAutoSkipAds(it) }
+                        )
+                        CleanDivider()
+                        CleanNavRow(
+                            icon = Icons.Rounded.Block,
+                            title = "Категории SponsorBlock",
+                            value = if (sbEnabled) "Активно: ${sbCats.size}" else "Выкл",
+                            onClick = onOpenSponsorBlock
+                        )
+                    }
+                }
+
+                item {
+                    CleanSectionHeader("Анти-кликбейт (DeArrow)")
+                    CleanGroupedCard {
+                        CleanSwitchRow(
+                            title = "Убирать кликбейт в ленте",
+                            subtitle = "Очищает кричащие заголовки и заменяет обложки на кадр из видео",
+                            checked = antiCb,
+                            onCheckedChange = { AppSettings.setAntiClickbaitEnabled(it) }
+                        )
+                        AnimatedVisibility(visible = antiCb, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                            Column {
+                                CleanDivider()
+                                CleanSwitchRow("Очищать заголовки", "Убирает CAPS LOCK и лишние символы", antiTitles) { AppSettings.setAntiClickbaitTitles(it) }
+                                CleanDivider()
+                                CleanSwitchRow("Кадр вместо обложки", "Показывает реальный момент из ролика", antiThumbs) { AppSettings.setAntiClickbaitThumbs(it) }
+                                CleanDivider()
+                                CleanSwitchRow("База DeArrow", "Подгружает проверенные названия сообщества", antiApi) { AppSettings.setAntiClickbaitDeArrowApi(it) }
+                            }
+                        }
+                    }
+                }
+            }
+
+            else -> SettingsSubPageScaffold(
+                title = "Скорость и оптимизация",
+                onBack = { page = "main" }
+            ) {
+                val targetFps by AppSettings.targetFps.collectAsState()
+                val availFps by DisplayRefreshManager.availableTargets.collectAsState()
+                val tabTrans by AppSettings.tabTransitionsEnabled.collectAsState()
+                val startAnim by AppSettings.startupAnimationEnabled.collectAsState()
+                val haptic by AppSettings.hapticProfile.collectAsState()
+
+                item {
+                    CleanSectionHeader("Производительность")
+                    CleanGroupedCard {
+                        CleanSwitchRow(
+                            title = "Лёгкий режим (для старых телефонов)",
+                            subtitle = "Убирает тяжёлые эффекты, живой захват Ambilight и снижает расход RAM",
+                            checked = liteMode,
+                            onCheckedChange = { AppSettings.setLiteModeEnabled(it) }
+                        )
+                        CleanDivider()
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(14.dp)) {
+                            Text("Частота кадров экрана", color = NothingColors.TextSecondary, fontSize = 12.sp)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(availFps) { hz ->
+                                    NothingPillTag(text = AppSettings.fpsLabel(hz), accent = targetFps == hz, onClick = { AppSettings.setTargetFps(hz) })
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    CleanSectionHeader("Анимации и отклик")
+                    CleanGroupedCard {
+                        CleanSwitchRow(
+                            title = "Плавные переходы вкладок",
+                            subtitle = "Анимация сдвига при переключении экранов",
+                            checked = tabTrans,
+                            onCheckedChange = { AppSettings.setTabTransitionsEnabled(it) }
+                        )
+                        CleanDivider()
+                        CleanSwitchRow(
+                            title = "Анимация при запуске",
+                            subtitle = "Плавное появление элементов при открытии клиента",
+                            checked = startAnim,
+                            onCheckedChange = { AppSettings.setStartupAnimationEnabled(it) }
+                        )
+                        CleanDivider()
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(14.dp)) {
+                            Text("Тактильный отклик (вибрация)", color = NothingColors.TextSecondary, fontSize = 12.sp)
+                            SmoothSegmentedControl(
+                                options = listOf("off" to "Выкл", "soft" to "Мягкий", "standard" to "Обычный", "crisp" to "Чёткий"),
+                                selectedId = haptic,
+                                onSelect = {
+                                    AppSettings.setHapticProfile(it)
+                                    NothingHaptics.preview(it)
+                                }
+                            )
+                        }
+                    }
+                }
+
+                item {
+                    CleanSectionHeader("Кэш и сеть")
+                    CleanGroupedCard {
+                        CleanActionRow(
+                            title = "Кэш обложек",
+                            subtitle = String.format(Locale.US, "Занято %.1f МБ на диске", cacheMb),
+                            actionLabel = "Очистить",
+                            onAction = {
+                                NothingImageLoader.clearAllCaches(context)
+                                cacheMb = 0.0
+                                NothingHaptics.confirm()
+                                statusNote = "Кэш обложек очищен"
+                            }
+                        )
+                        CleanDivider()
+                        CleanActionRow(
+                            title = "Кэш потоков и DNS",
+                            subtitle = "Ускоряет переподключение при смене сети",
+                            actionLabel = "Сбросить",
+                            onAction = {
+                                YouTubeRepository.clearStreamCache()
+                                NothingDpiProxy.clearDnsCache()
+                                SponsorBlockApi.clearCache()
+                                NetworkClient.evictAllConnections(prewarm = true)
+                                NothingHaptics.confirm()
+                                statusNote = "Сетевые кэши обновлены"
+                            }
+                        )
+                        CleanDivider()
+                        CleanActionRow(
+                            title = "Диагностика соединения",
+                            subtitle = "Проверка задержки до серверов YouTube",
+                            actionLabel = if (diagRunning) "..." else "Тест",
+                            onAction = {
+                                if (!diagRunning) {
+                                    diagRunning = true
+                                    scope.launch {
+                                        diagLines = NetworkClient.runDiagnostics()
+                                        diagRunning = false
+                                    }
+                                }
+                            }
+                        )
+                        if (diagLines.isNotEmpty()) {
+                            CleanDivider()
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.padding(14.dp)) {
+                                diagLines.forEach { line ->
+                                    Text(
+                                        text = line,
+                                        color = if (line.contains("ОШИБКА")) NothingColors.Red else Color(0xFF30D158),
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.5.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (!statusNote.isNullOrBlank()) {
+                    item {
+                        Text(
+                            text = statusNote ?: "",
+                            color = Color(0xFF30D158),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
                     }
                 }
             }
@@ -784,120 +745,318 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsHubCard(
-    icon: ImageVector,
-    accent: Color,
-    title: String,
-    subtitle: String,
-    badge: String,
-    orderIndex: Int = 0,
-    animEnabled: Boolean = true,
-    onClick: () -> Unit
+private fun SettingsMainPage(
+    appVersion: String,
+    isLoggedIn: Boolean,
+    liveAccent: Color,
+    confirmLogout: Boolean,
+    onOpenPage: (String) -> Unit,
+    onOpenDpiDialog: () -> Unit,
+    onOpenBackupDialog: () -> Unit,
+    onAccountClick: () -> Unit,
+    onUpdateClick: () -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = NothingColors.Surface,
-        border = BorderStroke(1.dp, NothingColors.Border),
-        modifier = Modifier
-            .fillMaxWidth()
-            .staggeredEntrance(animEnabled, orderIndex, 24f, 380)
-            .clip(RoundedCornerShape(20.dp))
-            .clickable(onClick = onClick)
+    val accentId by AppSettings.accentColor.collectAsState()
+    val themeMode by AppSettings.themeMode.collectAsState()
+    val wifiQ by AppSettings.wifiQualityHeight.collectAsState()
+    val mobileQ by AppSettings.mobileQualityHeight.collectAsState()
+    val pipOn by AppSettings.pipEnabled.collectAsState()
+    val sbOn by AppSettings.sbEnabled.collectAsState()
+    val sbCats by AppSettings.sbCategories.collectAsState()
+    val liteMode by AppSettings.liteModeEnabled.collectAsState()
+    val targetFps by AppSettings.targetFps.collectAsState()
+    val dpiMode by AppSettings.dpiBypassMode.collectAsState()
+    val vpnActive by NothingDpiProxy.isVpnActive.collectAsState()
+    val updaterState by AppUpdater.state.collectAsState()
+
+    val themeText = when (themeMode) {
+        "dark" -> "Тёмная"
+        "light" -> "Светлая"
+        else -> "Авто"
+    }
+
+    LazyColumn(
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 180.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier.fillMaxSize()
     ) {
+        item {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = "Настройки",
+                    color = NothingColors.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 24.sp
+                )
+                Text(
+                    text = "v$appVersion",
+                    color = NothingColors.TextMuted,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp
+                )
+            }
+        }
+
+        item {
+            CleanSectionHeader("Оформление")
+            CleanGroupedCard {
+                CleanNavRow(
+                    icon = Icons.Rounded.Palette,
+                    title = "Цвета, тема и обои",
+                    subtitle = "$themeText • ${AppSettings.accentColorLabel(accentId)}",
+                    swatchColor = liveAccent,
+                    onClick = { onOpenPage("appearance") }
+                )
+                CleanDivider()
+                CleanNavRow(
+                    icon = Icons.Rounded.AutoAwesome,
+                    title = "Подсветка и интерфейс",
+                    subtitle = "Ambilight, мини-плеер, навигация",
+                    onClick = { onOpenPage("layout") }
+                )
+            }
+        }
+
+        item {
+            CleanSectionHeader("Видео и плеер")
+            CleanGroupedCard {
+                CleanNavRow(
+                    icon = Icons.Rounded.VideoLibrary,
+                    title = "Качество и звук",
+                    value = "${AppSettings.qualityHeightLabel(wifiQ)} / ${AppSettings.qualityHeightLabel(mobileQ)}",
+                    onClick = { onOpenPage("video") }
+                )
+                CleanDivider()
+                CleanNavRow(
+                    icon = Icons.Rounded.PlayArrow,
+                    title = "Управление и окна",
+                    value = if (pipOn) "PiP вкл" else "Обычный",
+                    onClick = { onOpenPage("player") }
+                )
+                CleanDivider()
+                CleanNavRow(
+                    icon = Icons.Rounded.Block,
+                    title = "Антиреклама и лента",
+                    value = if (sbOn) "${sbCats.size} катег." else "Выкл",
+                    onClick = { onOpenPage("adblock") }
+                )
+            }
+        }
+
+        item {
+            CleanSectionHeader("Скорость и сеть")
+            CleanGroupedCard {
+                CleanNavRow(
+                    icon = Icons.Rounded.Speed,
+                    title = "Скорость и оптимизация",
+                    value = if (liteMode) "Lite" else AppSettings.fpsLabel(targetFps),
+                    onClick = { onOpenPage("speed") }
+                )
+                CleanDivider()
+                CleanNavRow(
+                    icon = Icons.Rounded.Public,
+                    title = "Сеть и обход DPI",
+                    value = if (vpnActive) "VPN" else AppSettings.dpiModeLabel(dpiMode),
+                    onClick = onOpenDpiDialog
+                )
+            }
+        }
+
+        item {
+            CleanSectionHeader("Аккаунт и система")
+            CleanGroupedCard {
+                CleanNavRow(
+                    icon = Icons.Rounded.Person,
+                    title = "Аккаунт Google",
+                    subtitle = if (confirmLogout) "Нажми ещё раз, чтобы выйти" else null,
+                    value = when {
+                        confirmLogout -> "Выйти?"
+                        isLoggedIn -> "Подключён"
+                        else -> "Войти"
+                    },
+                    accentValue = confirmLogout || !isLoggedIn,
+                    onClick = onAccountClick
+                )
+                CleanDivider()
+                CleanNavRow(
+                    icon = Icons.Rounded.Download,
+                    title = "Резервная копия",
+                    value = "JSON",
+                    onClick = onOpenBackupDialog
+                )
+                CleanDivider()
+                CleanNavRow(
+                    icon = Icons.Rounded.Refresh,
+                    title = "Обновление приложения",
+                    value = when {
+                        updaterState.isChecking -> "Поиск..."
+                        updaterState.availableRelease != null -> updaterState.availableRelease!!.tagName
+                        else -> "Проверить"
+                    },
+                    accentValue = updaterState.availableRelease != null,
+                    onClick = onUpdateClick
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSubPageScaffold(
+    title: String,
+    onBack: () -> Unit,
+    content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 6.dp)
         ) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(36.dp)
                     .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.16f))
-                    .border(1.dp, accent.copy(alpha = 0.45f), CircleShape)
+                    .background(NothingColors.SurfaceElevated)
+                    .border(0.8.dp, NothingColors.Border, CircleShape)
+                    .bounceClickable(scaleDown = 0.92f, onClick = onBack)
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = title,
-                    tint = accent,
-                    modifier = Modifier.size(20.dp)
-                )
+                Icon(Icons.Rounded.ArrowBack, contentDescription = "Назад", tint = NothingColors.White, modifier = Modifier.size(18.dp))
             }
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                Text(
-                    text = title,
-                    color = NothingColors.White,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    color = NothingColors.TextSecondary,
-                    fontSize = 11.sp,
-                    lineHeight = 15.sp
-                )
-            }
-            Column(horizontalAlignment = Alignment.End) {
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(NothingColors.SurfaceElevated)
-                        .border(1.dp, NothingColors.Border, CircleShape)
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                ) {
-                    Text(
-                        text = badge,
-                        color = NothingColors.White,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 9.sp
-                    )
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = null,
-                    tint = NothingColors.TextMuted,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
+            Text(
+                text = title,
+                color = NothingColors.White,
+                fontWeight = FontWeight.Bold,
+                fontSize = 19.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
+        LazyColumn(
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 180.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.fillMaxSize(),
+            content = content
+        )
     }
 }
 
 @Composable
-private fun SettingsCardBox(
-    borderColor: Color = NothingColors.Border,
-    content: @Composable () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = NothingColors.Surface,
-        border = BorderStroke(1.dp, borderColor),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            content()
-        }
-    }
-}
-
-@Composable
-private fun SettingsSectionLabel(text: String) {
+private fun CleanSectionHeader(title: String) {
     Text(
-        text = text,
-        color = NothingColors.TextSecondary,
-        fontFamily = FontFamily.Monospace,
-        fontWeight = FontWeight.Bold,
-        fontSize = 10.sp,
-        letterSpacing = 1.3.sp
+        text = title,
+        color = NothingColors.TextMuted,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 12.sp,
+        modifier = Modifier.padding(start = 6.dp, bottom = 6.dp)
     )
 }
 
 @Composable
-private fun SettingsToggleTile(
+private fun CleanGroupedCard(content: @Composable ColumnScope.() -> Unit) {
+    val isLight = NothingColors.isLightTheme
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = if (isLight) NothingColors.Surface else Color(0xEB121217),
+        border = BorderStroke(0.8.dp, if (isLight) NothingColors.Border else Color(0x1EFFFFFF)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth(), content = content)
+    }
+}
+
+@Composable
+private fun CleanDivider() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .height(0.6.dp)
+            .background(if (NothingColors.isLightTheme) NothingColors.BorderSubtle else Color(0x16FFFFFF))
+    )
+}
+
+@Composable
+private fun CleanNavRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String? = null,
+    value: String? = null,
+    swatchColor: Color? = null,
+    accentValue: Boolean = false,
+    onClick: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .bounceClickable(scaleDown = 0.985f, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 13.dp)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(if (NothingColors.isLightTheme) Color(0xFFEEEEF4) else Color(0x18FFFFFF))
+        ) {
+            Icon(icon, contentDescription = null, tint = NothingColors.White, modifier = Modifier.size(18.dp))
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = NothingColors.White,
+                fontWeight = FontWeight.Medium,
+                fontSize = 14.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(1.dp))
+                Text(
+                    text = subtitle,
+                    color = NothingColors.TextSecondary,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (swatchColor != null) {
+            Spacer(modifier = Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .size(16.dp)
+                    .clip(CircleShape)
+                    .background(swatchColor)
+                    .border(1.dp, Color.White.copy(alpha = 0.65f), CircleShape)
+            )
+        }
+        if (!value.isNullOrBlank()) {
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = value,
+                color = if (accentValue) NothingColors.Red else NothingColors.TextSecondary,
+                fontWeight = if (accentValue) FontWeight.SemiBold else FontWeight.Normal,
+                fontSize = 12.5.sp,
+                maxLines = 1
+            )
+        }
+        Spacer(modifier = Modifier.width(4.dp))
+        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = NothingColors.TextMuted, modifier = Modifier.size(18.dp))
+    }
+}
+
+@Composable
+private fun CleanSwitchRow(
     title: String,
     subtitle: String,
     checked: Boolean,
@@ -906,26 +1065,27 @@ private fun SettingsToggleTile(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable {
+                NothingHaptics.tick()
+                onCheckedChange(!checked)
+            }
+            .padding(horizontal = 14.dp, vertical = 11.dp)
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-            Text(
-                text = title,
-                color = NothingColors.White,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 13.sp
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = subtitle,
-                color = NothingColors.TextSecondary,
-                fontSize = 11.sp,
-                lineHeight = 15.sp
-            )
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, color = NothingColors.White, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+            if (subtitle.isNotBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(subtitle, color = NothingColors.TextSecondary, fontSize = 11.5.sp, lineHeight = 15.sp)
+            }
         }
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = {
+                NothingHaptics.tick()
+                onCheckedChange(it)
+            },
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
                 checkedTrackColor = NothingColors.Red,
@@ -938,43 +1098,24 @@ private fun SettingsToggleTile(
 }
 
 @Composable
-private fun SettingsActionTile(
+private fun CleanActionRow(
     title: String,
     subtitle: String,
-    buttonText: String,
-    accent: Boolean,
-    onClick: () -> Unit
+    actionLabel: String,
+    onAction: () -> Unit
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(NothingColors.SurfaceElevated)
-            .border(1.dp, if (accent) NothingColors.Red.copy(alpha = 0.5f) else NothingColors.Border, RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-            Text(
-                text = title,
-                color = NothingColors.White,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 13.sp
-            )
+        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(title, color = NothingColors.White, fontWeight = FontWeight.Medium, fontSize = 14.sp)
             Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = subtitle,
-                color = NothingColors.TextSecondary,
-                fontSize = 11.sp,
-                lineHeight = 15.sp
-            )
+            Text(subtitle, color = NothingColors.TextSecondary, fontSize = 11.5.sp)
         }
-        NothingPillTag(
-            text = buttonText,
-            accent = accent,
-            onClick = onClick
-        )
+        NothingPillTag(text = actionLabel, accent = false, onClick = onAction)
     }
 }

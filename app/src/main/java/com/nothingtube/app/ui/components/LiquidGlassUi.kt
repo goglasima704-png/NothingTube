@@ -67,15 +67,16 @@ import kotlin.math.roundToInt
 @Composable
 fun rememberLiquidGlassAccentColor(): Color {
     val accentId by com.nothingtube.app.data.AppSettings.accentColor.collectAsState()
+    val customArgb by com.nothingtube.app.data.AppSettings.customAccentArgb.collectAsState()
     val liveAmb by com.nothingtube.app.ui.player.PlayerAmbientBridge.liveAccentColor.collectAsState()
-    val target = if (accentId == "ambilight") {
-        liveAmb
-    } else {
-        Color(com.nothingtube.app.data.AppSettings.accentColorArgb(accentId))
+    val target = when (accentId) {
+        "ambilight" -> liveAmb
+        "custom" -> Color(customArgb)
+        else -> Color(com.nothingtube.app.data.AppSettings.accentColorArgb(accentId))
     }
     val animated by animateColorAsState(
         targetValue = target,
-        animationSpec = tween(360),
+        animationSpec = tween(if (accentId == "custom") 90 else 280),
         label = "lgAccent"
     )
     return animated

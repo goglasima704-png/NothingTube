@@ -140,6 +140,7 @@ fun NothingWatchedVideoCard(
         resolvedQuickUrl != null && UserLibraryManager.isInWatchLater(resolvedQuickUrl)
     }
     var showQuickMenu by remember(resolvedQuickUrl) { mutableStateOf(false) }
+    val cardInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
 
     Surface(
         shape = cardShape,
@@ -147,8 +148,11 @@ fun NothingWatchedVideoCard(
         border = BorderStroke(1.dp, cardBorderBrush),
         modifier = modifier
             .fillMaxWidth()
+            .pressScale(cardInteraction, 0.978f)
             .clip(cardShape)
             .combinedClickable(
+                interactionSource = cardInteraction,
+                indication = androidx.compose.foundation.LocalIndication.current,
                 onClick = {
                     NothingHaptics.tap()
                     onClick()

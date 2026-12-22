@@ -29,6 +29,7 @@ object InnerTubeFallback {
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     @Volatile var lastWorkingProfileLabel: String? = null
     private val nativeRuAudioCache = android.util.LruCache<String, RussianAudioTrack>(64)
+    private val verifiedMediaHosts = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val selectedRuAudioVideoIds = Collections.synchronizedSet(HashSet<String>())
 
     fun didSelectRussianAudioFor(videoId: String?): Boolean {
@@ -159,6 +160,12 @@ object InnerTubeFallback {
     }
 
     private suspend fun probeStreamErrorSuspend(url: String, userAgent: String, isHls: Boolean): String? {
+        val hostKey = try { URI(url).host.orEmpty() } catch (_: Throwable) { "" }
+        val now = System.currentTimeMillis()
+        if (hostKey.isNotBlank()) {
+            val verifiedAt = verifiedMediaHosts[hostKey]
+            if (verifiedAt != null && now - verifiedAt < 180_000L) return null
+        }
         return try {
             val b = Request.Builder()
                 .url(url)
@@ -168,9 +175,16 @@ object InnerTubeFallback {
             if (!isHls) {
                 b.header("Range", "bytes=0-255")
             }
-            NetworkClient.executeCancellable(NetworkClient.probeHttpClient, b.build()).use { resp ->
-                if (resp.code == 200 || resp.code == 206) null else "Stream HTTP ${resp.code}"
+            val result = withTimeoutOrNull(1_800L) {
+                NetworkClient.executeCancellable(NetworkClient.probeHttpClient, b.build()).use { resp ->
+                    if (resp.code == 200 || resp.code == 206) null else "Stream HTTP ${resp.code}"
+                }
+            } ?: "Stream Timeout"
+            if (result == null && hostKey.isNotBlank()) {
+                if (verifiedMediaHosts.size > 64) verifiedMediaHosts.clear()
+                verifiedMediaHosts[hostKey] = System.currentTimeMillis()
             }
+            result
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
@@ -337,7 +351,7 @@ object InnerTubeFallback {
             launch(Dispatchers.IO) {
                 try {
                     if (idx > 0 && !preferred.isNullOrBlank()) {
-                        delay(80L)
+                        delay(35L)
                     }
                     val res = fetchSingleProfile(videoUrl, videoId, profile)
                     lastWorkingProfileLabel = profile.label

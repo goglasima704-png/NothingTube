@@ -77,15 +77,16 @@ val NothingTypography = Typography(
 fun NothingTubeTheme(content: @Composable () -> Unit) {
     val themeMode by AppSettings.themeMode.collectAsState()
     val accentId by AppSettings.accentColor.collectAsState()
+    val customArgb by AppSettings.customAccentArgb.collectAsState()
     val liveAmb by PlayerAmbientBridge.liveAccentColor.collectAsState()
-    val targetAccent = if (accentId == "ambilight") {
-        liveAmb
-    } else {
-        Color(AppSettings.accentColorArgb(accentId))
+    val targetAccent = when (accentId) {
+        "ambilight" -> liveAmb
+        "custom" -> Color(customArgb)
+        else -> Color(AppSettings.accentColorArgb(accentId))
     }
     val animatedAccent by animateColorAsState(
         targetValue = targetAccent,
-        animationSpec = tween(420),
+        animationSpec = tween(if (accentId == "custom") 90 else 280),
         label = "globalAccent"
     )
     if (NothingColors.accentColor != animatedAccent) {

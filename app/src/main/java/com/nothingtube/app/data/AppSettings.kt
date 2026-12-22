@@ -90,6 +90,7 @@ object AppSettings {
     private const val KEY_WALLPAPER_DIM = "ui_wallpaper_dim"
     private const val KEY_LITE_MODE = "perf_lite_mode"
     private const val KEY_MINI_STYLE = "ui_mini_player_style"
+    private const val KEY_CUSTOM_ACCENT_ARGB = "ui_custom_accent_argb"
 
     val defaultNavTabOrder = listOf("feed", "chats", "shorts", "downloads", "profile", "system")
     val defaultSbCategories = setOf("sponsor", "selfpromo")
@@ -335,6 +336,9 @@ object AppSettings {
     private val _miniPlayerStyle = MutableStateFlow("docked")
     val miniPlayerStyle: StateFlow<String> = _miniPlayerStyle.asStateFlow()
 
+    private val _customAccentArgb = MutableStateFlow(0xFFD71921L)
+    val customAccentArgb: StateFlow<Long> = _customAccentArgb.asStateFlow()
+
     fun init(context: Context) {
         if (prefs == null) {
             val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -444,7 +448,8 @@ object AppSettings {
             _targetFps.value = if (savedFps == 0 || savedFps in 30..144) savedFps else 120
             _safeDoubleTapZone.value = sp.getBoolean(KEY_SAFE_DTAP_ZONE, true)
             val savedAccent = sp.getString(KEY_ACCENT_COLOR, "red") ?: "red"
-            _accentColor.value = if (savedAccent in listOf("red", "emerald", "ice", "violet", "amber", "ambilight")) savedAccent else "red"
+            _accentColor.value = if (savedAccent in listOf("red", "emerald", "ice", "violet", "amber", "ambilight", "custom")) savedAccent else "red"
+            _customAccentArgb.value = (sp.getLong(KEY_CUSTOM_ACCENT_ARGB, 0xFFD71921L) and 0x00FFFFFFL) or 0xFF000000L
             _ambilightEnabled.value = sp.getBoolean(KEY_AMBILIGHT_ENABLED, true)
             _ambilightIntensity.value = sp.getFloat(KEY_AMBILIGHT_INTENSITY, 0.58f).coerceIn(0.15f, 1.0f)
             _ambilightLiveMode.value = sp.getBoolean(KEY_AMBILIGHT_LIVE, true)
@@ -503,19 +508,30 @@ object AppSettings {
     }
 
     fun setAccentColor(id: String) {
-        val safe = if (id in listOf("red", "emerald", "ice", "violet", "amber", "ambilight")) id else "red"
+        val safe = if (id in listOf("red", "emerald", "ice", "violet", "amber", "ambilight", "custom")) id else "red"
         _accentColor.value = safe
         prefs?.edit()?.putString(KEY_ACCENT_COLOR, safe)?.apply()
-        NetworkClient.log("Цвет акцента Liquid Glass: ${accentColorLabel(safe)}")
+        NetworkClient.log("Цвет акцента: ${accentColorLabel(safe)}")
+    }
+
+    fun setCustomAccentArgb(argb: Long) {
+        val opaque = (argb and 0x00FFFFFFL) or 0xFF000000L
+        _customAccentArgb.value = opaque
+        _accentColor.value = "custom"
+        prefs?.edit()
+            ?.putLong(KEY_CUSTOM_ACCENT_ARGB, opaque)
+            ?.putString(KEY_ACCENT_COLOR, "custom")
+            ?.apply()
     }
 
     fun accentColorLabel(id: String): String = when (id) {
-        "emerald" -> "Cyber Green"
-        "ice" -> "Ice Blue"
-        "violet" -> "Neon Violet"
-        "amber" -> "Solar Amber"
-        "ambilight" -> "Авто-Ambilight"
-        else -> "Nothing Red"
+        "emerald" -> "Изумрудный"
+        "ice" -> "Голубой"
+        "violet" -> "Фиолетовый"
+        "amber" -> "Янтарный"
+        "ambilight" -> "Авто (видео)"
+        "custom" -> String.format(java.util.Locale.US, "#%06X", _customAccentArgb.value and 0x00FFFFFFL)
+        else -> "Красный"
     }
 
     fun accentColorArgb(id: String): Long = when (id) {
@@ -523,6 +539,7 @@ object AppSettings {
         "ice" -> 0xFF38BDF8L
         "violet" -> 0xFFA855F7L
         "amber" -> 0xFFFFB300L
+        "custom" -> _customAccentArgb.value
         else -> 0xFFD71921L
     }
 
@@ -1049,6 +1066,7 @@ object AppSettings {
             put(KEY_WALLPAPER_DIM, _wallpaperDim.value.toDouble())
             put(KEY_LITE_MODE, _liteModeEnabled.value)
             put(KEY_MINI_STYLE, _miniPlayerStyle.value)
+            put(KEY_CUSTOM_ACCENT_ARGB, _customAccentArgb.value)
         }
         val root = JSONObject().apply {
             put("app", "NothingTube")
@@ -1169,6 +1187,12 @@ object AppSettings {
             if (s.has(KEY_WALLPAPER_DIM)) { setWallpaperDim(s.optDouble(KEY_WALLPAPER_DIM, 0.68).toFloat()); count++ }
             if (s.has(KEY_LITE_MODE)) { setLiteModeEnabled(s.optBoolean(KEY_LITE_MODE, false)); count++ }
             if (s.has(KEY_MINI_STYLE)) { setMiniPlayerStyle(s.optString(KEY_MINI_STYLE, "docked")); count++ }
+            if (s.has(KEY_CUSTOM_ACCENT_ARGB)) {
+                val c = (s.optLong(KEY_CUSTOM_ACCENT_ARGB, 0xFFD71921L) and 0x00FFFFFFL) or 0xFF000000L
+                _customAccentArgb.value = c
+                prefs?.edit()?.putLong(KEY_CUSTOM_ACCENT_ARGB, c)?.apply()
+                count++
+            }
 
             if (includeLibrary) {
                 val lib = root.optJSONObject("library")

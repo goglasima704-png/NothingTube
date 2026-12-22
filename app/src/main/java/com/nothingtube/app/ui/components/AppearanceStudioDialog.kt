@@ -220,49 +220,16 @@ fun AppearanceStudioDialog(onDismiss: () -> Unit) {
                 ) {
                     when (tab) {
                         "colors" -> {
-                            StudioSectionTitle("АКЦЕНТНЫЙ ЦВЕТ ПРИЛОЖЕНИЯ")
-                            val swatches = remember {
-                                listOf(
-                                    Triple("red", "Красный", Color(0xFFD71921)),
-                                    Triple("emerald", "Изумруд", Color(0xFF30D158)),
-                                    Triple("ice", "Лёд", Color(0xFF38BDF8)),
-                                    Triple("violet", "Неон", Color(0xFFA855F7)),
-                                    Triple("amber", "Янтарь", Color(0xFFFFB300)),
-                                    Triple("ambilight", "Авто", Color(0xFFE0E0EC))
-                                )
-                            }
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                swatches.chunked(3).forEach { rowItems ->
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                        rowItems.forEach { (id, title, swatchColor) ->
-                                            val sel = accentId == id
-                                            Column(
-                                                horizontalAlignment = Alignment.CenterHorizontally,
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .clip(RoundedCornerShape(16.dp))
-                                                    .background(if (sel) liveAccent.copy(alpha = 0.18f) else NothingColors.SurfaceElevated)
-                                                    .border(if (sel) 1.5.dp else 1.dp, if (sel) liveAccent else NothingColors.Border, RoundedCornerShape(16.dp))
-                                                    .clickable {
-                                                        NothingHaptics.tick()
-                                                        AppSettings.setAccentColor(id)
-                                                    }
-                                                    .padding(vertical = 11.dp)
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(26.dp)
-                                                        .clip(CircleShape)
-                                                        .background(if (id == "ambilight") liveAccent else swatchColor)
-                                                        .border(1.5.dp, Color.White.copy(alpha = 0.8f), CircleShape)
-                                                )
-                                                Spacer(modifier = Modifier.height(6.dp))
-                                                Text(title, color = NothingColors.White, fontWeight = FontWeight.SemiBold, fontSize = 11.sp)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            val customArgb by AppSettings.customAccentArgb.collectAsState()
+                            val activeArgb = if (accentId == "custom") customArgb else AppSettings.accentColorArgb(accentId)
+                            StudioSectionTitle("ПАЛИТРА АКЦЕНТНОГО ЦВЕТА")
+                            FullColorPalettePicker(
+                                selectedAccentId = accentId,
+                                currentArgb = activeArgb,
+                                liveColor = liveAccent,
+                                onPickCustomArgb = { AppSettings.setCustomAccentArgb(it) },
+                                onSelectPreset = { AppSettings.setAccentColor(it) }
+                            )
 
                             StudioSectionTitle("ТЕМА ОФОРМЛЕНИЯ")
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -576,7 +543,7 @@ private fun StudioToggleCard(
     }
 }
 
-private fun saveDownscaledWallpaper(context: android.content.Context, uri: Uri): File? {
+fun saveDownscaledWallpaper(context: android.content.Context, uri: Uri): File? {
     return try {
         val resolver = context.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }

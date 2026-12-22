@@ -1,13 +1,22 @@
 package com.nothingtube.app.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,13 +24,17 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,14 +45,127 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.nothingtube.app.data.AppSettings
+import com.nothingtube.app.data.NothingHaptics
 import com.nothingtube.app.ui.theme.NothingColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val SmoothGlideOut = CubicBezierEasing(0.14f, 1f, 0.24f, 1f)
+
+fun Modifier.pressScale(
+    interactionSource: MutableInteractionSource,
+    scaleDown: Float = 0.965f
+): Modifier = composed {
+    val liteMode by AppSettings.liteModeEnabled.collectAsState()
+    if (liteMode) return@composed this
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) scaleDown else 1f,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = 560f),
+        label = "pressScale"
+    )
+    this.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+}
+
+fun Modifier.bounceClickable(
+    enabled: Boolean = true,
+    scaleDown: Float = 0.965f,
+    haptic: Boolean = true,
+    onClick: () -> Unit
+): Modifier = composed {
+    val interactionSource = remember { MutableInteractionSource() }
+    this
+        .pressScale(interactionSource, scaleDown)
+        .clickable(
+            interactionSource = interactionSource,
+            indication = LocalIndication.current,
+            enabled = enabled
+        ) {
+            if (haptic) NothingHaptics.tick()
+            onClick()
+        }
+}
+
+@Composable
+fun SmoothSegmentedControl(
+    options: List<Pair<String, String>>,
+    selectedId: String,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (options.isEmpty()) return
+    val liteMode by AppSettings.liteModeEnabled.collectAsState()
+    val selectedIndex = options.indexOfFirst { it.first == selectedId }.coerceAtLeast(0)
+    val trackBg = if (NothingColors.isLightTheme) Color(0xFFE6E6EE) else Color(0xFF17171E)
+    val thumbBg = NothingColors.Red
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(40.dp)
+            .clip(RoundedCornerShape(13.dp))
+            .background(trackBg)
+            .border(0.8.dp, NothingColors.Border, RoundedCornerShape(13.dp))
+            .padding(3.dp)
+    ) {
+        val slotWidth = maxWidth / options.size.toFloat()
+        val targetOffset = slotWidth * selectedIndex
+        val animatedOffset by animateDpAsState(
+            targetValue = targetOffset,
+            animationSpec = if (liteMode) tween(0) else spring(dampingRatio = 0.84f, stiffness = 420f),
+            label = "segThumb"
+        )
+        Box(
+            modifier = Modifier
+                .offset(x = animatedOffset)
+                .width(slotWidth)
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(10.dp))
+                .background(thumbBg)
+        )
+        Row(modifier = Modifier.fillMaxSize()) {
+            options.forEach { (id, label) ->
+                val selected = id == selectedId
+                val textColor by animateColorAsState(
+                    targetValue = if (selected) Color.White else NothingColors.TextSecondary,
+                    animationSpec = tween(if (liteMode) 0 else 180),
+                    label = "segText"
+                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            if (!selected) {
+                                NothingHaptics.tick()
+                                onSelect(id)
+                            }
+                        }
+                        .padding(horizontal = 4.dp)
+                ) {
+                    Text(
+                        text = label,
+                        color = textColor,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
 
 fun Modifier.staggeredEntrance(
     enabled: Boolean,

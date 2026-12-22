@@ -108,7 +108,12 @@ fun NothingPillTag(
     onClick: (() -> Unit)? = null
 ) {
     val isLight = NothingColors.isLightTheme
-    val bg = if (accent) NothingColors.Red else if (isLight) NothingColors.Surface else Color(0xD815151B)
+    val targetBg = if (accent) NothingColors.Red else if (isLight) NothingColors.Surface else Color(0xD815151B)
+    val bg by androidx.compose.animation.animateColorAsState(
+        targetValue = targetBg,
+        animationSpec = tween(180),
+        label = "pillBg"
+    )
     val borderBrush = if (accent) {
         Brush.verticalGradient(listOf(Color(0x55FFFFFF), NothingColors.Red))
     } else {
@@ -118,7 +123,7 @@ fun NothingPillTag(
         shape = CircleShape,
         color = bg,
         border = BorderStroke(1.dp, borderBrush),
-        modifier = if (onClick != null) Modifier.clip(CircleShape).clickable(onClick = onClick) else Modifier
+        modifier = if (onClick != null) Modifier.clip(CircleShape).bounceClickable(scaleDown = 0.94f, haptic = false, onClick = onClick) else Modifier
     ) {
         Text(
             text = text,

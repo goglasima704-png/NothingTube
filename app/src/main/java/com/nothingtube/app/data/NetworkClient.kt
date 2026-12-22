@@ -95,9 +95,15 @@ object NetworkClient {
     }
 
     val streamingHttpClient: OkHttpClient by lazy {
+        val streamDispatcher = Dispatcher().apply {
+            maxRequests = 40
+            maxRequestsPerHost = 16
+        }
         okHttpClient.newBuilder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
+            .dispatcher(streamDispatcher)
+            .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
             .callTimeout(0, TimeUnit.SECONDS)
             .build()
     }

@@ -2568,56 +2568,6 @@ private fun NothingTubeApp() {
                     }
 
                     else -> {
-                        Column(modifier = Modifier.fillMaxSize()) {
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = if (NothingColors.isLightTheme) NothingColors.Surface else Color(0xEB13131B),
-                            border = BorderStroke(
-                                1.dp,
-                                androidx.compose.ui.graphics.Brush.verticalGradient(
-                                    listOf(NothingColors.Red.copy(alpha = 0.72f), NothingColors.Border)
-                                )
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
-                                .clip(RoundedCornerShape(20.dp))
-                                .clickable {
-                                    NothingHaptics.tap()
-                                    showAppearanceStudio = true
-                                }
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)
-                            ) {
-                                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                                    Text(
-                                        text = "Оформление, Обои, Ambilight и Lite",
-                                        color = NothingColors.White,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.5.sp
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = "Акцентные цвета, свои обои, настройка подсветки и режим для старых телефонов",
-                                        color = NothingColors.TextSecondary,
-                                        fontSize = 11.sp,
-                                        lineHeight = 14.sp
-                                    )
-                                }
-                                NothingPillTag(
-                                    text = "ОТКРЫТЬ",
-                                    accent = true,
-                                    onClick = {
-                                        NothingHaptics.tap()
-                                        showAppearanceStudio = true
-                                    }
-                                )
-                            }
-                        }
-                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         SettingsScreen(
                             appVersion = appVersion,
                             isLoggedIn = isLoggedIn,
@@ -2641,8 +2591,6 @@ private fun NothingTubeApp() {
                                 }
                             }
                         )
-                        }
-                        }
                         if (false) LazyColumn(
                             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 104.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp),

@@ -919,9 +919,10 @@ fun NothingPlayerScreen(
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
+        val isLite = AppSettings.liteModeEnabled.value
         val fastLoadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(6_000, 45_000, 180, 450)
-            .setBackBuffer(15_000, true)
+            .setBufferDurationsMs(5_000, if (isLite) 22_000 else 50_000, 150, 400)
+            .setBackBuffer(if (isLite) 6_000 else 15_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
         ExoPlayer.Builder(context)
@@ -1126,7 +1127,7 @@ fun NothingPlayerScreen(
                 val nextDur = d / 1000f
                 if (nextDur != exoDurationSec) exoDurationSec = nextDur
             }
-            delay(if (exoIsPlaying) 250L else 600L)
+            delay(if (exoIsPlaying) (if (appCfg.liteModeEnabled) 450L else 250L) else 700L)
         }
     }
 
@@ -4628,11 +4629,13 @@ private fun HudCircleButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val btnInteraction = remember { MutableInteractionSource() }
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(size)
             .alpha(if (enabled) 1f else 0.38f)
+            .then(com.nothingtube.app.ui.components.run { Modifier.pressScale(btnInteraction, 0.90f) })
             .clip(CircleShape)
             .background(
                 Brush.verticalGradient(listOf(Color(0xCC181822), Color(0xB80A0A0F)))
@@ -4643,7 +4646,12 @@ private fun HudCircleButton(
                 else Brush.verticalGradient(listOf(Color(0x52FFFFFF), Color(0x20FFFFFF))),
                 CircleShape
             )
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(
+                interactionSource = btnInteraction,
+                indication = androidx.compose.foundation.LocalIndication.current,
+                enabled = enabled,
+                onClick = onClick
+            )
     ) {
         Icon(
             imageVector = icon,
@@ -4661,9 +4669,11 @@ internal fun ActionChip(
     accent: Boolean,
     onClick: () -> Unit
 ) {
+    val chipInteraction = remember { MutableInteractionSource() }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
+            .then(com.nothingtube.app.ui.components.run { Modifier.pressScale(chipInteraction, 0.94f) })
             .clip(CircleShape)
             .background(if (accent) NothingColors.Red else Color(0x20FFFFFF))
             .border(
@@ -4672,7 +4682,11 @@ internal fun ActionChip(
                 else Brush.verticalGradient(listOf(Color(0x36FFFFFF), Color(0x14FFFFFF))),
                 CircleShape
             )
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = chipInteraction,
+                indication = androidx.compose.foundation.LocalIndication.current,
+                onClick = onClick
+            )
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
         val chipFg = if (accent) Color.White else NothingColors.White
