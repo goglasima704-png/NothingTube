@@ -79,12 +79,15 @@ jobs:
           tag = os.environ['RELEASE_TAG'].strip()
           ver = tag.lstrip('vV')
           notes = ''
+          base_ver = re.sub(r'[a-zA-Z]+$', '', ver)
           if os.path.exists('CHANGELOG.md'):
-              text = open('CHANGELOG.md', encoding='utf-8').read()
-              pattern = rf'(?ms)^## \[?v?{re.escape(ver)}\]?[^\n]*\n(.*?)(?=^## |\Z)'
-              m = re.search(pattern, text)
-              if m:
-                  notes = m.group(1).strip()
+              text = open('CHANGELOG.md', encoding='utf-8', errors='replace').read()
+              for cand in ([ver, base_ver] if base_ver and base_ver != ver else [ver]):
+                  pattern = rf'(?ms)^## \[?v?{re.escape(cand)}\]?[^\n]*\n(.*?)(?=^## |\Z)'
+                  m = re.search(pattern, text)
+                  if m:
+                      notes = m.group(1).strip()
+                      break
           if not notes:
               try:
                   log = subprocess.check_output(['git', 'log', '-n', '10', '--pretty=format:- %s'], text=True).strip()

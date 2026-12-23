@@ -942,6 +942,7 @@ fun NothingPlayerScreen(
     onNextVideo: (currentSec: Float, nextCandidate: VideoCardItem?) -> Unit = { _, _ -> },
     isMinimized: Boolean = false,
     isInPipMode: Boolean = false,
+    expandSignal: Int = 0,
     onMinimize: () -> Unit = {},
     onExpand: () -> Unit = {},
     activeNavTab: String = "feed",
@@ -2315,7 +2316,10 @@ fun NothingPlayerScreen(
     }
 
     var screenEntered by remember(initialVideo.url) { mutableStateOf(false) }
-    LaunchedEffect(initialVideo.url) { screenEntered = true }
+    LaunchedEffect(initialVideo.url, expandSignal) {
+        dismissDragPx = 0f
+        screenEntered = true
+    }
     val enterOffsetY by animateFloatAsState(
         targetValue = if (screenEntered) 0f else 48f,
         animationSpec = spring(dampingRatio = 0.84f, stiffness = 380f),
@@ -2381,6 +2385,11 @@ fun NothingPlayerScreen(
             Modifier
                 .fillMaxSize()
                 .background(if (inPip) Color.Black else NothingColors.Black)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
         }
     ) {
         if (!isFullscreen && !compactMini && !inPip) {
@@ -4258,6 +4267,7 @@ private fun NothingPlayerHud(
     val hudContext = LocalContext.current
     val hudActivity = hudContext as? Activity
     val hudScope = rememberCoroutineScope()
+    val dismissThresholdPx = androidx.compose.ui.platform.LocalDensity.current.density * 120f
     val audioManager = remember(hudContext) { hudContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     val currentOnToggleHud by rememberUpdatedState(onToggleHud)
     val currentOnSwipeProgress by rememberUpdatedState(onSwipeDownProgress)
@@ -4488,7 +4498,7 @@ private fun NothingPlayerHud(
                             currentOnGestureOverlay(null, 0f, true)
                         }
                         3 -> {
-                            if (!currentLocked && totalDown > 115f) {
+                            if (!currentLocked && totalDown > dismissThresholdPx) {
                                 currentOnSwipeDismiss()
                             } else {
                                 currentOnSwipeProgress(0f)

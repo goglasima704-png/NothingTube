@@ -599,7 +599,7 @@ private fun NothingTubeApp() {
     val antiClickbaitThumbs = AppSettings.antiClickbaitThumbs.value
     val antiClickbaitApi = AppSettings.antiClickbaitDeArrowApi.value
     val nightAudioEnabled = AppSettings.nightAudioEnabled.value
-    var showWhatsNewDialog by remember { mutableStateOf(AppSessionCache.shouldShowWhatsNew(context, appVersionKey)) }
+    val showWhatsNewDialog = false
     val topGlowEnabled by AppSettings.topGlowEnabled.collectAsState()
     val wallpaperPath by AppSettings.wallpaperPath.collectAsState()
     val wallpaperDim by AppSettings.wallpaperDim.collectAsState()
@@ -681,6 +681,8 @@ private fun NothingTubeApp() {
     var isPlayerMinimized by remember { mutableStateOf(restoredSession?.minimized ?: false) }
     var activeVideoStartSec by remember { mutableStateOf(restoredSession?.positionSec ?: 0f) }
     var prevActiveUrl by remember { mutableStateOf(restoredSession?.video?.url) }
+    var lastVideoOpenElapsedMs by remember { mutableStateOf(0L) }
+    var playerExpandNonce by remember { mutableStateOf(0) }
     LaunchedEffect(activeVideo?.url, isPlayerMinimized) {
         val cur = activeVideo
         if (cur == null) {
@@ -707,6 +709,19 @@ private fun NothingTubeApp() {
     }
     var videoBackStack by remember { mutableStateOf<List<Pair<VideoCardItem, Float>>>(emptyList()) }
     var videoForwardStack by remember { mutableStateOf<List<Pair<VideoCardItem, Float>>>(emptyList()) }
+    val openVideoFull: (VideoCardItem, Float, Boolean) -> Unit = { video, startSec, clearStack ->
+        lastVideoOpenElapsedMs = SystemClock.elapsedRealtime()
+        MainActivity.isInPipModeFlow.value = false
+        MainActivity.isEnteringPipFlow.value = false
+        activeVideoStartSec = startSec
+        if (clearStack) {
+            videoBackStack = emptyList()
+            videoForwardStack = emptyList()
+        }
+        activeVideo = video
+        isPlayerMinimized = false
+        playerExpandNonce++
+    }
     val incomingYouTubeLink by IncomingLinkHandler.pendingLink.collectAsState()
     val askBeforeOpeningLinks by AppSettings.askBeforeOpeningLinks.collectAsState()
     var pendingLinkChoice by remember { mutableStateOf(IncomingLinkHandler.pendingLink.value) }
@@ -1368,8 +1383,19 @@ private fun NothingTubeApp() {
                     isLoggedIn = isLoggedIn,
                     isMinimized = isPlayerMinimized,
                     isInPipMode = isInPipMode,
-                    onMinimize = { isPlayerMinimized = true },
-                    onExpand = { isPlayerMinimized = false },
+                    expandSignal = playerExpandNonce,
+                    onMinimize = {
+                        if (SystemClock.elapsedRealtime() - lastVideoOpenElapsedMs >= 800L) {
+                            isPlayerMinimized = true
+                        }
+                    },
+                    onExpand = {
+                        lastVideoOpenElapsedMs = SystemClock.elapsedRealtime()
+                        MainActivity.isInPipModeFlow.value = false
+                        MainActivity.isEnteringPipFlow.value = false
+                        isPlayerMinimized = false
+                        playerExpandNonce++
+                    },
                     canGoPrevious = videoBackStack.isNotEmpty(),
                     hasForwardHistory = videoForwardStack.isNotEmpty(),
                     onPreviousVideo = { currentSec ->
@@ -1520,15 +1546,7 @@ private fun NothingTubeApp() {
                 onDismiss = { pendingLinkChoice = null }
             )
         }
-        if (showWhatsNewDialog && hasCompletedOnboarding && !showLaunchSplash) {
-            WhatsNewDialog(
-                appVersion = appVersion,
-                onDismiss = {
-                    AppSessionCache.markWhatsNewSeen(context, appVersionKey)
-                    showWhatsNewDialog = false
-                }
-            )
-        }
+        if (false && showWhatsNewDialog) { AppSessionCache.markWhatsNewSeen(context, appVersionKey) }
         if (showDevModeDialog) {
             com.nothingtube.app.ui.components.DevConsoleDialog(
                 appVersion = appVersion,
@@ -1861,11 +1879,7 @@ private fun NothingTubeApp() {
                                 watchProgress = progressMap[key] ?: 0f,
                                 videoUrl = item.url,
                                 onClick = {
-                                    activeVideoStartSec = WatchHistoryManager.getSavedPositionSec(item.url)
-                                    videoBackStack = emptyList()
-                                    videoForwardStack = emptyList()
-                                    activeVideo = item
-                                    isPlayerMinimized = false
+                                    openVideoFull(item, WatchHistoryManager.getSavedPositionSec(item.url), true)
                                 }
                             )
                         }
@@ -2281,11 +2295,7 @@ private fun NothingTubeApp() {
                                         avatarUrl = entry.video.avatarUrl,
                                         isLive = entry.video.isLive,
                                         onClick = {
-                                            activeVideoStartSec = resumePos
-                                            videoBackStack = emptyList()
-                                            videoForwardStack = emptyList()
-                                            activeVideo = entry.video
-                                            isPlayerMinimized = false
+                                            openVideoFull(entry.video, resumePos, true)
                                         }
                                     )
                                 }
@@ -2333,11 +2343,7 @@ private fun NothingTubeApp() {
                                         watchProgress = progressMap[key] ?: 0f,
                                         videoUrl = item.url,
                                         onClick = {
-                                            activeVideoStartSec = WatchHistoryManager.getSavedPositionSec(item.url)
-                                            videoBackStack = emptyList()
-                                            videoForwardStack = emptyList()
-                                            activeVideo = item
-                                            isPlayerMinimized = false
+                                            openVideoFull(item, WatchHistoryManager.getSavedPositionSec(item.url), true)
                                         }
                                     )
                                 }
@@ -2354,11 +2360,7 @@ private fun NothingTubeApp() {
                                         watchProgress = progressMap[key] ?: 0f,
                                         videoUrl = item.url,
                                         onClick = {
-                                            activeVideoStartSec = WatchHistoryManager.getSavedPositionSec(item.url)
-                                            videoBackStack = emptyList()
-                                            videoForwardStack = emptyList()
-                                            activeVideo = item
-                                            isPlayerMinimized = false
+                                            openVideoFull(item, WatchHistoryManager.getSavedPositionSec(item.url), true)
                                         }
                                     )
                                 }
@@ -2884,11 +2886,7 @@ private fun NothingTubeApp() {
                                     activeShortsItems = listOf(video)
                                     activeShortsIndex = 0
                                 } else {
-                                    activeVideoStartSec = startSec
-                                    videoBackStack = emptyList()
-                                    videoForwardStack = emptyList()
-                                    activeVideo = video
-                                    isPlayerMinimized = false
+                                    openVideoFull(video, startSec, true)
                                 }
                             }
                         )

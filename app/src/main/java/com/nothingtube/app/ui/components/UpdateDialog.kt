@@ -146,6 +146,15 @@ fun UpdateDialog(onDismiss: () -> Unit) {
                         .verticalScroll(rememberScrollState())
                         .padding(13.dp)
                 ) {
+                    Text(
+                        text = "ЧТО БУДЕТ В ОБНОВЛЕНИИ",
+                        color = NothingColors.TextMuted,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.5.sp,
+                        letterSpacing = 1.2.sp
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
                     val lines = release.changelog.lines().map { it.trim() }.filter { it.isNotEmpty() }
                     if (lines.isEmpty()) {
                         Text(
@@ -168,7 +177,7 @@ fun UpdateDialog(onDismiss: () -> Unit) {
                                         letterSpacing = 1.1.sp
                                     )
                                 }
-                                raw.startsWith("- ") || raw.startsWith("* ") -> {
+                                raw.startsWith("- ") || raw.startsWith("* ") || raw.startsWith("• ") -> {
                                     val body = raw.drop(2).replace("**", "").trim()
                                     Row(verticalAlignment = Alignment.Top) {
                                         Box(
