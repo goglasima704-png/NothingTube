@@ -3049,6 +3049,15 @@ fun NothingPlayerScreen(
                     sleepMinutes = mins
                     sleepEndMs = if (mins > 0) System.currentTimeMillis() + mins * 60_000L else 0L
                 },
+                audioTrackSummary = if (com.nothingtube.app.data.YandexVotManager.isActiveFor(videoId)) {
+                    com.nothingtube.app.data.YandexVotManager.state.value.sourceLabel ?: "Русский"
+                } else {
+                    "Оригинал"
+                },
+                onOpenAudioTracks = {
+                    showSettingsSheet = false
+                    com.nothingtube.app.data.YandexVotManager.toggleForVideo(videoId, resolvedTitle, durSec)
+                },
                 onLockScreen = {
                     isScreenLocked = true
                     controlsVisible = false

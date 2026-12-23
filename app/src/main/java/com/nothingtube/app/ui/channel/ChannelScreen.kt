@@ -851,29 +851,12 @@ fun ChannelScreen(
                 }
             } else {
                 item {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(
-                            listOf("new" to "Новые", "popular" to "Популярные", "old" to "Старые")
-                        ) { (mode, label) ->
-                            val selected = sortMode == mode
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (selected) NothingColors.White else NothingColors.SurfaceElevated)
-                                    .clickable { sortMode = mode }
-                                    .padding(horizontal = 14.dp, vertical = 7.dp)
-                            ) {
-                                Text(
-                                    text = label,
-                                    color = if (selected) NothingColors.Black else NothingColors.White,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp
-                                )
-                            }
-                        }
+                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        com.nothingtube.app.ui.components.SmoothSegmentedControl(
+                            options = listOf("new" to "Новые", "popular" to "Популярные", "old" to "Старые"),
+                            selectedId = sortMode,
+                            onSelect = { sortMode = it }
+                        )
                     }
                 }
 

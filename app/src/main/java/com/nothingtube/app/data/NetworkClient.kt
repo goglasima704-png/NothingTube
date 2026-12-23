@@ -70,11 +70,22 @@ object NetworkClient {
             .followSslRedirects(true)
             .addInterceptor { chain ->
                 val original = chain.request()
-                val req = if (original.header("User-Agent") == null) {
-                    original.newBuilder().header("User-Agent", USER_AGENT).build()
-                } else {
-                    original
+                val host = original.url.host.lowercase(Locale.US)
+                val isYtHost = host.endsWith("youtube.com") || host.endsWith("youtubei.googleapis.com")
+                val rb = original.newBuilder()
+                if (original.header("User-Agent") == null) {
+                    rb.header("User-Agent", USER_AGENT)
                 }
+                if (isYtHost) {
+                    rb.header("Accept-Language", "ru-RU,ru;q=0.9")
+                    val curCookie = original.header("Cookie")
+                    if (curCookie.isNullOrBlank()) {
+                        rb.header("Cookie", "PREF=hl=ru&gl=RU&f6=400")
+                    } else if (!curCookie.contains("PREF=", ignoreCase = true)) {
+                        rb.header("Cookie", "$curCookie; PREF=hl=ru&gl=RU&f6=400")
+                    }
+                }
+                val req = rb.build()
                 totalRequests.incrementAndGet()
                 val started = System.nanoTime()
                 try {

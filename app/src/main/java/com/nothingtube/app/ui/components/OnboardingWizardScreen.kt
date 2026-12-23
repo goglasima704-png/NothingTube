@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
@@ -70,8 +71,12 @@ fun OnboardingWizardScreen(onFinish: () -> Unit) {
     val miniStyle by AppSettings.miniPlayerStyle.collectAsState()
     val navStyle by AppSettings.navBarStyle.collectAsState()
     val ambEnabled by AppSettings.ambilightEnabled.collectAsState()
+    val mascotEnabled by AppSettings.mascotEnabled.collectAsState()
+    val mascotType by AppSettings.mascotType.collectAsState()
+    val newYearMode by AppSettings.newYearModeEnabled.collectAsState()
     val autoYtRu by AppSettings.autoYtRuDub.collectAsState()
     val autoSkipAds by AppSettings.autoSkipAds.collectAsState()
+    val bgPlay by AppSettings.backgroundPlaybackEnabled.collectAsState()
     val wifiQ by AppSettings.wifiQualityHeight.collectAsState()
     val mobileQ by AppSettings.mobileQualityHeight.collectAsState()
 
@@ -87,7 +92,6 @@ fun OnboardingWizardScreen(onFinish: () -> Unit) {
             .navigationBarsPadding()
             .padding(horizontal = 20.dp, vertical = 14.dp)
     ) {
-        // Верхняя полоса: логотип + шаг + пропустить
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -97,7 +101,7 @@ fun OnboardingWizardScreen(onFinish: () -> Unit) {
                 DotMatrixPlayEmblem(modifier = Modifier.size(22.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "NothingTube",
+                    text = "NothingTube 2.0",
                     color = NothingColors.White,
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp
@@ -121,7 +125,6 @@ fun OnboardingWizardScreen(onFinish: () -> Unit) {
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Индикатор 3 шагов
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
             for (i in 0..2) {
                 Box(
@@ -161,18 +164,17 @@ fun OnboardingWizardScreen(onFinish: () -> Unit) {
                             lineHeight = 29.sp
                         )
                         Text(
-                            text = "Настрой производительность под свой смартфон — потом можно поменять в любой момент в Настройках.",
+                            text = "Подбери режим производительности под свой смартфон и выбери питомца-маскота.",
                             color = NothingColors.TextSecondary,
                             fontSize = 13.5.sp,
                             lineHeight = 19.sp
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
 
                         PerfPresetCard(
                             icon = Icons.Rounded.AutoAwesome,
                             title = "Обычная версия",
                             badge = "ДЛЯ МОЩНЫХ ТЕЛЕФОНОВ",
-                            desc = "Стеклянный интерфейс Liquid Glass, живой Ambilight по кадрам видео, плавные анимации и 120 Гц.",
+                            desc = "Стеклянный интерфейс, живой Ambilight, плавные анимации и 120 Гц.",
                             selected = !liteMode,
                             accent = liveAccent,
                             cardBg = cardBg,
@@ -186,7 +188,7 @@ fun OnboardingWizardScreen(onFinish: () -> Unit) {
                             icon = Icons.Rounded.Bolt,
                             title = "Облегчённая (Lite)",
                             badge = "ДЛЯ СЛАБЫХ И СТАРЫХ",
-                            desc = "Минимум нагрузки на процессор и память, мгновенный запуск, 60 Гц, компактная лента без тяжёлых эффектов.",
+                            desc = "Минимум нагрузки на процессор и память, быстрый запуск, 60 Гц без тяжёлых эффектов.",
                             selected = liteMode,
                             accent = liveAccent,
                             cardBg = cardBg,
@@ -195,6 +197,56 @@ fun OnboardingWizardScreen(onFinish: () -> Unit) {
                                 AppSettings.applyPerformancePreset(lite = true)
                             }
                         )
+
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = cardBg,
+                            border = BorderStroke(0.8.dp, NothingColors.Border),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
+                                Text("Пиксельный маскот (можно перетащить к краю экрана)", color = NothingColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    item {
+                                        val offSel = !mascotEnabled
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            modifier = Modifier
+                                                .width(74.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(if (offSel) liveAccent.copy(alpha = 0.18f) else NothingColors.SurfaceElevated)
+                                                .border(if (offSel) 1.4.dp else 0.8.dp, if (offSel) liveAccent else NothingColors.Border, RoundedCornerShape(14.dp))
+                                                .bounceClickable(scaleDown = 0.94f) { AppSettings.setMascotEnabled(false) }
+                                                .padding(vertical = 10.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Block, contentDescription = null, tint = NothingColors.TextSecondary, modifier = Modifier.size(34.dp))
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text("Убрать", color = NothingColors.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                                        }
+                                    }
+                                    items(listOf("manul", "dino", "cat", "dog")) { id ->
+                                        val sel = mascotEnabled && mascotType == id
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            modifier = Modifier
+                                                .width(74.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(if (sel) liveAccent.copy(alpha = 0.18f) else NothingColors.SurfaceElevated)
+                                                .border(if (sel) 1.4.dp else 0.8.dp, if (sel) liveAccent else NothingColors.Border, RoundedCornerShape(14.dp))
+                                                .bounceClickable(scaleDown = 0.94f) {
+                                                    AppSettings.setMascotEnabled(true)
+                                                    AppSettings.setMascotType(id)
+                                                }
+                                                .padding(vertical = 10.dp)
+                                        ) {
+                                            PixelMascotSprite(type = id, modifier = Modifier.size(34.dp))
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text(mascotTitle(id), color = NothingColors.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     1 -> {
@@ -205,7 +257,7 @@ fun OnboardingWizardScreen(onFinish: () -> Unit) {
                             fontSize = 24.sp
                         )
                         Text(
-                            text = "Выбери тему, любой цвет акцента из палитры и удобный стиль панелей.",
+                            text = "Выбери любой цвет акцента из палитры, тему и новогодние эффекты.",
                             color = NothingColors.TextSecondary,
                             fontSize = 13.5.sp
                         )
@@ -254,6 +306,12 @@ fun OnboardingWizardScreen(onFinish: () -> Unit) {
                                     onSelect = { AppSettings.setMiniPlayerStyle(it) }
                                 )
                                 OnbToggleRow(
+                                    title = "Новогодний снег и шапочка",
+                                    subtitle = "Падающий снег на фоне и праздничная шапка на логотипе",
+                                    checked = newYearMode,
+                                    onCheckedChange = { AppSettings.setNewYearModeEnabled(it) }
+                                )
+                                OnbToggleRow(
                                     title = "Подсветка Ambilight",
                                     subtitle = "Мягкое свечение вокруг видео",
                                     checked = ambEnabled,
@@ -265,7 +323,7 @@ fun OnboardingWizardScreen(onFinish: () -> Unit) {
 
                     else -> {
                         Text(
-                            text = "Видео и озвучка",
+                            text = "Видео и звук",
                             color = NothingColors.White,
                             fontWeight = FontWeight.Bold,
                             fontSize = 24.sp
@@ -285,14 +343,21 @@ fun OnboardingWizardScreen(onFinish: () -> Unit) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
                                 OnbToggleRow(
                                     title = "Русская озвучка YouTube",
-                                    subtitle = "Автоматически включает официальный русский дубляж на иностранных видео",
+                                    subtitle = "Автоматически включает официальный русский дубляж",
                                     checked = autoYtRu,
                                     onCheckedChange = { AppSettings.setAutoYtRuDub(it) }
                                 )
                                 Box(modifier = Modifier.fillMaxWidth().height(0.6.dp).background(NothingColors.Border))
                                 OnbToggleRow(
+                                    title = "Фоновое воспроизведение",
+                                    subtitle = "Звук продолжает играть при выходе из приложения",
+                                    checked = bgPlay,
+                                    onCheckedChange = { AppSettings.setBackgroundPlaybackEnabled(it) }
+                                )
+                                Box(modifier = Modifier.fillMaxWidth().height(0.6.dp).background(NothingColors.Border))
+                                OnbToggleRow(
                                     title = "Автопропуск рекламы",
-                                    subtitle = "SponsorBlock вырезает рекламные интеграции в роликах",
+                                    subtitle = "SponsorBlock пропускает рекламные вставки в видео",
                                     checked = autoSkipAds,
                                     onCheckedChange = { AppSettings.setAutoSkipAds(it) }
                                 )
@@ -393,7 +458,7 @@ private fun PerfPresetCard(
             .clip(RoundedCornerShape(22.dp))
             .bounceClickable(scaleDown = 0.975f, onClick = onClick)
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(15.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -403,28 +468,28 @@ private fun PerfPresetCard(
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(38.dp)
+                            .size(36.dp)
                             .clip(CircleShape)
                             .background(if (selected) accent else NothingColors.SurfaceElevated)
                     ) {
-                        Icon(icon, contentDescription = null, tint = if (selected) Color.White else NothingColors.White, modifier = Modifier.size(20.dp))
+                        Icon(icon, contentDescription = null, tint = if (selected) Color.White else NothingColors.White, modifier = Modifier.size(19.dp))
                     }
                     Column {
-                        Text(title, color = NothingColors.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text(title, color = NothingColors.White, fontWeight = FontWeight.Bold, fontSize = 15.5.sp)
                         Text(badge, color = if (selected) accent else NothingColors.TextMuted, fontWeight = FontWeight.SemiBold, fontSize = 10.sp)
                     }
                 }
                 if (selected) {
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier.size(24.dp).clip(CircleShape).background(accent)
+                        modifier = Modifier.size(22.dp).clip(CircleShape).background(accent)
                     ) {
-                        Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(10.dp))
-            Text(desc, color = NothingColors.TextSecondary, fontSize = 12.5.sp, lineHeight = 18.sp)
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(desc, color = NothingColors.TextSecondary, fontSize = 12.sp, lineHeight = 17.sp)
         }
     }
 }

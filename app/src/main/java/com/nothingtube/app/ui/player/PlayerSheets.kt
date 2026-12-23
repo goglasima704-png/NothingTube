@@ -70,6 +70,7 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.ThumbDown
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -155,6 +156,8 @@ internal fun YouTubePlayerSettingsSheet(
     sleepMinutes: Int = 0,
     sleepEndMs: Long = 0L,
     onSelectSleepMinutes: (Int) -> Unit = {},
+    audioTrackSummary: String = "Оригинал",
+    onOpenAudioTracks: () -> Unit = {},
     onLockScreen: () -> Unit,
     onOpenRoadMode: () -> Unit,
     onOpenDownload: () -> Unit,
@@ -546,6 +549,7 @@ internal fun YouTubePlayerSettingsSheet(
                                 YtMenuRow(Icons.Rounded.Speed, "Скорость", null, rateSummary, true) { onSubPageChange("speed") }
                                 if (!isLocalFile) {
                                     YtMenuRow(Icons.Rounded.ClosedCaption, "Субтитры", null, captionsSummary, true) { onSubPageChange("subtitles") }
+                                    YtMenuRow(Icons.Rounded.Translate, "Звуковая дорожка", null, audioTrackSummary, true, onOpenAudioTracks)
                                 }
                                 YtMenuRow(
                                     icon = Icons.Rounded.DarkMode,

@@ -795,7 +795,7 @@ object YouTubeRepository {
                     ?: item.uploaderAvatars.lastOrNull()?.url
                     ?: fallbackAvatar
                 val views = formatViews(item.viewCount)
-                val date = item.textualUploadDate ?: ""
+                val date = localizeRelativeDateRu(item.textualUploadDate ?: "")
                 val meta = listOf(views, date).filter { it.isNotBlank() }.joinToString(" • ")
                 result.add(
                     VideoCardItem(
@@ -838,11 +838,32 @@ object YouTubeRepository {
     internal fun formatViews(count: Long): String {
         if (count < 0) return ""
         return when {
-            count >= 1_000_000_000L -> String.format(Locale.US, "%.1f МЛРД", count / 1_000_000_000.0)
-            count >= 1_000_000L -> String.format(Locale.US, "%.1f МЛН", count / 1_000_000.0)
-            count >= 1_000L -> String.format(Locale.US, "%.0f ТЫС.", count / 1_000.0)
-            else -> "$count ПРОСМ."
+            count >= 1_000_000_000L -> String.format(Locale.US, "%.1f млрд просм.", count / 1_000_000_000.0)
+            count >= 1_000_000L -> String.format(Locale.US, "%.1f млн просм.", count / 1_000_000.0)
+            count >= 10_000L -> String.format(Locale.US, "%.0f тыс. просм.", count / 1_000.0)
+            count >= 1_000L -> String.format(Locale.US, "%.1f тыс. просм.", count / 1_000.0)
+            else -> "$count просм."
         }
+    }
+
+    internal fun localizeRelativeDateRu(raw: String): String {
+        if (raw.isBlank()) return ""
+        var s = raw
+        s = s.replace(Regex("\\bStreamed\\b", RegexOption.IGNORE_CASE), "Трансляция")
+        s = s.replace(Regex("\\bPremiered\\b", RegexOption.IGNORE_CASE), "Премьера")
+        s = s.replace(Regex("\\bseconds?\\b", RegexOption.IGNORE_CASE), "сек.")
+        s = s.replace(Regex("\\bminutes?\\b", RegexOption.IGNORE_CASE), "мин.")
+        s = s.replace(Regex("\\bhours?\\b", RegexOption.IGNORE_CASE), "ч.")
+        s = s.replace(Regex("\\bdays\\b", RegexOption.IGNORE_CASE), "дн.")
+        s = s.replace(Regex("\\bday\\b", RegexOption.IGNORE_CASE), "день")
+        s = s.replace(Regex("\\bweeks\\b", RegexOption.IGNORE_CASE), "нед.")
+        s = s.replace(Regex("\\bweek\\b", RegexOption.IGNORE_CASE), "неделю")
+        s = s.replace(Regex("\\bmonths\\b", RegexOption.IGNORE_CASE), "мес.")
+        s = s.replace(Regex("\\bmonth\\b", RegexOption.IGNORE_CASE), "месяц")
+        s = s.replace(Regex("\\byears\\b", RegexOption.IGNORE_CASE), "г.")
+        s = s.replace(Regex("\\byear\\b", RegexOption.IGNORE_CASE), "год")
+        s = s.replace(Regex("\\bago\\b", RegexOption.IGNORE_CASE), "назад")
+        return s.replace(Regex("\\s{2,}"), " ").trim()
     }
 
     internal fun formatShortGridViews(count: Long, fallbackMeta: String): String {

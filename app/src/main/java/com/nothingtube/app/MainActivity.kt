@@ -76,6 +76,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontFamily
@@ -564,6 +565,8 @@ private fun NothingTubeApp() {
     val liteModeEnabled by AppSettings.liteModeEnabled.collectAsState()
     val miniPlayerStyle by AppSettings.miniPlayerStyle.collectAsState()
     val hasCompletedOnboarding by AppSettings.hasCompletedOnboarding.collectAsState()
+    val mascotEnabled by AppSettings.mascotEnabled.collectAsState()
+    val newYearModeEnabled by AppSettings.newYearModeEnabled.collectAsState()
     var showAppearanceStudio by remember { mutableStateOf(false) }
     var showLaunchSplash by remember { mutableStateOf(!AppSessionCache.hasShownSplash && startupAnimationEnabled && !liteModeEnabled) }
     var splashContentRevealed by remember { mutableStateOf(!showLaunchSplash) }
@@ -1277,6 +1280,9 @@ private fun NothingTubeApp() {
                 )
             }
         }
+        if (newYearModeEnabled && selectedTab != "shorts") {
+            com.nothingtube.app.ui.components.NewYearSnowfallOverlay(liteMode = liteModeEnabled)
+        }
         if (showNotificationsScreen) {
             Box(modifier = Modifier.fillMaxSize().zIndex(40f)) {
                 NotificationsScreen(
@@ -1782,18 +1788,30 @@ private fun NothingTubeApp() {
                                 }
                             }
                     ) {
-                        DotMatrixPlayEmblem(modifier = Modifier.size(23.dp))
-                        Spacer(modifier = Modifier.width(9.dp))
-                        Text(
-                            text = "NothingTube",
+                        Box {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                DotMatrixPlayEmblem(modifier = Modifier.size(23.dp))
+                                Spacer(modifier = Modifier.width(9.dp))
+                                Text(
+                                    text = "NothingTube",
                             color = NothingColors.White,
                             fontWeight = FontWeight.Bold,
                             fontSize = 17.sp,
                             letterSpacing = (-0.3).sp,
                             maxLines = 1,
                             softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (newYearModeEnabled) {
+                                com.nothingtube.app.ui.components.SantaHatBadge(
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(start = 18.dp)
+                                        .graphicsLayer { translationY = -10f }
+                                )
+                            }
+                        }
                         Spacer(modifier = Modifier.width(5.dp))
                         Box(
                             modifier = Modifier
@@ -2335,24 +2353,54 @@ private fun NothingTubeApp() {
                                     }
                                 }
                                 items(downloadTasks, key = { it.id }) { task ->
+                                    val animProg by androidx.compose.animation.core.animateFloatAsState(
+                                        targetValue = (task.progress / 100f).coerceIn(0f, 1f),
+                                        animationSpec = tween(220),
+                                        label = "dlProg"
+                                    )
                                     Surface(
                                         shape = RoundedCornerShape(18.dp),
-                                        color = NothingColors.Surface,
+                                        color = if (NothingColors.isLightTheme) NothingColors.Surface else Color(0xEB121218),
                                         border = BorderStroke(
-                                            1.dp,
+                                            0.85.dp,
                                             if (task.isError) NothingColors.Red else NothingColors.Border
                                         ),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Column(modifier = Modifier.padding(14.dp)) {
-                                            Text(
-                                                text = "${task.title} [${task.quality}]",
-                                                color = NothingColors.White,
-                                                fontWeight = FontWeight.SemiBold,
-                                                fontSize = 13.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text(
+                                                    text = "${task.title} [${task.quality}]",
+                                                    color = NothingColors.White,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = 13.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                                )
+                                                Box(
+                                                    contentAlignment = Alignment.Center,
+                                                    modifier = Modifier
+                                                        .size(28.dp)
+                                                        .clip(CircleShape)
+                                                        .background(NothingColors.SurfaceElevated)
+                                                        .border(0.75.dp, NothingColors.Border, CircleShape)
+                                                        .bounceClickable(scaleDown = 0.88f) {
+                                                            VideoDownloadManager.cancelDownload(task.id)
+                                                        }
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Close,
+                                                        contentDescription = "Отменить загрузку",
+                                                        tint = NothingColors.Red,
+                                                        modifier = Modifier.size(15.dp)
+                                                    )
+                                                }
+                                            }
                                             Spacer(modifier = Modifier.height(6.dp))
                                             Text(
                                                 text = if (task.etaText.isNotBlank() && !task.isError && task.progress < 100) {
@@ -2361,13 +2409,12 @@ private fun NothingTubeApp() {
                                                     task.status
                                                 },
                                                 color = if (task.isError) NothingColors.Red else NothingColors.TextSecondary,
-                                                fontFamily = FontFamily.Monospace,
-                                                fontSize = 10.sp
+                                                fontSize = 11.sp
                                             )
                                             if (!task.isError && task.progress < 100) {
                                                 Spacer(modifier = Modifier.height(8.dp))
                                                 LinearProgressIndicator(
-                                                    progress = { task.progress / 100f },
+                                                    progress = { animProg },
                                                     color = NothingColors.Red,
                                                     trackColor = NothingColors.SurfaceElevated,
                                                     modifier = Modifier
@@ -2406,18 +2453,11 @@ private fun NothingTubeApp() {
                                         }
                                     }
                                     if (savedFiles.isNotEmpty()) {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            listOf("all" to "ВСЕ (${savedFiles.size})", "video" to "ВИДЕО", "audio" to "АУДИО").forEach { (id, lbl) ->
-                                                NothingPillTag(
-                                                    text = lbl,
-                                                    accent = downloadsFilter == id,
-                                                    onClick = {
-                                                        NothingHaptics.tick()
-                                                        downloadsFilter = id
-                                                    }
-                                                )
-                                            }
-                                        }
+                                        com.nothingtube.app.ui.components.SmoothSegmentedControl(
+                                            options = listOf("all" to "Все (${savedFiles.size})", "video" to "Видео", "audio" to "Аудио"),
+                                            selectedId = downloadsFilter,
+                                            onSelect = { downloadsFilter = it }
+                                        )
                                     }
                                 }
                             }
@@ -3482,6 +3522,11 @@ private fun NothingTubeApp() {
                     .navigationBarsPadding()
                     .padding(bottom = if (navBarStyle == "dock") 0.dp else 14.dp)
                     .staggeredEntrance(startupAnimationEnabled && !liteModeEnabled, 3, 48f, 560, 0, startWhen = splashContentRevealed)
+            )
+        }
+        if (mascotEnabled && hasCompletedOnboarding && !isInPipMode && selectedTab != "shorts" && (activeVideo == null || isPlayerMinimized)) {
+            com.nothingtube.app.ui.components.FloatingPixelMascotOverlay(
+                modifier = Modifier.fillMaxSize().zIndex(120f)
             )
         }
     }

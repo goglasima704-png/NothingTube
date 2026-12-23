@@ -9,17 +9,22 @@ import android.media.MediaMuxer
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
@@ -29,8 +34,10 @@ import java.io.FileOutputStream
 import java.net.URI
 import java.nio.ByteBuffer
 import java.text.SimpleDateFormat
+import java.util.Collections
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 data class ActiveDownloadTask(
@@ -54,16 +61,28 @@ data class SavedVideoFile(
 object VideoDownloadManager {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val dateFmt = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.US)
-    private const val CHUNK_BYTES = 8L * 1024L * 1024L
+    private const val PARALLEL_CHUNK_BYTES = 3L * 1024L * 1024L
+    private const val PARALLEL_WORKERS = 3
     private const val SAFARI_UA =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15"
 
+    private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val taskCalls = ConcurrentHashMap<String, MutableList<Call>>()
+    private val cancelledIds = Collections.synchronizedSet(HashSet<String>())
+    private val cyrillicRegex = Regex("[А-Яа-яЁё]")
+
     private val downloadClient: OkHttpClient by lazy {
+        val dlDisp = Dispatcher().apply {
+            maxRequests = 32
+            maxRequestsPerHost = 12
+        }
         NetworkClient.okHttpClient.newBuilder()
+            .dispatcher(dlDisp)
+            .connectionPool(ConnectionPool(12, 5, TimeUnit.MINUTES))
             .protocols(listOf(Protocol.HTTP_1_1))
             .retryOnConnectionFailure(true)
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
             .callTimeout(0, TimeUnit.SECONDS)
             .build()
     }
@@ -73,6 +92,39 @@ object VideoDownloadManager {
 
     private val _savedFiles = MutableStateFlow<List<SavedVideoFile>>(emptyList())
     val savedFiles: StateFlow<List<SavedVideoFile>> = _savedFiles.asStateFlow()
+
+    private fun checkCancelled(taskId: String) {
+        if (cancelledIds.contains(taskId)) throw CancellationException("Отменено пользователем")
+    }
+
+    private fun newTrackedCall(taskId: String, req: Request): Call {
+        checkCancelled(taskId)
+        val call = downloadClient.newCall(req)
+        val list = taskCalls.getOrPut(taskId) { Collections.synchronizedList(ArrayList()) }
+        list.add(call)
+        if (cancelledIds.contains(taskId)) {
+            call.cancel()
+            throw CancellationException("Отменено пользователем")
+        }
+        return call
+    }
+
+    private fun untrackCall(taskId: String, call: Call) {
+        taskCalls[taskId]?.remove(call)
+    }
+
+    fun cancelDownload(taskId: String) {
+        cancelledIds.add(taskId)
+        taskCalls.remove(taskId)?.let { list ->
+            synchronized(list) {
+                list.forEach { c -> try { c.cancel() } catch (_: Throwable) {} }
+                list.clear()
+            }
+        }
+        activeJobs.remove(taskId)?.cancel()
+        _tasks.value = _tasks.value.filterNot { it.id == taskId }
+        NetworkClient.log("Загрузка отменена пользователем")
+    }
 
     private fun getVaultDir(context: Context): File {
         val base = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: context.filesDir
@@ -178,10 +230,10 @@ object VideoDownloadManager {
             .ifBlank { "NothingTube_Video" }
         val startedAtMs = System.currentTimeMillis()
 
-        updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 0, "ПОДГОТОВКА..."))
+        updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 0, "Подготовка..."))
         DownloadForegroundService.start(appCtx)
 
-        scope.launch {
+        val job = scope.launch {
             val dir = getVaultDir(appCtx)
             val isAudioOnly = quality.height <= 1 || quality.label.equals("АУДИО", ignoreCase = true)
             val outFile = uniqueFile(dir, "${cleanTitle}_${quality.label}", if (isAudioOnly) "m4a" else "mp4")
@@ -192,59 +244,60 @@ object VideoDownloadManager {
             val tmpVotM4a = File(dir, "tmp_vot_${System.currentTimeMillis()}.m4a")
 
             try {
-                // Параллельно получаем сегменты SponsorBlock и официальную русскую озвучку YouTube (если включена)
+                checkCancelled(taskId)
+                val needRuDub = preferRussianDub && !cyrillicRegex.containsMatchIn(title)
                 val (cutRangesUs, ytRuAudioPair) = if (!videoId.isNullOrBlank()) {
                     coroutineScope {
                         val sbDef = async(Dispatchers.IO) {
                             mergeCutRangesUs(SponsorBlockApi.fetchSegments(videoId))
                         }
                         val ruDef = async(Dispatchers.IO) {
-                            if (preferRussianDub) InnerTubeFallback.fetchRussianAudioStream(videoId) else null
+                            if (needRuDub) InnerTubeFallback.fetchRussianAudioStream(videoId) else null
                         }
                         sbDef.await() to ruDef.await()
                     }
                 } else {
                     emptyList<Pair<Long, Long>>() to null
                 }
+                checkCancelled(taskId)
                 val hasCuts = cutRangesUs.isNotEmpty()
                 var usedRuDub = false
                 var usedYandexVot = false
                 var preparedVotM4a: File? = null
 
-                // Если официального русского дубляжа нет, но нужна русская озвучка — запрашиваем Yandex VOT
-                if (preferRussianDub && ytRuAudioPair == null && !videoId.isNullOrBlank()) {
-                    updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 2, "ЗАПРОС RU ОЗВУЧКИ (ЯНДЕКС)..."))
+                if (needRuDub && ytRuAudioPair == null && AppSettings.allowYandexVotFallback.value && !videoId.isNullOrBlank()) {
+                    updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 2, "Запрос озвучки Яндекса..."))
                     val votRes = YandexVotApi.requestRussianAudioUrl(
                         videoId = videoId,
                         durationSec = durationSec,
                         sourceLang = "en",
-                        maxPolls = 10,
+                        maxPolls = 6,
                         onProgress = { msg ->
-                            updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 3, msg.uppercase(Locale.US)))
+                            updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 3, msg))
                         }
                     )
+                    checkCancelled(taskId)
                     val votUrl = votRes.getOrNull()
                     if (!votUrl.isNullOrBlank()) {
                         try {
-                            updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 5, "ЗАГРУЗКА RU ОЗВУЧКИ..."))
-                            downloadStreamSmart(votUrl, NetworkClient.USER_AGENT, tmpVotMp3) { _ -> }
-                            updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 8, "ПОДГОТОВКА RU АУДИО (AAC)..."))
+                            updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 5, "Загрузка озвучки..."))
+                            downloadStreamSmart(taskId, votUrl, NetworkClient.USER_AGENT, tmpVotMp3) { _ -> }
+                            updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 8, "Подготовка аудио..."))
                             if (YandexVotApi.transcodeAudioToAacM4a(tmpVotMp3, tmpVotM4a)) {
                                 preparedVotM4a = tmpVotM4a
                                 usedYandexVot = true
                                 usedRuDub = true
-                                NetworkClient.log("Скачивание: готова RU озвучка Яндекса ($cleanTitle)")
-                            } else {
-                                NetworkClient.log("Скачивание: сбой конвертации VOT MP3 -> AAC")
                             }
-                        } catch (vt: Throwable) {
-                            NetworkClient.log("Скачивание VOT ERR: ${vt.message}")
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (_: Throwable) {
                         }
                     }
                 }
                 val ruAudioPair = ytRuAudioPair
 
                 suspend fun executeQuality(activeQ: VideoQualityOption, activeUa: String, ruDub: Pair<String, String>?) {
+                    checkCancelled(taskId)
                     val localVot = preparedVotM4a?.takeIf { it.exists() && it.length() > 1_024L }
                     if (isAudioOnly && localVot != null) {
                         if (!localVot.renameTo(outFile)) {
@@ -286,32 +339,38 @@ object VideoDownloadManager {
                             if (hlsUsedRu) usedRuDub = true
                         }
                         localVot != null && !isAudioOnly -> {
-                            updateTask(ActiveDownloadTask(taskId, cleanTitle, effectiveQ.label, 10, "ВИДЕО 0%"))
-                            downloadStreamSmart(effectiveQ.videoUrl, videoUa, tmpVideo) { pct ->
+                            updateTask(ActiveDownloadTask(taskId, cleanTitle, effectiveQ.label, 10, "Видео 0%"))
+                            downloadStreamSmart(taskId, effectiveQ.videoUrl, videoUa, tmpVideo) { pct ->
                                 val mapped = (10 + (pct * 0.80f).toInt()).coerceIn(10, 90)
                                 val eta = estimateEta(startedAtMs, mapped)
-                                updateTask(ActiveDownloadTask(taskId, cleanTitle, effectiveQ.label, mapped, "ВИДЕО $pct%", eta))
+                                updateTask(ActiveDownloadTask(taskId, cleanTitle, effectiveQ.label, mapped, "Видео $pct%", eta))
                             }
-                            val muxStatus = if (hasCuts) "СКЛЕЙКА RU + ВЫРЕЗКА..." else "СКЛЕЙКА С RU ОЗВУЧКОЙ..."
+                            checkCancelled(taskId)
+                            val muxStatus = if (hasCuts) "Склейка и вырезка рекламы..." else "Склейка MP4..."
                             updateTask(ActiveDownloadTask(taskId, cleanTitle, effectiveQ.label, 93, muxStatus))
                             try {
-                                muxMp4(tmpVideo, localVot, outFile, cutRangesUs, normalizePts = true)
+                                muxMp4(taskId, tmpVideo, localVot, outFile, cutRangesUs, normalizePts = true)
+                            } catch (ce: CancellationException) {
+                                throw ce
                             } catch (_: Throwable) {
                                 outFile.delete()
-                                muxMp4(tmpVideo, localVot, outFile, emptyList(), normalizePts = true)
+                                muxMp4(taskId, tmpVideo, localVot, outFile, emptyList(), normalizePts = true)
                             }
                         }
                         !effectiveQ.isVideoOnly || effectiveQ.audioUrl.isNullOrBlank() -> {
-                            updateTask(ActiveDownloadTask(taskId, cleanTitle, effectiveQ.label, 1, if (usedRuDub) "RU АУДИО..." else "ЗАГРУЗКА..."))
-                            downloadStreamSmart(effectiveQ.videoUrl, videoUa, tmpVideo) { pct ->
+                            updateTask(ActiveDownloadTask(taskId, cleanTitle, effectiveQ.label, 1, if (usedRuDub) "RU аудио..." else "Загрузка..."))
+                            downloadStreamSmart(taskId, effectiveQ.videoUrl, videoUa, tmpVideo) { pct ->
                                 val mapped = if (hasCuts) (pct * 0.90f).toInt().coerceIn(1, 90) else pct
                                 val eta = estimateEta(startedAtMs, mapped)
-                                updateTask(ActiveDownloadTask(taskId, cleanTitle, effectiveQ.label, mapped, "ЗАГРУЗКА $pct%", eta))
+                                updateTask(ActiveDownloadTask(taskId, cleanTitle, effectiveQ.label, mapped, "Загрузка $pct%", eta))
                             }
+                            checkCancelled(taskId)
                             if (hasCuts && !isAudioOnly) {
-                                updateTask(ActiveDownloadTask(taskId, cleanTitle, effectiveQ.label, 93, "ВЫРЕЗКА СПОНСОРА..."))
+                                updateTask(ActiveDownloadTask(taskId, cleanTitle, effectiveQ.label, 93, "Вырезка рекламы..."))
                                 try {
-                                    muxSingleToMp4(tmpVideo, outFile, cutRangesUs)
+                                    muxSingleToMp4(taskId, tmpVideo, outFile, cutRangesUs)
+                                } catch (ce: CancellationException) {
+                                    throw ce
                                 } catch (_: Throwable) {
                                     outFile.delete()
                                     tmpVideo.copyTo(outFile, overwrite = true)
@@ -324,28 +383,31 @@ object VideoDownloadManager {
                             }
                         }
                         else -> {
-                            updateTask(ActiveDownloadTask(taskId, cleanTitle, effectiveQ.label, 1, "ВИДЕО 0%"))
-                            downloadStreamSmart(effectiveQ.videoUrl, videoUa, tmpVideo) { pct ->
+                            updateTask(ActiveDownloadTask(taskId, cleanTitle, effectiveQ.label, 1, "Видео 0%"))
+                            downloadStreamSmart(taskId, effectiveQ.videoUrl, videoUa, tmpVideo) { pct ->
                                 val mapped = (pct * 0.72f).toInt().coerceIn(1, 72)
                                 val eta = estimateEta(startedAtMs, mapped)
-                                updateTask(ActiveDownloadTask(taskId, cleanTitle, effectiveQ.label, mapped, "ВИДЕО $pct%", eta))
+                                updateTask(ActiveDownloadTask(taskId, cleanTitle, effectiveQ.label, mapped, "Видео $pct%", eta))
                             }
-                            val audioTag = if (usedRuDub) "RU ОЗВУЧКА" else "АУДИО"
+                            checkCancelled(taskId)
+                            val audioTag = if (usedRuDub) "RU озвучка" else "Аудио"
                             updateTask(ActiveDownloadTask(taskId, cleanTitle, effectiveQ.label, 74, "$audioTag 0%", estimateEta(startedAtMs, 74)))
                             try {
-                                downloadStreamSmart(effectiveQ.audioUrl, audioUa, tmpAudio) { pct ->
+                                downloadStreamSmart(taskId, effectiveQ.audioUrl, audioUa, tmpAudio) { pct ->
                                     val mapped = 72 + (pct * 0.18f).toInt().coerceIn(0, 18)
                                     val eta = estimateEta(startedAtMs, mapped)
                                     updateTask(ActiveDownloadTask(taskId, cleanTitle, effectiveQ.label, mapped, "$audioTag $pct%", eta))
                                 }
+                            } catch (ce: CancellationException) {
+                                throw ce
                             } catch (audioErr: Throwable) {
                                 if (usedRuDub && !activeQ.audioUrl.isNullOrBlank() && activeQ.audioUrl != effectiveQ.audioUrl) {
                                     usedRuDub = false
                                     tmpAudio.delete()
-                                    downloadStreamSmart(activeQ.audioUrl, activeUa, tmpAudio) { pct ->
+                                    downloadStreamSmart(taskId, activeQ.audioUrl, activeUa, tmpAudio) { pct ->
                                         val mapped = 72 + (pct * 0.18f).toInt().coerceIn(0, 18)
                                         val eta = estimateEta(startedAtMs, mapped)
-                                        updateTask(ActiveDownloadTask(taskId, cleanTitle, effectiveQ.label, mapped, "АУДИО $pct%", eta))
+                                        updateTask(ActiveDownloadTask(taskId, cleanTitle, effectiveQ.label, mapped, "Аудио $pct%", eta))
                                     }
                                 } else if (usedRuDub && !activeQ.isVideoOnly) {
                                     usedRuDub = false
@@ -354,14 +416,17 @@ object VideoDownloadManager {
                                     throw audioErr
                                 }
                             }
+                            checkCancelled(taskId)
                             if (tmpAudio.exists() && tmpAudio.length() > 0L) {
-                                val muxStatus = if (hasCuts) "СКЛЕЙКА И ВЫРЕЗКА СПОНСОРА..." else "СКЛЕЙКА MP4..."
+                                val muxStatus = if (hasCuts) "Склейка и вырезка рекламы..." else "Склейка MP4..."
                                 updateTask(ActiveDownloadTask(taskId, cleanTitle, effectiveQ.label, 92, muxStatus))
                                 try {
-                                    muxMp4(tmpVideo, tmpAudio, outFile, cutRangesUs)
+                                    muxMp4(taskId, tmpVideo, tmpAudio, outFile, cutRangesUs)
+                                } catch (ce: CancellationException) {
+                                    throw ce
                                 } catch (_: Throwable) {
                                     outFile.delete()
-                                    muxMp4(tmpVideo, tmpAudio, outFile, emptyList())
+                                    muxMp4(taskId, tmpVideo, tmpAudio, outFile, emptyList())
                                 }
                             } else {
                                 if (!tmpVideo.renameTo(outFile)) {
@@ -375,21 +440,22 @@ object VideoDownloadManager {
 
                 try {
                     executeQuality(quality, userAgent, ruAudioPair)
+                } catch (ce: CancellationException) {
+                    throw ce
                 } catch (firstErr: Throwable) {
+                    checkCancelled(taskId)
                     val low = (firstErr.message ?: "").lowercase(Locale.US)
                     val canRetryProxy = low.contains("403") ||
                         low.contains("stream was reset") ||
                         low.contains("internal_error") ||
-                        low.contains("unexpected end of stream") ||
-                        low.contains("cancel")
+                        low.contains("unexpected end of stream")
                     if (canRetryProxy && !videoId.isNullOrBlank()) {
                         tmpVideo.delete()
                         tmpAudio.delete()
                         tmpTs.delete()
                         outFile.delete()
                         usedRuDub = false
-                        updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 2, "ПОВТОР ЧЕРЕЗ ПРОКСИ..."))
-                        NetworkClient.log("Сбой потока (${firstErr.message}) — пробую прокси Invidious")
+                        updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 2, "Повтор через прокси..."))
                         val proxyOpt = InvidiousFallback.fetchProxyQuality(videoId, quality.height)
                             ?: throw firstErr
                         executeQuality(proxyOpt, proxyOpt.userAgent, null)
@@ -398,21 +464,32 @@ object VideoDownloadManager {
                     }
                 }
 
+                checkCancelled(taskId)
                 val doneStatus = buildList {
-                    add("ГОТОВО")
-                    if (usedYandexVot) add("RU ОЗВУЧКА (ЯНДЕКС)")
-                    else if (usedRuDub) add("RU ОЗВУЧКА (YT)")
-                    if (hasCuts && !isAudioOnly) add("БЕЗ СПОНСОРОВ")
+                    add("Готово")
+                    if (usedYandexVot) add("RU (Яндекс)")
+                    else if (usedRuDub) add("RU (YouTube)")
+                    if (hasCuts && !isAudioOnly) add("Без рекламы")
                 }.joinToString(" • ")
                 updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 100, doneStatus))
                 NetworkClient.log("Скачано: $cleanTitle [${quality.label}] ($doneStatus)")
                 refreshSavedFiles(appCtx)
+            } catch (_: CancellationException) {
+                outFile.delete()
+                _tasks.value = _tasks.value.filterNot { it.id == taskId }
             } catch (t: Throwable) {
                 outFile.delete()
-                val msg = t.message ?: t.javaClass.simpleName
-                NetworkClient.log("Ошибка загрузки: $msg")
-                updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 0, "ОШИБКА: $msg", isError = true))
+                if (cancelledIds.contains(taskId)) {
+                    _tasks.value = _tasks.value.filterNot { it.id == taskId }
+                } else {
+                    val msg = t.message ?: t.javaClass.simpleName
+                    NetworkClient.log("Ошибка загрузки: $msg")
+                    updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 0, "Ошибка: $msg", isError = true))
+                }
             } finally {
+                activeJobs.remove(taskId)
+                taskCalls.remove(taskId)
+                cancelledIds.remove(taskId)
                 tmpVideo.delete()
                 tmpAudio.delete()
                 tmpTs.delete()
@@ -420,6 +497,7 @@ object VideoDownloadManager {
                 tmpVotM4a.delete()
             }
         }
+        activeJobs[taskId] = job
     }
 
     fun clearFinishedTasks() {
@@ -427,6 +505,7 @@ object VideoDownloadManager {
     }
 
     private fun updateTask(task: ActiveDownloadTask) {
+        if (cancelledIds.contains(task.id)) return
         val current = _tasks.value.toMutableList()
         val idx = current.indexOfFirst { it.id == task.id }
         if (idx >= 0) current[idx] = task else current.add(0, task)
@@ -439,13 +518,13 @@ object VideoDownloadManager {
         if (elapsedMs < 1500L) return ""
         val remainingSec = ((elapsedMs * (100 - pct)) / (pct * 1000L)).coerceAtLeast(1L)
         return when {
-            remainingSec < 60L -> "осталось ~${remainingSec} сек"
+            remainingSec < 60L -> "~${remainingSec} сек"
             remainingSec < 3600L -> {
                 val m = remainingSec / 60L
                 val s = remainingSec % 60L
-                if (s > 0L) "осталось ~${m} мин ${s} сек" else "осталось ~${m} мин"
+                if (s > 0L) "~${m} мин ${s} сек" else "~${m} мин"
             }
-            else -> "осталось ~${remainingSec / 3600L} ч"
+            else -> "~${remainingSec / 3600L} ч"
         }
     }
 
@@ -489,27 +568,35 @@ object VideoDownloadManager {
         return b.build()
     }
 
-    private fun fetchText(url: String, userAgent: String): String {
-        downloadClient.newCall(buildMediaRequest(url, userAgent)).execute().use { resp ->
-            if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
-            return resp.body?.string() ?: throw IllegalStateException("Пустой плейлист")
+    private fun fetchText(taskId: String, url: String, userAgent: String): String {
+        val call = newTrackedCall(taskId, buildMediaRequest(url, userAgent))
+        try {
+            call.execute().use { resp ->
+                if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
+                return resp.body?.string() ?: throw IllegalStateException("Пустой плейлист")
+            }
+        } finally {
+            untrackCall(taskId, call)
         }
     }
 
-    private fun downloadStreamSmart(
+    private suspend fun downloadStreamSmart(
+        taskId: String,
         url: String,
         userAgent: String,
         dest: File,
         onProgress: (Int) -> Unit
     ) {
         try {
-            doDownloadChunked(url, userAgent, dest, onProgress)
+            doDownloadParallelChunked(taskId, url, userAgent, dest, onProgress)
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (firstErr: Throwable) {
+            checkCancelled(taskId)
             val low = (firstErr.message ?: "").lowercase(Locale.US)
             if (low.contains("403") || low.contains("reset") || low.contains("internal_error") || low.contains("unexpected end")) {
                 dest.delete()
-                NetworkClient.log("Повтор загрузки прямым HTTP/1.1 GET")
-                doDownloadDirectGet(url, userAgent, dest, onProgress)
+                doDownloadDirectGet(taskId, url, userAgent, dest, onProgress)
             } else {
                 throw firstErr
             }
@@ -517,6 +604,7 @@ object VideoDownloadManager {
     }
 
     private fun doDownloadDirectGet(
+        taskId: String,
         url: String,
         userAgent: String,
         dest: File,
@@ -525,79 +613,74 @@ object VideoDownloadManager {
         val buf = ByteArray(128 * 1024)
         var downloaded = 0L
         var lastReported = -1
-        downloadClient.newCall(buildMediaRequest(url, userAgent)).execute().use { resp ->
-            if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
-            val body = resp.body ?: throw IllegalStateException("Пустой поток")
-            val total = body.contentLength()
-            body.byteStream().use { input ->
-                FileOutputStream(dest).use { output ->
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n <= 0) break
-                        output.write(buf, 0, n)
-                        downloaded += n
-                        if (total > 0L) {
-                            val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
-                            if (pct != lastReported && (pct - lastReported >= 2 || pct == 100)) {
-                                lastReported = pct
-                                onProgress(pct)
+        val call = newTrackedCall(taskId, buildMediaRequest(url, userAgent))
+        try {
+            call.execute().use { resp ->
+                if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
+                val body = resp.body ?: throw IllegalStateException("Пустой поток")
+                val total = body.contentLength()
+                body.byteStream().use { input ->
+                    FileOutputStream(dest).use { output ->
+                        while (true) {
+                            checkCancelled(taskId)
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            output.write(buf, 0, n)
+                            downloaded += n
+                            if (total > 0L) {
+                                val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
+                                if (pct != lastReported && (pct - lastReported >= 2 || pct == 100)) {
+                                    lastReported = pct
+                                    onProgress(pct)
+                                }
                             }
                         }
                     }
                 }
             }
+        } finally {
+            untrackCall(taskId, call)
         }
         if (dest.length() == 0L) throw IllegalStateException("Загружен пустой файл")
     }
 
-    private fun doDownloadChunked(
+    private suspend fun doDownloadParallelChunked(
+        taskId: String,
         url: String,
         userAgent: String,
         dest: File,
         onProgress: (Int) -> Unit
     ) {
+        val chunkSize = if (AppSettings.liteModeEnabled.value) 2L * 1024L * 1024L else PARALLEL_CHUNK_BYTES
         val buf = ByteArray(128 * 1024)
         var downloaded = 0L
         var totalLength = -1L
         var lastReported = -1
+        var fullResponse = false
 
         FileOutputStream(dest).use { output ->
-            while (true) {
-                val endByte = if (totalLength > 0L) {
-                    minOf(downloaded + CHUNK_BYTES - 1L, totalLength - 1L)
-                } else {
-                    downloaded + CHUNK_BYTES - 1L
-                }
-                val range = "bytes=$downloaded-$endByte"
-                val req = buildMediaRequest(url, userAgent, rangeHeader = range)
-                var chunkRead = 0L
-                var fullResponse = false
-
-                downloadClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        throw IllegalStateException("HTTP ${resp.code}")
-                    }
+            val firstCall = newTrackedCall(taskId, buildMediaRequest(url, userAgent, "bytes=0-${chunkSize - 1L}"))
+            try {
+                firstCall.execute().use { resp ->
+                    if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
                     val body = resp.body ?: throw IllegalStateException("Пустой поток")
                     if (resp.code == 206) {
                         val cr = resp.header("Content-Range") ?: ""
                         val slash = cr.lastIndexOf('/')
                         if (slash > 0) {
-                            val parsedTotal = cr.substring(slash + 1).trim().toLongOrNull()
-                            if (parsedTotal != null && parsedTotal > 0L) totalLength = parsedTotal
+                            totalLength = cr.substring(slash + 1).trim().toLongOrNull() ?: -1L
                         }
                     } else {
                         fullResponse = true
-                        val cl = body.contentLength()
-                        if (cl > 0L) totalLength = cl
+                        totalLength = body.contentLength()
                     }
-
                     body.byteStream().use { input ->
                         while (true) {
+                            checkCancelled(taskId)
                             val n = input.read(buf)
                             if (n <= 0) break
                             output.write(buf, 0, n)
                             downloaded += n
-                            chunkRead += n
                             if (totalLength > 0L) {
                                 val pct = ((downloaded * 100L) / totalLength).toInt().coerceIn(0, 100)
                                 if (pct != lastReported && (pct - lastReported >= 2 || pct == 100)) {
@@ -608,12 +691,67 @@ object VideoDownloadManager {
                         }
                     }
                 }
+            } finally {
+                untrackCall(taskId, firstCall)
+            }
 
-                if (fullResponse || chunkRead <= 0L) break
-                if (totalLength > 0L && downloaded >= totalLength) break
+            if (fullResponse || (totalLength > 0L && downloaded >= totalLength)) {
+                onProgress(100)
+                return
+            }
+
+            if (totalLength > downloaded) {
+                val ranges = ArrayList<Pair<Long, Long>>()
+                var pos = downloaded
+                while (pos < totalLength) {
+                    val end = minOf(pos + chunkSize - 1L, totalLength - 1L)
+                    ranges.add(pos to end)
+                    pos = end + 1L
+                }
+                for (batch in ranges.chunked(PARALLEL_WORKERS)) {
+                    checkCancelled(taskId)
+                    val parts = coroutineScope {
+                        batch.map { (start, end) ->
+                            async(Dispatchers.IO) {
+                                fetchRangeBytes(taskId, url, userAgent, start, end)
+                            }
+                        }.awaitAll()
+                    }
+                    for (data in parts) {
+                        checkCancelled(taskId)
+                        output.write(data)
+                        downloaded += data.size
+                        val pct = ((downloaded * 100L) / totalLength).toInt().coerceIn(0, 100)
+                        if (pct != lastReported) {
+                            lastReported = pct
+                            onProgress(pct)
+                        }
+                    }
+                }
+            } else {
+                while (true) {
+                    checkCancelled(taskId)
+                    val data = fetchRangeBytes(taskId, url, userAgent, downloaded, downloaded + chunkSize - 1L)
+                    if (data.isEmpty()) break
+                    output.write(data)
+                    downloaded += data.size
+                    if (data.size < chunkSize) break
+                }
             }
         }
         if (dest.length() == 0L) throw IllegalStateException("Загружен пустой файл")
+    }
+
+    private fun fetchRangeBytes(taskId: String, url: String, ua: String, start: Long, end: Long): ByteArray {
+        val call = newTrackedCall(taskId, buildMediaRequest(url, ua, "bytes=$start-$end"))
+        try {
+            call.execute().use { resp ->
+                if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
+                return resp.body?.bytes() ?: ByteArray(0)
+            }
+        } finally {
+            untrackCall(taskId, call)
+        }
     }
 
     private suspend fun downloadHlsStream(
@@ -631,8 +769,8 @@ object VideoDownloadManager {
         startedAtMs: Long,
         cutRangesUs: List<Pair<Long, Long>>
     ): Boolean {
-        updateTask(ActiveDownloadTask(taskId, cleanTitle, qualityLabel, 2, "ЧТЕНИЕ HLS..."))
-        val masterText = fetchText(masterUrl, userAgent)
+        updateTask(ActiveDownloadTask(taskId, cleanTitle, qualityLabel, 2, "Чтение HLS..."))
+        val masterText = fetchText(taskId, masterUrl, userAgent)
         val lines = masterText.lines().map { it.trim() }.filter { it.isNotEmpty() }
 
         var mediaPlaylistUrl = masterUrl
@@ -681,7 +819,7 @@ object VideoDownloadManager {
             idx++
         }
 
-        val mediaText = if (mediaPlaylistUrl == masterUrl) masterText else fetchText(mediaPlaylistUrl, userAgent)
+        val mediaText = if (mediaPlaylistUrl == masterUrl) masterText else fetchText(taskId, mediaPlaylistUrl, userAgent)
         val segUrls = mediaText.lines()
             .map { it.trim() }
             .filter { it.isNotEmpty() && !it.startsWith("#") }
@@ -694,26 +832,28 @@ object VideoDownloadManager {
         var usedExternalRu = false
         try {
             val willFetchAudio = ruFallbackAudio != null || !bestAudioUrl.isNullOrBlank()
-            downloadSegments(segUrls, userAgent, tmpTs) { done, total ->
+            downloadSegments(taskId, segUrls, userAgent, tmpTs) { done, total ->
                 val pct = if (willFetchAudio) {
                     5 + ((done * 65L) / total).toInt()
                 } else {
                     5 + ((done * 85L) / total).toInt()
                 }.coerceIn(5, 90)
-                updateTask(ActiveDownloadTask(taskId, cleanTitle, qualityLabel, pct, "ВИДЕО $done/$total", estimateEta(startedAtMs, pct)))
+                updateTask(ActiveDownloadTask(taskId, cleanTitle, qualityLabel, pct, "Видео $done/$total", estimateEta(startedAtMs, pct)))
             }
 
             val useLocalVot = !hasRuHlsAudio && localVotAudioFile != null && localVotAudioFile.exists() && localVotAudioFile.length() > 1_024L
             if (!useLocalVot && !hasRuHlsAudio && ruFallbackAudio != null) {
                 try {
-                    updateTask(ActiveDownloadTask(taskId, cleanTitle, qualityLabel, 72, "RU ОЗВУЧКА 0%", estimateEta(startedAtMs, 72)))
-                    downloadStreamSmart(ruFallbackAudio.first, ruFallbackAudio.second, tmpRuM4a) { pct ->
+                    updateTask(ActiveDownloadTask(taskId, cleanTitle, qualityLabel, 72, "RU озвучка 0%", estimateEta(startedAtMs, 72)))
+                    downloadStreamSmart(taskId, ruFallbackAudio.first, ruFallbackAudio.second, tmpRuM4a) { pct ->
                         val mapped = (70 + (pct * 0.20f).toInt()).coerceIn(70, 90)
-                        updateTask(ActiveDownloadTask(taskId, cleanTitle, qualityLabel, mapped, "RU ОЗВУЧКА $pct%", estimateEta(startedAtMs, mapped)))
+                        updateTask(ActiveDownloadTask(taskId, cleanTitle, qualityLabel, mapped, "RU озвучка $pct%", estimateEta(startedAtMs, mapped)))
                     }
                     if (tmpRuM4a.exists() && tmpRuM4a.length() > 0L) {
                         usedExternalRu = true
                     }
+                } catch (ce: CancellationException) {
+                    throw ce
                 } catch (_: Throwable) {
                     tmpRuM4a.delete()
                     usedExternalRu = false
@@ -721,41 +861,46 @@ object VideoDownloadManager {
             }
 
             if (!useLocalVot && !usedExternalRu && !bestAudioUrl.isNullOrBlank()) {
-                val audioText = fetchText(bestAudioUrl, userAgent)
+                val audioText = fetchText(taskId, bestAudioUrl, userAgent)
                 val audioSegs = audioText.lines()
                     .map { it.trim() }
                     .filter { it.isNotEmpty() && !it.startsWith("#") }
                     .map { resolveRelative(bestAudioUrl, it) }
                 if (audioSegs.isNotEmpty()) {
-                    downloadSegments(audioSegs, userAgent, tmpAudioTs) { done, total ->
+                    downloadSegments(taskId, audioSegs, userAgent, tmpAudioTs) { done, total ->
                         val pct = (70 + ((done * 20L) / total).toInt()).coerceIn(70, 90)
-                        updateTask(ActiveDownloadTask(taskId, cleanTitle, qualityLabel, pct, "АУДИО $done/$total", estimateEta(startedAtMs, pct)))
+                        updateTask(ActiveDownloadTask(taskId, cleanTitle, qualityLabel, pct, "Аудио $done/$total", estimateEta(startedAtMs, pct)))
                     }
                 }
             }
 
+            checkCancelled(taskId)
             val audioFile = when {
                 useLocalVot -> localVotAudioFile!!
                 usedExternalRu -> tmpRuM4a
                 else -> tmpAudioTs
             }
             if (useLocalVot) usedExternalRu = true
-            val muxMsg = if (cutRangesUs.isNotEmpty()) "СБОРКА И ВЫРЕЗКА СПОНСОРА..." else "СБОРКА MP4..."
+            val muxMsg = if (cutRangesUs.isNotEmpty()) "Сборка и вырезка рекламы..." else "Сборка MP4..."
             updateTask(ActiveDownloadTask(taskId, cleanTitle, qualityLabel, 93, muxMsg))
             try {
                 if (audioFile.exists() && audioFile.length() > 0L) {
-                    muxMp4(tmpTs, audioFile, outMp4, cutRangesUs, normalizePts = usedExternalRu)
+                    muxMp4(taskId, tmpTs, audioFile, outMp4, cutRangesUs, normalizePts = usedExternalRu)
                 } else {
-                    muxSingleToMp4(tmpTs, outMp4, cutRangesUs)
+                    muxSingleToMp4(taskId, tmpTs, outMp4, cutRangesUs)
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: Throwable) {
                 outMp4.delete()
                 try {
                     if (audioFile.exists() && audioFile.length() > 0L) {
-                        muxMp4(tmpTs, audioFile, outMp4, emptyList(), normalizePts = usedExternalRu)
+                        muxMp4(taskId, tmpTs, audioFile, outMp4, emptyList(), normalizePts = usedExternalRu)
                     } else {
-                        muxSingleToMp4(tmpTs, outMp4, emptyList())
+                        muxSingleToMp4(taskId, tmpTs, outMp4, emptyList())
                     }
+                } catch (ce: CancellationException) {
+                    throw ce
                 } catch (_: Throwable) {
                     outMp4.delete()
                     val tsOut = uniqueFile(fallbackDir, "${cleanTitle}_${qualityLabel}", "ts")
@@ -770,6 +915,7 @@ object VideoDownloadManager {
     }
 
     private suspend fun downloadSegments(
+        taskId: String,
         urls: List<String>,
         userAgent: String,
         dest: File,
@@ -778,7 +924,8 @@ object VideoDownloadManager {
         val total = urls.size
         var done = 0
         FileOutputStream(dest).use { out ->
-            for (batch in urls.chunked(4)) {
+            for (batch in urls.chunked(6)) {
+                checkCancelled(taskId)
                 val chunks = coroutineScope {
                     batch.map { segUrl ->
                         async(Dispatchers.IO) {
@@ -786,11 +933,17 @@ object VideoDownloadManager {
                             var lastCode = 0
                             var bytes: ByteArray? = null
                             for (ua in attempts) {
-                                downloadClient.newCall(buildMediaRequest(segUrl, ua)).execute().use { resp ->
-                                    lastCode = resp.code
-                                    if (resp.isSuccessful) {
-                                        bytes = resp.body?.bytes() ?: throw IllegalStateException("Пустой сегмент")
+                                checkCancelled(taskId)
+                                val call = newTrackedCall(taskId, buildMediaRequest(segUrl, ua))
+                                try {
+                                    call.execute().use { resp ->
+                                        lastCode = resp.code
+                                        if (resp.isSuccessful) {
+                                            bytes = resp.body?.bytes() ?: throw IllegalStateException("Пустой сегмент")
+                                        }
                                     }
+                                } finally {
+                                    untrackCall(taskId, call)
                                 }
                                 if (bytes != null) break
                             }
@@ -799,6 +952,7 @@ object VideoDownloadManager {
                     }.awaitAll()
                 }
                 for (data in chunks) {
+                    checkCancelled(taskId)
                     out.write(data)
                     done++
                 }
@@ -817,6 +971,7 @@ object VideoDownloadManager {
     }
 
     private fun muxSingleToMp4(
+        taskId: String,
         srcFile: File,
         outFile: File,
         cutRangesUs: List<Pair<Long, Long>> = emptyList()
@@ -837,12 +992,12 @@ object VideoDownloadManager {
             val buffer = ByteBuffer.allocate(1024 * 1024)
             val info = MediaCodec.BufferInfo()
             extractor.selectTrack(vTrack)
-            val actualCuts = copyVideoSamplesWithCuts(extractor, muxer, outV, buffer, info, cutRangesUs)
+            val actualCuts = copyVideoSamplesWithCuts(taskId, extractor, muxer, outV, buffer, info, cutRangesUs)
             if (outA >= 0) {
                 extractor.unselectTrack(vTrack)
                 extractor.selectTrack(aTrack)
                 extractor.seekTo(0L, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
-                copyAudioSamplesWithCuts(extractor, muxer, outA, buffer, info, actualCuts)
+                copyAudioSamplesWithCuts(taskId, extractor, muxer, outA, buffer, info, actualCuts)
             }
         } finally {
             try { if (started) muxer?.stop() } catch (_: Throwable) {}
@@ -852,6 +1007,7 @@ object VideoDownloadManager {
     }
 
     private fun muxMp4(
+        taskId: String,
         videoFile: File,
         audioFile: File,
         outFile: File,
@@ -891,9 +1047,9 @@ object VideoDownloadManager {
             val buffer = ByteBuffer.allocate(1024 * 1024)
             val info = MediaCodec.BufferInfo()
 
-            val actualCuts = copyVideoSamplesWithCuts(videoExtractor, muxer, outVideoTrack, buffer, info, cutRangesUs, videoBasePtsUs)
+            val actualCuts = copyVideoSamplesWithCuts(taskId, videoExtractor, muxer, outVideoTrack, buffer, info, cutRangesUs, videoBasePtsUs)
             if (outAudioTrack >= 0) {
-                copyAudioSamplesWithCuts(audioExtractor, muxer, outAudioTrack, buffer, info, actualCuts, audioBasePtsUs)
+                copyAudioSamplesWithCuts(taskId, audioExtractor, muxer, outAudioTrack, buffer, info, actualCuts, audioBasePtsUs)
             }
         } finally {
             try { if (started) muxer?.stop() } catch (_: Throwable) {}
@@ -911,8 +1067,8 @@ object VideoDownloadManager {
         return -1
     }
 
-    // Вырезает спонсорские интервалы по ключевым кадрам и возвращает точные границы вырезки для синхронизации аудио
     private fun copyVideoSamplesWithCuts(
+        taskId: String,
         extractor: MediaExtractor,
         muxer: MediaMuxer,
         trackIndex: Int,
@@ -927,8 +1083,10 @@ object VideoDownloadManager {
         var curCutStartUs = 0L
         var totalCutOffsetUs = 0L
         var lastWrittenPtsUs = -1L
+        var samples = 0
 
         while (true) {
+            if ((++samples and 127) == 0) checkCancelled(taskId)
             buffer.clear()
             val size = extractor.readSampleData(buffer, 0)
             if (size < 0) break
@@ -975,6 +1133,7 @@ object VideoDownloadManager {
     }
 
     private fun copyAudioSamplesWithCuts(
+        taskId: String,
         extractor: MediaExtractor,
         muxer: MediaMuxer,
         trackIndex: Int,
@@ -986,8 +1145,10 @@ object VideoDownloadManager {
         var cutIdx = 0
         var totalCutOffsetUs = 0L
         var lastWrittenPtsUs = -1L
+        var samples = 0
 
         while (true) {
+            if ((++samples and 127) == 0) checkCancelled(taskId)
             buffer.clear()
             val size = extractor.readSampleData(buffer, 0)
             if (size < 0) break
