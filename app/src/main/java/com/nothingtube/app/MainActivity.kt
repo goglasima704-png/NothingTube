@@ -495,6 +495,7 @@ class MainActivity : ComponentActivity() {
         window?.decorView?.post {
             com.nothingtube.app.data.SocialFriendsManager.init(applicationContext)
             VideoDownloadManager.refreshSavedFiles(applicationContext)
+            VideoDownloadManager.cleanupStaleTemps(applicationContext)
             AppUpdater.cleanupOldApks(applicationContext)
             com.nothingtube.app.data.NetworkClient.prewarmConnectionsAsync()
         }

@@ -44,8 +44,15 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.ThumbUp
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -113,6 +120,13 @@ fun ProfileScreen(
     var subsSyncing by remember(isLoggedIn) { mutableStateOf(false) }
     var refreshNonce by remember { mutableStateOf(0) }
     var profileSection by remember { mutableStateOf("overview") }
+    var historySearch by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    val linkedDevCode by com.nothingtube.app.data.SocialFriendsManager.linkedDeviceCode.collectAsState()
+    val remoteHandoff by com.nothingtube.app.data.SocialFriendsManager.remoteHandoff.collectAsState()
+    var handoffInput by remember(linkedDevCode) { mutableStateOf(linkedDevCode) }
+    var handoffBusy by remember { mutableStateOf(false) }
+    var handoffErr by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(isLoggedIn, refreshNonce) {
         if (!isLoggedIn) {
@@ -280,7 +294,45 @@ fun ProfileScreen(
                 }
             }
 
-            if (combinedHistory.isEmpty() && !cloudLoading) {
+            OutlinedTextField(
+                value = historySearch,
+                onValueChange = { historySearch = it },
+                placeholder = { Text("Поиск по истории...", color = NothingColors.TextMuted, fontSize = 13.sp) },
+                singleLine = true,
+                leadingIcon = {
+                    Icon(Icons.Rounded.Search, contentDescription = null, tint = NothingColors.TextSecondary, modifier = Modifier.size(18.dp))
+                },
+                trailingIcon = {
+                    if (historySearch.isNotEmpty()) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Очистить",
+                            tint = NothingColors.TextSecondary,
+                            modifier = Modifier.size(18.dp).clickable { historySearch = "" }
+                        )
+                    }
+                },
+                shape = CircleShape,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = NothingColors.Surface,
+                    unfocusedContainerColor = NothingColors.Surface,
+                    focusedBorderColor = NothingColors.Red,
+                    unfocusedBorderColor = NothingColors.Border,
+                    focusedTextColor = NothingColors.White,
+                    unfocusedTextColor = NothingColors.White,
+                    cursorColor = NothingColors.Red
+                ),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+            )
+            val qHist = historySearch.trim()
+            val localFiltered = remember(watchHistory, qHist) {
+                val list = watchHistory.map { it.video }
+                if (qHist.isEmpty()) list else list.filter { it.title.contains(qHist, true) || it.channel.contains(qHist, true) }
+            }
+            val cloudFiltered = remember(filteredCloud, qHist) {
+                if (qHist.isEmpty()) filteredCloud else filteredCloud.filter { it.title.contains(qHist, true) || it.channel.contains(qHist, true) }
+            }
+            if (localFiltered.isEmpty() && cloudFiltered.isEmpty() && !cloudLoading) {
                 Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize().padding(28.dp)) {
                     Text(
                         text = "История просмотров пуста",
@@ -295,22 +347,64 @@ fun ProfileScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(combinedHistory, key = { it.url }) { video ->
-                        val prog = progressMap[WatchHistoryManager.canonicalKey(video.url)] ?: 0f
-                        NothingWatchedVideoCard(
-                            title = video.title,
-                            channel = video.channel,
-                            meta = video.metaText,
-                            duration = video.durationText,
-                            thumbnailUrl = video.thumbnailUrl,
-                            avatarUrl = video.avatarUrl,
-                            isLive = video.isLive,
-                            watchProgress = prog,
-                            videoUrl = video.url,
-                            onClick = {
-                                onSelectVideo(video, WatchHistoryManager.getSavedPositionSec(video.url))
-                            }
-                        )
+                    if (localFiltered.isNotEmpty()) {
+                        item(key = "hdr_local_hist") {
+                            Text(
+                                text = "НЕДАВНИЕ НА ЭТОМ УСТРОЙСТВЕ (${localFiltered.size})",
+                                color = NothingColors.TextMuted,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp,
+                                letterSpacing = 1.2.sp
+                            )
+                        }
+                        items(localFiltered, key = { "lh_${it.url}" }, contentType = { "video_card" }) { video ->
+                            val prog = progressMap[WatchHistoryManager.canonicalKey(video.url)] ?: 0f
+                            NothingWatchedVideoCard(
+                                title = video.title,
+                                channel = video.channel,
+                                meta = video.metaText,
+                                duration = video.durationText,
+                                thumbnailUrl = video.thumbnailUrl,
+                                avatarUrl = video.avatarUrl,
+                                isLive = video.isLive,
+                                watchProgress = prog,
+                                videoUrl = video.url,
+                                onClick = {
+                                    onSelectVideo(video, WatchHistoryManager.getSavedPositionSec(video.url))
+                                }
+                            )
+                        }
+                    }
+                    if (cloudFiltered.isNotEmpty()) {
+                        item(key = "hdr_cloud_hist") {
+                            Text(
+                                text = "ИЗ АККАУНТА GOOGLE (${cloudFiltered.size})",
+                                color = NothingColors.TextMuted,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp,
+                                letterSpacing = 1.2.sp,
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                        }
+                        items(cloudFiltered, key = { "ch_${it.url}" }, contentType = { "video_card" }) { video ->
+                            val prog = progressMap[WatchHistoryManager.canonicalKey(video.url)] ?: 0f
+                            NothingWatchedVideoCard(
+                                title = video.title,
+                                channel = video.channel,
+                                meta = video.metaText,
+                                duration = video.durationText,
+                                thumbnailUrl = video.thumbnailUrl,
+                                avatarUrl = video.avatarUrl,
+                                isLive = video.isLive,
+                                watchProgress = prog,
+                                videoUrl = video.url,
+                                onClick = {
+                                    onSelectVideo(video, WatchHistoryManager.getSavedPositionSec(video.url))
+                                }
+                            )
+                        }
                     }
                     if (cloudLoadingMore || cloudLoading) {
                         item {
@@ -509,7 +603,101 @@ fun ProfileScreen(
             }
         }
 
-        // 1.5. Статистика использования клиента
+        // 1.5. Продолжить с другого устройства (Handoff)
+        item {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = NothingColors.Surface,
+                border = BorderStroke(1.dp, NothingColors.Border),
+                modifier = Modifier.fillMaxWidth().staggeredEntrance(profileAnim, 1, 26f, 410)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(15.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Rounded.Devices, contentDescription = null, tint = NothingColors.Red, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = "ПРОДОЛЖИТЬ С ДРУГОГО УСТРОЙСТВА",
+                            color = NothingColors.White,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.5.sp,
+                            letterSpacing = 1.sp
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = handoffInput,
+                            onValueChange = { handoffInput = it.uppercase(java.util.Locale.US).take(6); handoffErr = null },
+                            placeholder = { Text("Код 2-го устройства (6 симв.)", color = NothingColors.TextMuted, fontSize = 12.sp) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(13.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = NothingColors.SurfaceElevated,
+                                unfocusedContainerColor = NothingColors.SurfaceElevated,
+                                focusedBorderColor = NothingColors.Red,
+                                unfocusedBorderColor = NothingColors.Border,
+                                focusedTextColor = NothingColors.White,
+                                unfocusedTextColor = NothingColors.White,
+                                cursorColor = NothingColors.Red
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(NothingColors.Red)
+                                .clickable(enabled = !handoffBusy && handoffInput.isNotBlank()) {
+                                    handoffBusy = true
+                                    handoffErr = null
+                                    scope.launch {
+                                        val res = com.nothingtube.app.data.SocialFriendsManager.fetchHandoffFromCode(handoffInput)
+                                        res.onFailure { handoffErr = it.message ?: "Ошибка" }
+                                        handoffBusy = false
+                                    }
+                                }
+                                .padding(horizontal = 14.dp, vertical = 14.dp)
+                        ) {
+                            Text(if (handoffBusy) "..." else "НАЙТИ", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        }
+                    }
+                    if (!handoffErr.isNullOrBlank()) {
+                        Text(handoffErr ?: "", color = NothingColors.Red, fontSize = 11.sp)
+                    }
+                    remoteHandoff?.let { ho ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(NothingColors.SurfaceElevated)
+                                .border(1.dp, Color(0xFF30D158).copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+                                .clickable { onSelectVideo(ho.toVideoCard(), ho.positionSec) }
+                                .padding(10.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${ho.deviceName} • с ${com.nothingtube.app.data.YouTubeRepository.formatDuration(ho.positionSec.toLong())}",
+                                    color = Color(0xFF30D158),
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 9.5.sp
+                                )
+                                Text(ho.title, color = NothingColors.White, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.size(34.dp).clip(CircleShape).background(Color(0xFF30D158))
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = "Продолжить", tint = Color.Black, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 1.6. Статистика использования клиента
         item {
             ProfileUsageStatsCard(
                 modifier = Modifier.staggeredEntrance(profileAnim, 1, 28f, 420)

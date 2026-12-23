@@ -459,6 +459,19 @@ object YouTubeRepository {
                 if (fast != null && (!fast.hlsUrl.isNullOrBlank() || fast.qualities.any { it.height >= 360 })) {
                     synchronized(streamCache) { streamCache.put(videoUrl, Pair(System.currentTimeMillis(), fast)) }
                     resolved = fast
+                    val warmUrl = fast.qualities.firstOrNull { it.height in 360..1080 }?.videoUrl
+                    if (!warmUrl.isNullOrBlank()) {
+                        try {
+                            val req = okhttp3.Request.Builder()
+                                .url(warmUrl)
+                                .header("User-Agent", fast.streamUserAgent)
+                                .header("Range", "bytes=0-1023")
+                                .get()
+                                .build()
+                            NetworkClient.streamingHttpClient.newCall(req).execute().close()
+                        } catch (_: Throwable) {
+                        }
+                    }
                 }
             } catch (_: Throwable) {
             } finally {

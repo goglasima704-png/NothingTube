@@ -42,6 +42,7 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
+@androidx.compose.runtime.Immutable
 data class ActiveDownloadTask(
     val id: String,
     val title: String,
@@ -52,6 +53,7 @@ data class ActiveDownloadTask(
     val isError: Boolean = false
 )
 
+@androidx.compose.runtime.Immutable
 data class SavedVideoFile(
     val path: String,
     val name: String,
@@ -451,6 +453,22 @@ object VideoDownloadManager {
         val dir = File(base, "NothingTube")
         if (!dir.exists()) dir.mkdirs()
         return dir
+    }
+
+    fun cleanupStaleTemps(context: Context) {
+        val appCtx = context.applicationContext
+        scope.launch {
+            try {
+                val dir = getVaultDir(appCtx)
+                val cutoff = System.currentTimeMillis() - 12L * 3600L * 1000L
+                dir.listFiles()?.forEach { f ->
+                    if (f.isFile && f.name.startsWith("tmp_") && f.lastModified() < cutoff && activeJobs.isEmpty()) {
+                        f.delete()
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     fun refreshSavedFiles(context: Context) {

@@ -1332,7 +1332,7 @@ fun NothingPlayerScreen(
         if (isLocalFile) return@LaunchedEffect
         relatedLoading = true
         relatedContinuation = null
-        delay(350L)
+        delay(750L)
         val curKey = WatchHistoryManager.canonicalKey(initialVideo.url)
         val watchedMap = WatchHistoryManager.buildProgressMap(WatchHistoryManager.history.value)
         fun rankRelated(raw: List<VideoCardItem>): List<VideoCardItem> {
@@ -1482,6 +1482,14 @@ fun NothingPlayerScreen(
         }
     }
     val canGoNext = hasForwardHistory || nextCandidate != null
+    var prefetchedNextUrl by remember(initialVideo.url) { mutableStateOf<String?>(null) }
+    LaunchedEffect(nextCandidate?.url, exoPositionSec, exoDurationSec, isLocalFile) {
+        val cand = nextCandidate ?: return@LaunchedEffect
+        if (!isLocalFile && !cand.url.startsWith("file://") && exoDurationSec > 30f && exoPositionSec >= exoDurationSec - 20f && prefetchedNextUrl != cand.url) {
+            prefetchedNextUrl = cand.url
+            YouTubeRepository.prefetchStreamAsync(cand.url)
+        }
+    }
 
     val resolvedTitle = metaState.ruMeta?.title?.takeIf { it.isNotBlank() }
         ?: directDetails?.title?.takeIf { it.isNotBlank() && it != "Без названия" }
@@ -1539,6 +1547,7 @@ fun NothingPlayerScreen(
                         VideoDownloadManager.saveOfflineProgress(context, lp, cur, latestDurSec)
                     } else {
                         WatchHistoryManager.saveProgress(latestHistoryVideo, cur, latestDurSec)
+                        com.nothingtube.app.data.SocialFriendsManager.pushHandoffState(latestHistoryVideo, cur)
                         offlineLocalFile?.let { VideoDownloadManager.saveOfflineProgress(context, it.absolutePath, cur, latestDurSec) }
                     }
                 }

@@ -77,6 +77,33 @@ data class DirectMessage(
 typealias DmThreadMap = Map<String, List<DirectMessage>>
 typealias DmReadTsMap = Map<String, Long>
 
+data class DeviceHandoffEntry(
+    val fromCode: String,
+    val deviceName: String,
+    val videoId: String,
+    val videoUrl: String,
+    val title: String,
+    val channel: String,
+    val thumbnailUrl: String,
+    val positionSec: Float,
+    val updatedAtMs: Long
+) {
+    fun toVideoCard(): VideoCardItem {
+        val safeUrl = videoUrl.ifBlank { "https://www.youtube.com/watch?v=$videoId" }
+        return VideoCardItem(
+            id = safeUrl,
+            url = safeUrl,
+            title = title.ifBlank { "Видео YouTube" },
+            channel = channel.ifBlank { "YouTube" },
+            avatarUrl = null,
+            thumbnailUrl = thumbnailUrl.ifBlank { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" },
+            durationText = "",
+            metaText = "С УСТРОЙСТВА • $deviceName",
+            isLive = false
+        )
+    }
+}
+
 data class WatchInvite(
     val id: String,
     val fromCode: String,
@@ -111,6 +138,7 @@ object SocialFriendsManager {
     private const val KEY_MY_CODE = "my_friend_code"
     private const val KEY_FRIENDS_JSON = "friends_list_json"
     private const val KEY_DM_READ_TS = "dm_read_ts_json"
+    private const val KEY_LINKED_DEVICE_CODE = "linked_device_code"
     private const val CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
@@ -126,6 +154,7 @@ object SocialFriendsManager {
     @Volatile private var lastPresencePushMs: Long = 0L
     @Volatile private var lastFriendsStatusMs: Long = 0L
     @Volatile private var lastMailboxRaw: String = ""
+    @Volatile private var lastHandoffPushMs: Long = 0L
 
     private val _myFriendCode = MutableStateFlow("")
     val myFriendCode: StateFlow<String> = _myFriendCode.asStateFlow()
@@ -150,6 +179,81 @@ object SocialFriendsManager {
 
     private val _unreadDmFriendsCount = MutableStateFlow(0)
     val unreadDmFriendsCount: StateFlow<Int> = _unreadDmFriendsCount.asStateFlow()
+
+    private val _linkedDeviceCode = MutableStateFlow("")
+    val linkedDeviceCode: StateFlow<String> = _linkedDeviceCode.asStateFlow()
+
+    private val _remoteHandoff = MutableStateFlow<DeviceHandoffEntry?>(null)
+    val remoteHandoff: StateFlow<DeviceHandoffEntry?> = _remoteHandoff.asStateFlow()
+
+    fun pushHandoffState(video: VideoCardItem, positionSec: Float, force: Boolean = false) {
+        val myCode = _myFriendCode.value
+        if (myCode.length != 6 || video.url.startsWith("file://")) return
+        val vid = InnerTubeFallback.extractVideoId(video.url) ?: return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastHandoffPushMs < 12_000L) return
+        lastHandoffPushMs = now
+        scope.launch {
+            try {
+                val devName = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}".trim().take(40)
+                val body = JSONObject().apply {
+                    put("deviceName", devName)
+                    put("videoId", vid)
+                    put("videoUrl", "https://www.youtube.com/watch?v=$vid")
+                    put("title", video.title.take(120))
+                    put("channel", video.channel.take(70))
+                    put("thumbnailUrl", video.thumbnailUrl ?: "https://i.ytimg.com/vi/$vid/hqdefault.jpg")
+                    put("positionSec", positionSec.coerceAtLeast(0f).toDouble())
+                    put("updatedAtMs", JSONObject().put(".sv", "timestamp"))
+                }
+                executeJson("PUT", "$DB_BASE_URL/rooms/USR$myCode/handoff.json", body)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    suspend fun fetchHandoffFromCode(rawCode: String): Result<DeviceHandoffEntry> = withContext(Dispatchers.IO) {
+        val code = extractFriendCode(rawCode)
+            ?: return@withContext Result.failure(IllegalArgumentException("Код устройства должен содержать 6 символов"))
+        try {
+            val req = Request.Builder()
+                .url("$DB_BASE_URL/rooms/USR$code/handoff.json")
+                .header("Accept", "application/json")
+                .get()
+                .build()
+            apiClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext Result.failure(IllegalStateException("HTTP ${resp.code}"))
+                val raw = resp.body?.string()?.trim().orEmpty()
+                if (raw.isBlank() || raw == "null" || !raw.startsWith("{")) {
+                    return@withContext Result.failure(IllegalStateException("На устройстве $code пока нет сохранённого видео"))
+                }
+                val o = JSONObject(raw)
+                val vid = o.optString("videoId", "").trim()
+                if (vid.length != 11) {
+                    return@withContext Result.failure(IllegalStateException("Видео не найдено"))
+                }
+                val entry = DeviceHandoffEntry(
+                    fromCode = code,
+                    deviceName = o.optString("deviceName", "Устройство $code").ifBlank { "Устройство $code" },
+                    videoId = vid,
+                    videoUrl = o.optString("videoUrl", "https://www.youtube.com/watch?v=$vid"),
+                    title = o.optString("title", "Видео YouTube"),
+                    channel = o.optString("channel", "YouTube"),
+                    thumbnailUrl = o.optString("thumbnailUrl", "https://i.ytimg.com/vi/$vid/hqdefault.jpg"),
+                    positionSec = o.optDouble("positionSec", 0.0).toFloat().coerceAtLeast(0f),
+                    updatedAtMs = o.optLong("updatedAtMs", 0L)
+                )
+                _linkedDeviceCode.value = code
+                prefs?.edit()?.putString(KEY_LINKED_DEVICE_CODE, code)?.apply()
+                _remoteHandoff.value = entry
+                Result.success(entry)
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
 
     private val apiClient: OkHttpClient by lazy {
         NetworkClient.okHttpClient.newBuilder()
@@ -232,6 +336,7 @@ object SocialFriendsManager {
                 sp.edit().putString(KEY_MY_CODE, savedCode).apply()
             }
             _myFriendCode.value = savedCode
+            _linkedDeviceCode.value = sp.getString(KEY_LINKED_DEVICE_CODE, "") ?: ""
             _friends.value = decodeFriends(sp.getString(KEY_FRIENDS_JSON, null))
             val rawRead = sp.getString(KEY_DM_READ_TS, null)
             if (!rawRead.isNullOrBlank()) {
