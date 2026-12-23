@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -297,7 +298,7 @@ fun NothingSkeletonCard() {
         border = BorderStroke(0.75.dp, NothingColors.Border),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.androidx.compose.ui.graphics.graphicsLayer { alpha = pulseAlpha }) {
+        Column(modifier = Modifier.graphicsLayer { alpha = pulseAlpha }) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
