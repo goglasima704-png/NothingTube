@@ -324,16 +324,17 @@ internal fun VideoLikeDislikePill(
         (likesCount.toFloat() / (likesCount + dislikesCount).toFloat()).coerceIn(0f, 1f)
     } else 1f
 
+    val pillFill = if (NothingColors.isLightTheme) Color(0xFFF1F1F6) else Color(0xCC1E1E24)
+    val pillBorder = if (NothingColors.isLightTheme) Color(0xFFE0E0EA) else Color(0x18FFFFFF)
     Column(
         modifier = Modifier
             .width(androidx.compose.foundation.layout.IntrinsicSize.Max)
-            .clip(RoundedCornerShape(20.dp))
-            .background(Color(0x20FFFFFF))
+            .clip(CircleShape)
+            .background(pillFill)
             .border(
-                1.dp,
-                if (videoReaction != 0) Brush.verticalGradient(listOf(NothingColors.Red, NothingColors.Red.copy(alpha = 0.45f)))
-                else Brush.verticalGradient(listOf(Color(0x36FFFFFF), Color(0x14FFFFFF))),
-                RoundedCornerShape(20.dp)
+                0.75.dp,
+                if (videoReaction != 0) NothingColors.Red.copy(alpha = 0.7f) else pillBorder,
+                CircleShape
             )
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1595,9 +1596,9 @@ fun NothingPlayerScreen(
         }
     }
 
-    LaunchedEffect(inPip, isRoadMode, appCfg.pipEnabled, isMinimized, usingWeb, usingExo) {
+    LaunchedEffect(inPip, isRoadMode, appCfg.pipEnabled, appCfg.backgroundPlaybackEnabled, isMinimized, usingWeb, usingExo) {
         if (usingWeb) {
-            webController.setBackgroundAudioMode(isRoadMode || inPip || (appCfg.pipEnabled && !isMinimized))
+            webController.setBackgroundAudioMode(isRoadMode || inPip || appCfg.backgroundPlaybackEnabled || (appCfg.pipEnabled && !isMinimized))
             webController.setPipMode(inPip)
         }
         if (inPip) {
@@ -1713,6 +1714,9 @@ fun NothingPlayerScreen(
     val curInPip by rememberUpdatedState(inPip)
     val curPlayingState by rememberUpdatedState(currentlyPlaying)
     val curIsMinimized by rememberUpdatedState(isMinimized)
+    val curBgPlay by rememberUpdatedState(appCfg.backgroundPlaybackEnabled)
+    val curTitleState by rememberUpdatedState(resolvedTitle)
+    val curChannelState by rememberUpdatedState(resolvedChannel)
     var wasPlayingBeforeStop by remember { mutableStateOf(false) }
     DisposableEffect(context) {
         val lifecycle = (context as? LifecycleOwner)?.lifecycle
@@ -1724,32 +1728,76 @@ fun NothingPlayerScreen(
                     }
                     com.nothingtube.app.data.AppSessionCache.saveActiveVideo(context, latestHistoryVideo, latestCurSec, curIsMinimized)
                     if (!curRoadMode) {
-                        wasPlayingBeforeStop = curPlayingState || (curUsingExo && exoPlayer.playWhenReady)
-                        if (curUsingExo) {
-                            exoPlayer.pause()
-                        } else if (curUsingWeb) {
-                            webController.setBackgroundAudioMode(false)
-                            webController.pauseForBackground()
-                        }
-                        if (com.nothingtube.app.data.YandexVotManager.state.value.videoId == videoId) {
-                            com.nothingtube.app.data.YandexVotManager.stop()
+                        val playingBefore = curPlayingState || (curUsingExo && exoPlayer.playWhenReady)
+                        wasPlayingBeforeStop = playingBefore
+                        if (curBgPlay && playingBefore) {
+                            if (curUsingWeb) webController.setBackgroundAudioMode(true)
+                            BackgroundAudioService.bindControls(
+                                onTogglePlay = {
+                                    if (curUsingExo) {
+                                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                    } else {
+                                        webController.togglePlayPause()
+                                    }
+                                },
+                                onSeekBy = { delta ->
+                                    if (curUsingExo) {
+                                        val next = (exoPlayer.currentPosition + (delta * 1000f).toLong()).coerceAtLeast(0L)
+                                        exoPlayer.seekTo(next)
+                                    } else {
+                                        webController.seekBy(delta)
+                                    }
+                                },
+                                onStop = {
+                                    if (curUsingExo) exoPlayer.pause() else webController.pauseForBackground()
+                                }
+                            )
+                            BackgroundAudioService.startOrUpdate(
+                                context = context,
+                                title = curTitleState,
+                                channel = curChannelState,
+                                isPlaying = true,
+                                thumbnailUrl = initialVideo.thumbnailUrl,
+                                positionMs = (latestCurSec * 1000f).toLong(),
+                                durationMs = (latestDurSec * 1000f).toLong()
+                            )
+                        } else {
+                            if (curUsingExo) {
+                                exoPlayer.pause()
+                            } else if (curUsingWeb) {
+                                webController.setBackgroundAudioMode(false)
+                                webController.pauseForBackground()
+                            }
+                            if (com.nothingtube.app.data.YandexVotManager.state.value.videoId == videoId) {
+                                com.nothingtube.app.data.YandexVotManager.stop()
+                            }
                         }
                     }
                 }
                 Lifecycle.Event.ON_RESUME -> {
                     val shouldResume = wasPlayingBeforeStop
                     wasPlayingBeforeStop = false
+                    if (!curRoadMode) {
+                        BackgroundAudioService.stop(context)
+                    }
                     if (curUsingExo) {
                         if (exoPlayer.playbackState == androidx.media3.common.Player.STATE_IDLE) {
                             exoPlayer.prepare()
                         }
-                        if (shouldResume) {
-                            if (!exoPlayer.isPlaying) exoPlayer.play()
+                        if (exoPlayer.isPlaying || (curBgPlay && exoPlayer.playWhenReady)) {
+                            exoReady = true
+                            exoFirstFrame = true
+                        } else if (shouldResume) {
+                            exoPlayer.play()
                         } else if (exoPlayer.currentPosition > 0L) {
                             exoPlayer.seekTo(exoPlayer.currentPosition)
                         }
                     } else if (curUsingWeb) {
-                        webController.onAppResumed(shouldResume)
+                        if (curBgPlay && shouldResume) {
+                            webController.refit()
+                        } else {
+                            webController.onAppResumed(shouldResume)
+                        }
                     }
                 }
                 else -> {}
@@ -1807,16 +1855,47 @@ fun NothingPlayerScreen(
         }
     }
 
-    LaunchedEffect(sleepEndMs, isRoadMode) {
-        if (isRoadMode && sleepEndMs > 0L) {
-            val waitMs = (sleepEndMs - System.currentTimeMillis()).coerceAtLeast(0L)
-            delay(waitMs)
-            if (sleepEndMs > 0L) {
-                sleepMinutes = 0
-                sleepEndMs = 0L
-                if (usingExo) exoPlayer.pause() else if (currentlyPlaying) webController.togglePlayPause()
-                isRoadMode = false
+    LaunchedEffect(sleepEndMs, sleepMinutes) {
+        if (sleepMinutes > 0 && sleepEndMs > 0L) {
+            try {
+                val fadeMs = 10_000L
+                val rem = (sleepEndMs - System.currentTimeMillis()).coerceAtLeast(0L)
+                if (rem > fadeMs) {
+                    delay(rem - fadeMs)
+                }
+                val steps = 10
+                val fadeLeft = (sleepEndMs - System.currentTimeMillis()).coerceAtLeast(0L)
+                val stepDelay = (fadeLeft / steps).coerceAtLeast(100L)
+                for (i in steps - 1 downTo 1) {
+                    if (sleepEndMs <= 0L) break
+                    if (usingExo && !exoMuted) {
+                        exoPlayer.volume = (i / steps.toFloat()).coerceIn(0.08f, 1f)
+                    }
+                    delay(stepDelay)
+                }
+                if (sleepEndMs > 0L) {
+                    sleepMinutes = 0
+                    sleepEndMs = 0L
+                    if (usingExo) {
+                        exoPlayer.pause()
+                    } else if (currentlyPlaying) {
+                        webController.togglePlayPause()
+                    }
+                    if (isRoadMode) isRoadMode = false
+                }
+            } finally {
+                if (usingExo) {
+                    exoPlayer.volume = if (exoMuted) 0f else 1f
+                }
             }
+        }
+    }
+    LaunchedEffect(sleepMinutes, curSec, durSec) {
+        if (sleepMinutes == -1 && durSec > 5f && curSec >= durSec - 0.8f) {
+            sleepMinutes = 0
+            sleepEndMs = 0L
+            if (usingExo) exoPlayer.pause() else if (currentlyPlaying) webController.togglePlayPause()
+            if (isRoadMode) isRoadMode = false
         }
     }
 
@@ -2496,6 +2575,34 @@ fun NothingPlayerScreen(
                             .align(Alignment.TopEnd)
                             .padding(end = 12.dp, top = if (controlsVisible) 50.dp else 12.dp)
                     )
+                    if (sleepMinutes != 0 && !isSpeedBoost && gestureLabel == null) {
+                        val badgeTxt = if (sleepMinutes == -1) {
+                            "Сон: конец видео"
+                        } else {
+                            val leftMin = (((sleepEndMs - System.currentTimeMillis()).coerceAtLeast(0L) + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
+                            "Сон: $leftMin мин"
+                        }
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = if (controlsVisible) 50.dp else 12.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xCC0A0A10))
+                                .border(0.9.dp, NothingColors.Red.copy(alpha = 0.78f), CircleShape)
+                                .clickable {
+                                    settingsSubPage = "sleep"
+                                    showSettingsSheet = true
+                                }
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = badgeTxt,
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 10.sp
+                            )
+                        }
+                    }
                 }
                 if (!compactMini && !inPip && isSpeedBoost) {
                     Box(
@@ -2935,6 +3042,12 @@ fun NothingPlayerScreen(
                 onOpenPlayerCustomizer = {
                     showSettingsSheet = false
                     showPlayerCustomizerDialog = true
+                },
+                sleepMinutes = sleepMinutes,
+                sleepEndMs = sleepEndMs,
+                onSelectSleepMinutes = { mins ->
+                    sleepMinutes = mins
+                    sleepEndMs = if (mins > 0) System.currentTimeMillis() + mins * 60_000L else 0L
                 },
                 onLockScreen = {
                     isScreenLocked = true
@@ -4686,41 +4799,37 @@ internal fun ActionChip(
     onClick: () -> Unit
 ) {
     val chipInteraction = remember { MutableInteractionSource() }
+    val isLight = NothingColors.isLightTheme
+    val chipBg = if (accent) NothingColors.Red else if (isLight) Color(0xFFF1F1F6) else Color(0xCC1E1E24)
+    val chipBorder = if (accent) NothingColors.Red else if (isLight) Color(0xFFE0E0EA) else Color(0x18FFFFFF)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
-            .pressScale(chipInteraction, 0.94f)
+            .pressScale(chipInteraction, 0.95f)
             .clip(CircleShape)
-            .background(if (accent) NothingColors.Red else Color(0x20FFFFFF))
-            .border(
-                1.dp,
-                if (accent) Brush.verticalGradient(listOf(Color(0x55FFFFFF), NothingColors.Red))
-                else Brush.verticalGradient(listOf(Color(0x36FFFFFF), Color(0x14FFFFFF))),
-                CircleShape
-            )
+            .background(chipBg)
+            .border(0.75.dp, chipBorder, CircleShape)
             .clickable(
                 interactionSource = chipInteraction,
                 indication = androidx.compose.foundation.LocalIndication.current,
                 onClick = onClick
             )
-            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .padding(horizontal = 13.dp, vertical = 8.dp)
     ) {
         val chipFg = if (accent) Color.White else NothingColors.White
         Icon(
             imageVector = icon,
             contentDescription = label.ifBlank { "Действие" },
             tint = chipFg,
-            modifier = Modifier.size(14.dp)
+            modifier = Modifier.size(16.dp)
         )
         if (label.isNotBlank()) {
             Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = label,
                 color = chipFg,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-                fontSize = 10.sp,
-                letterSpacing = 0.8.sp
+                fontWeight = FontWeight.Medium,
+                fontSize = 12.5.sp
             )
         }
     }

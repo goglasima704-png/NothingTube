@@ -535,6 +535,7 @@ fun SettingsScreen(
             else -> {
                 val miniOn by AppSettings.miniPlayerEnabled.collectAsState()
                 val pipOn by AppSettings.pipEnabled.collectAsState()
+                val bgPlayOn by AppSettings.backgroundPlaybackEnabled.collectAsState()
                 val swipeOn by AppSettings.swipeGesturesEnabled.collectAsState()
                 val targetFps by AppSettings.targetFps.collectAsState()
                 val availFps by DisplayRefreshManager.availableTargets.collectAsState()
@@ -554,6 +555,13 @@ fun SettingsScreen(
                                     AppSettings.setMiniPlayerEnabled(it)
                                     if (!it) onMiniPlayerDisabled()
                                 }
+                            )
+                            CleanDivider()
+                            CleanSwitchRow(
+                                title = "Фоновое воспроизведение",
+                                subtitle = "Звук продолжает играть при выходе из приложения, а при возврате видео сразу идёт без чёрного экрана",
+                                checked = bgPlayOn,
+                                onCheckedChange = { AppSettings.setBackgroundPlaybackEnabled(it) }
                             )
                             CleanDivider()
                             CleanSwitchRow(

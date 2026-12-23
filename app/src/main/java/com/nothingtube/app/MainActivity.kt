@@ -388,7 +388,9 @@ class MainActivity : ComponentActivity() {
         if (isInPipModeFlow.value || isEnteringPipFlow.value) {
             isInPipModeFlow.value = false
             isEnteringPipFlow.value = false
-            onPipDismissedCallback?.invoke()
+            if (!AppSettings.backgroundPlaybackEnabled.value) {
+                onPipDismissedCallback?.invoke()
+            }
         }
     }
 
@@ -402,7 +404,9 @@ class MainActivity : ComponentActivity() {
         isEnteringPipFlow.value = false
         if (!isInPictureInPictureMode) {
             if (wasInPip && !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
-                onPipDismissedCallback?.invoke()
+                if (!AppSettings.backgroundPlaybackEnabled.value) {
+                    onPipDismissedCallback?.invoke()
+                }
             } else {
                 DisplayRefreshManager.applyToActivity(this, AppSettings.targetFps.value)
             }

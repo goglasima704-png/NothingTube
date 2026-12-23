@@ -69,6 +69,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.ThumbDown
 import androidx.compose.material.icons.rounded.ThumbUp
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -151,6 +152,9 @@ internal fun YouTubePlayerSettingsSheet(
     onChangeAiStrength: (Float) -> Unit = {},
     onOpenGestureZones: () -> Unit = {},
     onOpenPlayerCustomizer: () -> Unit = {},
+    sleepMinutes: Int = 0,
+    sleepEndMs: Long = 0L,
+    onSelectSleepMinutes: (Int) -> Unit = {},
     onLockScreen: () -> Unit,
     onOpenRoadMode: () -> Unit,
     onOpenDownload: () -> Unit,
@@ -297,6 +301,7 @@ internal fun YouTubePlayerSettingsSheet(
                                         "dpi" -> "Сеть и DPI"
                                         "speed" -> "Скорость"
                                         "subtitles" -> "Субтитры"
+                                        "sleep" -> "Таймер сна"
                                         else -> "Дополнительно"
                                     },
                                     color = NothingColors.White,
@@ -448,6 +453,33 @@ internal fun YouTubePlayerSettingsSheet(
                                     YtOptionRow(label = lbl, selected = selectedRate == sp, onClick = { onSelectRate(sp) })
                                 }
                             }
+                            "sleep" -> {
+                                listOf(
+                                    0 to "Выкл",
+                                    10 to "10 минут",
+                                    15 to "15 минут",
+                                    30 to "30 минут",
+                                    45 to "45 минут",
+                                    60 to "60 минут",
+                                    -1 to "В конце видео"
+                                ).forEach { (mins, lbl) ->
+                                    YtOptionRow(
+                                        label = lbl,
+                                        selected = sleepMinutes == mins,
+                                        onClick = {
+                                            onSelectSleepMinutes(mins)
+                                            onDismiss()
+                                        }
+                                    )
+                                }
+                                Text(
+                                    text = "За последние 10 секунд звук плавно затухнет, затем плеер встанет на паузу.",
+                                    color = NothingColors.TextMuted,
+                                    fontSize = 11.sp,
+                                    lineHeight = 16.sp,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
                             "subtitles" -> {
                                 if (!usingExo) {
                                     YtOptionRow(label = "Выкл", selected = !captionsEnabled, onClick = { if (captionsEnabled) onToggleWebCaptions() else onDismiss() })
@@ -522,6 +554,23 @@ internal fun YouTubePlayerSettingsSheet(
                                     value = if (nightAudioOn) "Вкл" else "Выкл",
                                     showArrow = false,
                                     onClick = { AppSettings.setNightAudioEnabled(!nightAudioOn) }
+                                )
+                                val sleepSummary = when {
+                                    sleepMinutes == -1 -> "Конец видео"
+                                    sleepMinutes > 0 && sleepEndMs > 0L -> {
+                                        val remMin = (((sleepEndMs - System.currentTimeMillis()).coerceAtLeast(0L) + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
+                                        "$remMin мин"
+                                    }
+                                    sleepMinutes > 0 -> "$sleepMinutes мин"
+                                    else -> "Выкл"
+                                }
+                                YtMenuRow(
+                                    icon = Icons.Rounded.Timer,
+                                    title = "Таймер сна",
+                                    subtitle = if (sleepMinutes != 0) "Плавное выключение видео" else null,
+                                    value = sleepSummary,
+                                    showArrow = true,
+                                    onClick = { onSubPageChange("sleep") }
                                 )
                                 YtMenuRow(
                                     icon = Icons.Rounded.Headphones,

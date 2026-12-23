@@ -94,6 +94,7 @@ object AppSettings {
     private const val KEY_ONBOARDING_DONE = "ui_onboarding_done_v194"
     private const val KEY_AUTO_YT_RU_DUB = "player_auto_yt_ru_dub"
     private const val KEY_ALLOW_YANDEX_VOT = "player_allow_yandex_vot"
+    private const val KEY_BACKGROUND_PLAYBACK = "player_background_playback"
 
     val defaultNavTabOrder = listOf("feed", "chats", "shorts", "downloads", "profile", "system")
     val defaultSbCategories = setOf("sponsor", "selfpromo")
@@ -351,6 +352,9 @@ object AppSettings {
     private val _allowYandexVotFallback = MutableStateFlow(false)
     val allowYandexVotFallback: StateFlow<Boolean> = _allowYandexVotFallback.asStateFlow()
 
+    private val _backgroundPlaybackEnabled = MutableStateFlow(false)
+    val backgroundPlaybackEnabled: StateFlow<Boolean> = _backgroundPlaybackEnabled.asStateFlow()
+
     fun init(context: Context) {
         if (prefs == null) {
             val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -474,7 +478,14 @@ object AppSettings {
             _hasCompletedOnboarding.value = sp.getBoolean(KEY_ONBOARDING_DONE, false)
             _autoYtRuDub.value = sp.getBoolean(KEY_AUTO_YT_RU_DUB, true)
             _allowYandexVotFallback.value = sp.getBoolean(KEY_ALLOW_YANDEX_VOT, false)
+            _backgroundPlaybackEnabled.value = sp.getBoolean(KEY_BACKGROUND_PLAYBACK, false)
         }
+    }
+
+    fun setBackgroundPlaybackEnabled(enabled: Boolean) {
+        _backgroundPlaybackEnabled.value = enabled
+        prefs?.edit()?.putBoolean(KEY_BACKGROUND_PLAYBACK, enabled)?.apply()
+        NetworkClient.log("Фоновое воспроизведение: ${if (enabled) "ВКЛ" else "ВЫКЛ"}")
     }
 
     fun setOnboardingCompleted(done: Boolean) {
@@ -1121,6 +1132,7 @@ object AppSettings {
             put(KEY_CUSTOM_ACCENT_ARGB, _customAccentArgb.value)
             put(KEY_AUTO_YT_RU_DUB, _autoYtRuDub.value)
             put(KEY_ALLOW_YANDEX_VOT, _allowYandexVotFallback.value)
+            put(KEY_BACKGROUND_PLAYBACK, _backgroundPlaybackEnabled.value)
         }
         val root = JSONObject().apply {
             put("app", "NothingTube")
@@ -1249,6 +1261,7 @@ object AppSettings {
             }
             if (s.has(KEY_AUTO_YT_RU_DUB)) { setAutoYtRuDub(s.optBoolean(KEY_AUTO_YT_RU_DUB, true)); count++ }
             if (s.has(KEY_ALLOW_YANDEX_VOT)) { setAllowYandexVotFallback(s.optBoolean(KEY_ALLOW_YANDEX_VOT, false)); count++ }
+            if (s.has(KEY_BACKGROUND_PLAYBACK)) { setBackgroundPlaybackEnabled(s.optBoolean(KEY_BACKGROUND_PLAYBACK, false)); count++ }
 
             if (includeLibrary) {
                 val lib = root.optJSONObject("library")

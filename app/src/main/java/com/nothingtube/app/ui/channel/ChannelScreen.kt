@@ -3,6 +3,11 @@ package com.nothingtube.app.ui.channel
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -68,12 +73,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import com.nothingtube.app.data.ChannelDetails
 import com.nothingtube.app.data.GoogleSyncApi
 import com.nothingtube.app.data.VideoCardItem
@@ -88,6 +87,62 @@ import com.nothingtube.app.ui.theme.NothingColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.schabi.newpipe.extractor.Page
+import java.util.Locale
+
+private fun localizeChannelTabTitle(filter: String, rawTitle: String): String {
+    return when (filter.lowercase(Locale.US)) {
+        "home" -> "Главная"
+        "videos" -> "Видео"
+        "shorts" -> "Shorts"
+        "livestreams", "live", "streams" -> "Трансляции"
+        "playlists" -> "Плейлисты"
+        "albums", "releases" -> "Релизы"
+        "podcasts" -> "Подкасты"
+        "community", "posts" -> "Сообщество"
+        "channels" -> "Каналы"
+        else -> when (rawTitle.trim().lowercase(Locale.US)) {
+            "home" -> "Главная"
+            "videos" -> "Видео"
+            "shorts" -> "Shorts"
+            "live", "livestreams", "streams" -> "Трансляции"
+            "playlists" -> "Плейлисты"
+            "releases", "albums" -> "Релизы"
+            "podcasts" -> "Подкасты"
+            "community", "posts" -> "Сообщество"
+            "channels" -> "Каналы"
+            "featured" -> "Главная"
+            else -> rawTitle
+        }
+    }
+}
+
+private fun localizeChannelTextRu(raw: String): String {
+    if (raw.isBlank()) return ""
+    var s = raw
+    s = s.replace(Regex("(\d+(?:[.,]\d+)?)\s*B\b", RegexOption.IGNORE_CASE), "$1 млрд")
+    s = s.replace(Regex("(\d+(?:[.,]\d+)?)\s*M\b", RegexOption.IGNORE_CASE), "$1 млн")
+    s = s.replace(Regex("(\d+(?:[.,]\d+)?)\s*K\b", RegexOption.IGNORE_CASE), "$1 тыс.")
+    s = s.replace(Regex("\bsubscribers?\b", RegexOption.IGNORE_CASE), "подп.")
+    s = s.replace(Regex("\bviews?\b", RegexOption.IGNORE_CASE), "просм.")
+    s = s.replace(Regex("\bwatching\b", RegexOption.IGNORE_CASE), "смотрят")
+    s = s.replace(Regex("\bStreamed\b", RegexOption.IGNORE_CASE), "Трансляция")
+    s = s.replace(Regex("\bPremiered\b", RegexOption.IGNORE_CASE), "Премьера")
+    s = s.replace(Regex("\bseconds?\b", RegexOption.IGNORE_CASE), "сек.")
+    s = s.replace(Regex("\bminutes?\b", RegexOption.IGNORE_CASE), "мин.")
+    s = s.replace(Regex("\bhours?\b", RegexOption.IGNORE_CASE), "ч.")
+    s = s.replace(Regex("\bdays\b", RegexOption.IGNORE_CASE), "дн.")
+    s = s.replace(Regex("\bday\b", RegexOption.IGNORE_CASE), "день")
+    s = s.replace(Regex("\bweeks\b", RegexOption.IGNORE_CASE), "нед.")
+    s = s.replace(Regex("\bweek\b", RegexOption.IGNORE_CASE), "неделю")
+    s = s.replace(Regex("\bmonths\b", RegexOption.IGNORE_CASE), "мес.")
+    s = s.replace(Regex("\bmonth\b", RegexOption.IGNORE_CASE), "месяц")
+    s = s.replace(Regex("\byears\b", RegexOption.IGNORE_CASE), "г.")
+    s = s.replace(Regex("\byear\b", RegexOption.IGNORE_CASE), "год")
+    s = s.replace(Regex("\bago\b", RegexOption.IGNORE_CASE), "назад")
+    s = s.replace(Regex("\bLive\b", RegexOption.IGNORE_CASE), "ЭФИР")
+    s = s.replace(Regex("\bNo views\b", RegexOption.IGNORE_CASE), "Нет просмотров")
+    return s.replace(Regex("\s{2,}"), " ").trim()
+}
 
 @Composable
 fun ChannelScreen(
@@ -107,7 +162,6 @@ fun ChannelScreen(
     val subscriptions by WatchHistoryManager.subscriptions.collectAsState()
 
     var details by remember(channelUrl, channelName) { mutableStateOf<ChannelDetails?>(null) }
-    // Ключ вкладки: "home", "videos", "shorts", "livestreams"
     var activeTabKey by remember(channelUrl, channelName) { mutableStateOf("home") }
     var sortMode by remember(channelUrl, channelName) { mutableStateOf("new") }
     var searchOpen by remember(channelUrl, channelName) { mutableStateOf(false) }
@@ -264,7 +318,7 @@ fun ChannelScreen(
                 else -> true
             }
             if (hasContent && out.none { it.first == t.contentFilter }) {
-                out.add(t.contentFilter to t.title)
+                out.add(t.contentFilter to localizeChannelTabTitle(t.contentFilter, t.title))
             }
         }
         out
@@ -293,7 +347,6 @@ fun ChannelScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        // Верхняя панель в стиле YouTube (назад, поиск по каналу, обновить)
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -404,7 +457,6 @@ fun ChannelScreen(
             contentPadding = PaddingValues(bottom = 28.dp),
             modifier = Modifier.fillMaxSize()
         ) {
-            // Шапка профиля канала (как в оригинальном YouTube)
             item {
                 Column(
                     modifier = Modifier
@@ -460,7 +512,9 @@ fun ChannelScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                val subsShort = details?.subscribersShort.orEmpty()
+                                val subsShort = remember(details?.subscribersShort) {
+                                    localizeChannelTextRu(details?.subscribersShort.orEmpty())
+                                }
                                 if (subsShort.isNotBlank()) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Icon(
@@ -548,7 +602,6 @@ fun ChannelScreen(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Широкая кнопка «Подписаться» с плавной анимацией цвета и синхронизацией в Google
                     val subBg by animateColorAsState(
                         targetValue = if (isSubscribed) NothingColors.SurfaceElevated else NothingColors.White,
                         animationSpec = tween(220),
@@ -572,7 +625,7 @@ fun ChannelScreen(
                                     channelUrl = resolvedUrl,
                                     channelName = resolvedName,
                                     avatarUrl = resolvedAvatar,
-                                    subscribersText = details?.subscribersShort.orEmpty()
+                                    subscribersText = localizeChannelTextRu(details?.subscribersShort.orEmpty())
                                 )
                                 if (YouTubeAuthManager.isLoggedIn()) {
                                     scope.launch { GoogleSyncApi.sendSubscriptionAction(resolvedUrl, nowSub) }
@@ -600,7 +653,6 @@ fun ChannelScreen(
                 }
             }
 
-            // Подчёркнутые вкладки: Главная | Видео | Shorts | Эфиры
             item {
                 Spacer(modifier = Modifier.height(14.dp))
                 LazyRow(
@@ -673,13 +725,13 @@ fun ChannelScreen(
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = errorText ?: "Проверьте VPN",
+                                text = errorText ?: "Проверьте соединение",
                                 color = NothingColors.TextSecondary,
                                 fontSize = 12.sp
                             )
                             Spacer(modifier = Modifier.height(12.dp))
                             NothingPillTag(
-                                text = "ПОВТОРИТЬ",
+                                text = "Повторить",
                                 accent = true,
                                 onClick = { reloadNonce++ }
                             )
@@ -687,7 +739,6 @@ fun ChannelScreen(
                     }
                 }
             } else if (activeTabKey == "home") {
-                // Блок «Для вас» (горизонтальная карусель, как в оригинальном YouTube)
                 if (homeForYou.isNotEmpty()) {
                     item {
                         Text(
@@ -717,7 +768,6 @@ fun ChannelScreen(
                     }
                 }
 
-                // Сетка Shorts на Главной (3 колонки)
                 if (allShorts.isNotEmpty()) {
                     item {
                         Row(
@@ -755,7 +805,6 @@ fun ChannelScreen(
                     }
                 }
 
-                // Обычные видео канала на Главной
                 if (allVideos.isNotEmpty()) {
                     item {
                         Row(
@@ -782,12 +831,14 @@ fun ChannelScreen(
                     }
                     items(allVideos.take(10), key = { "hv_${it.id}" }) { video ->
                         val key = WatchHistoryManager.canonicalKey(video.url)
+                        val ruMeta = remember(video.metaText) { localizeChannelTextRu(video.metaText) }
+                        val ruDur = remember(video.durationText) { localizeChannelTextRu(video.durationText) }
                         Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
                             NothingWatchedVideoCard(
                                 title = video.title,
                                 channel = video.channel,
-                                meta = video.metaText,
-                                duration = video.durationText,
+                                meta = ruMeta,
+                                duration = ruDur,
                                 thumbnailUrl = video.thumbnailUrl,
                                 avatarUrl = video.avatarUrl,
                                 isLive = video.isLive,
@@ -799,7 +850,6 @@ fun ChannelScreen(
                     }
                 }
             } else {
-                // Вкладки Shorts / Видео / Эфиры — чипы сортировки Новые / Популярные / Старые
                 item {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
@@ -850,16 +900,19 @@ fun ChannelScreen(
                 } else {
                     items(activeListSorted, key = { "tv_${it.id}" }) { video ->
                         val key = WatchHistoryManager.canonicalKey(video.url)
+                        val ruMeta = remember(video.metaText) { localizeChannelTextRu(video.metaText) }
+                        val ruDur = remember(video.durationText) { localizeChannelTextRu(video.durationText) }
                         Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
                             NothingWatchedVideoCard(
                                 title = video.title,
                                 channel = video.channel,
-                                meta = video.metaText,
-                                duration = video.durationText,
+                                meta = ruMeta,
+                                duration = ruDur,
                                 thumbnailUrl = video.thumbnailUrl,
                                 avatarUrl = video.avatarUrl,
                                 isLive = video.isLive,
                                 watchProgress = progressMap[key] ?: 0f,
+                                videoUrl = video.url,
                                 onClick = { onSelectVideo(video) }
                             )
                         }
@@ -932,7 +985,9 @@ private fun ForYouShortCard(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
-            val viewsTxt = YouTubeRepository.formatShortGridViews(item.viewCount, item.metaText)
+            val viewsTxt = remember(item.viewCount, item.metaText) {
+                localizeChannelTextRu(YouTubeRepository.formatShortGridViews(item.viewCount, item.metaText))
+            }
             if (viewsTxt.isNotBlank()) {
                 Spacer(modifier = Modifier.height(3.dp))
                 Text(
@@ -995,7 +1050,9 @@ private fun ShortsGridRow(
                             .padding(5.dp)
                             .size(16.dp)
                     )
-                    val viewsTxt = YouTubeRepository.formatShortGridViews(item.viewCount, item.metaText)
+                    val viewsTxt = remember(item.viewCount, item.metaText) {
+                        localizeChannelTextRu(YouTubeRepository.formatShortGridViews(item.viewCount, item.metaText))
+                    }
                     if (viewsTxt.isNotBlank()) {
                         Text(
                             text = viewsTxt,
