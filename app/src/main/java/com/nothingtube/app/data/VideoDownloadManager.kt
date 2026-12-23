@@ -71,6 +71,8 @@ data class OfflineFileMeta(
     val durationSec: Float = 0f
 )
 
+typealias OfflineProgressMap = Map<String, Pair<Float, Float>>
+
 object VideoDownloadManager {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val dateFmt = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.US)
@@ -114,8 +116,8 @@ object VideoDownloadManager {
     private val _savedFiles = MutableStateFlow<List<SavedVideoFile>>(emptyList())
     val savedFiles: StateFlow<List<SavedVideoFile>> = _savedFiles.asStateFlow()
 
-    private val _offlineProgress = MutableStateFlow>>(emptyMap())
-    val offlineProgress: StateFlow>> = _offlineProgress.asStateFlow()
+    private val _offlineProgress = MutableStateFlow<OfflineProgressMap>(emptyMap())
+    val offlineProgress: StateFlow<OfflineProgressMap> = _offlineProgress.asStateFlow()
 
     fun init(context: Context) {
         val appCtx = context.applicationContext
