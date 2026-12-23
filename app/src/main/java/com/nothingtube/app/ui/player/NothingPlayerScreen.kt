@@ -65,6 +65,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -2223,6 +2224,7 @@ fun NothingPlayerScreen(
         modifier = when {
             isDockedMini -> Modifier
                 .fillMaxWidth()
+                .wrapContentHeight()
                 .navigationBarsPadding()
                 .padding(start = 12.dp, end = 12.dp, bottom = 84.dp)
             compactMini -> Modifier

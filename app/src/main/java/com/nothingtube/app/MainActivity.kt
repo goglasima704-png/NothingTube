@@ -1389,11 +1389,8 @@ private fun NothingTubeApp() {
             val expandedNow = !isPlayerMinimized || isInPipMode
             val miniAlign = if (miniPlayerStyle == "docked") Alignment.BottomCenter else miniPlayerAlignment
             Box(
-                modifier = if (expandedNow) {
-                    Modifier.fillMaxSize().zIndex(95f)
-                } else {
-                    Modifier.align(miniAlign).zIndex(55f)
-                }
+                contentAlignment = if (expandedNow) Alignment.TopStart else miniAlign,
+                modifier = Modifier.fillMaxSize().zIndex(if (expandedNow) 95f else 55f)
             ) {
                 sharedPlayer(activeVideo!!)
             }
