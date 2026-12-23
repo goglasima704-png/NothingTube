@@ -173,6 +173,11 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
@@ -231,6 +236,26 @@ import org.schabi.newpipe.extractor.Page
 import java.io.File
 
 private val SponsorGreen = Color(0xFF30D158)
+
+@OptIn(UnstableApi::class)
+private object PlayerMediaCache {
+    @Volatile private var cache: SimpleCache? = null
+
+    fun get(context: Context): SimpleCache? {
+        if (AppSettings.liteModeEnabled.value) return null
+        cache?.let { return it }
+        return synchronized(this) {
+            cache ?: try {
+                val dir = File(context.applicationContext.cacheDir, "exo_media_cache")
+                val evictor = LeastRecentlyUsedCacheEvictor(150L * 1024L * 1024L)
+                val db = StandaloneDatabaseProvider(context.applicationContext)
+                SimpleCache(dir, evictor, db).also { cache = it }
+            } catch (_: Throwable) {
+                null
+            }
+        }
+    }
+}
 
 private data class SettingsQualityEntry(
     val id: String,
@@ -1273,8 +1298,17 @@ fun NothingPlayerScreen(
         } else {
             mp4QualityKey?.userAgent ?: currentDetails.streamUserAgent
         }
-        val dataSourceFactory = OkHttpDataSource.Factory(NetworkClient.streamingHttpClient)
+        val httpFactory = OkHttpDataSource.Factory(NetworkClient.streamingHttpClient)
             .setUserAgent(ua)
+        val mediaCache = PlayerMediaCache.get(context)
+        val dataSourceFactory: DataSource.Factory = if (mediaCache != null && hlsMaster.isNullOrBlank()) {
+            CacheDataSource.Factory()
+                .setCache(mediaCache)
+                .setUpstreamDataSourceFactory(httpFactory)
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        } else {
+            httpFactory
+        }
 
         if (!hlsMaster.isNullOrBlank()) {
             sources.add(

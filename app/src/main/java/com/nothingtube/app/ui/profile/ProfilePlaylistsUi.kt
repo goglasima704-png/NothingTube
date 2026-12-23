@@ -53,8 +53,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import com.nothingtube.app.data.NothingHaptics
 import com.nothingtube.app.data.UserLibraryManager
 import com.nothingtube.app.data.VideoCardItem
+import com.nothingtube.app.data.VideoDownloadManager
 import com.nothingtube.app.data.WatchHistoryManager
 import com.nothingtube.app.ui.components.NothingWatchedVideoCard
 import com.nothingtube.app.ui.theme.NothingColors
@@ -262,10 +268,12 @@ fun ProfilePlaylistSectionFromManager(
     onSelectVideo: (VideoCardItem, Float) -> Unit
 ) {
     BackHandler(onBack = onBack)
+    val context = LocalContext.current
     val watchLater by UserLibraryManager.watchLater.collectAsState()
     val liked by UserLibraryManager.likedVideos.collectAsState()
     val isWatchLater = section == "watch_later"
     val items = if (isWatchLater) watchLater else liked
+    var queueToast by remember { mutableStateOf<String?>(null) }
     val title = if (isWatchLater) "Смотреть позже" else "Понравившиеся"
     val emptyHint = if (isWatchLater) {
         "Нажми кнопку «ПОЗЖЕ» под любым видео, чтобы сохранить его сюда."
@@ -311,6 +319,33 @@ fun ProfilePlaylistSectionFromManager(
                     fontSize = 11.sp
                 )
             }
+            if (items.isNotEmpty()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(NothingColors.Red)
+                        .clickable {
+                            NothingHaptics.confirm()
+                            val added = VideoDownloadManager.enqueueVideos(context, items, targetHeight = 720, preferRussianDub = true)
+                            queueToast = if (added > 0) "Добавлено в очередь: $added (вкладка ФАЙЛЫ)" else "Все ролики уже скачаны или в очереди"
+                        }
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                ) {
+                    Icon(Icons.Rounded.Download, contentDescription = "Скачать все", tint = Color.White, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text("Скачать все", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 11.sp)
+                }
+            }
+        }
+        if (!queueToast.isNullOrBlank()) {
+            Text(
+                text = queueToast ?: "",
+                color = Color(0xFF30D158),
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+            )
         }
 
         if (items.isEmpty()) {

@@ -721,6 +721,9 @@ private fun NothingTubeApp() {
     val downloadTasks by VideoDownloadManager.tasks.collectAsState()
     val savedFiles by VideoDownloadManager.savedFiles.collectAsState()
     val offlineProgressMap by VideoDownloadManager.offlineProgress.collectAsState()
+    val queuedDownloadsCount by VideoDownloadManager.queuedCount.collectAsState()
+    val waitingForWifiDl by VideoDownloadManager.waitingForWifi.collectAsState()
+    val downloadWifiOnly by AppSettings.downloadWifiOnly.collectAsState()
     var downloadsFilter by remember { mutableStateOf("all") }
     var galleryToast by remember { mutableStateOf<String?>(null) }
     var diagResults by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -2344,6 +2347,69 @@ private fun NothingTubeApp() {
                                 }
                             }
 
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = if (NothingColors.isLightTheme) NothingColors.Surface else Color(0xEB121218),
+                                    border = BorderStroke(0.85.dp, if (waitingForWifiDl) Color(0xFFFFB300) else NothingColors.Border),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                Text(
+                                                    text = "Скачивать только по Wi-Fi",
+                                                    color = NothingColors.White,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = 13.sp
+                                                )
+                                                Text(
+                                                    text = when {
+                                                        waitingForWifiDl -> "Пауза: ожидание Wi-Fi (в очереди: $queuedDownloadsCount)"
+                                                        queuedDownloadsCount > 0 -> "В очереди: $queuedDownloadsCount рол."
+                                                        else -> "Очередь плейлистов ждёт Wi-Fi, если включено"
+                                                    },
+                                                    color = if (waitingForWifiDl) Color(0xFFFFB300) else NothingColors.TextSecondary,
+                                                    fontSize = 11.sp
+                                                )
+                                            }
+                                            Switch(
+                                                checked = downloadWifiOnly,
+                                                onCheckedChange = {
+                                                    AppSettings.setDownloadWifiOnly(it)
+                                                    if (!it) VideoDownloadManager.resumeQueueIfPossible(context)
+                                                },
+                                                colors = SwitchDefaults.colors(
+                                                    checkedThumbColor = Color.White,
+                                                    checkedTrackColor = NothingColors.Red
+                                                )
+                                            )
+                                        }
+                                        if (queuedDownloadsCount > 0) {
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                if (waitingForWifiDl) {
+                                                    NothingPillTag(
+                                                        text = "ПРОВЕРИТЬ WI-FI",
+                                                        accent = true,
+                                                        onClick = { VideoDownloadManager.resumeQueueIfPossible(context) }
+                                                    )
+                                                }
+                                                NothingPillTag(
+                                                    text = "ОЧИСТИТЬ ОЧЕРЕДЬ ($queuedDownloadsCount)",
+                                                    accent = false,
+                                                    onClick = { VideoDownloadManager.clearQueue() }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
                             if (downloadTasks.isNotEmpty()) {
                                 item {
                                     Row(
@@ -2741,11 +2807,8 @@ private fun NothingTubeApp() {
                                 }
                             }
                         )
-                        if (false) LazyColumn(
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 104.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
+                        /* legacy settings removed */
+                        if (false) {
                             item {
                                 Surface(
                                     shape = RoundedCornerShape(22.dp),

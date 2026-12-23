@@ -76,9 +76,10 @@ typealias OfflineProgressMap = Map<String, Pair<Float, Float>>
 object VideoDownloadManager {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val dateFmt = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.US)
-    private const val PARALLEL_CHUNK_BYTES = 4L * 1024L * 1024L
-    private const val SEQ_CHUNK_BYTES = 8L * 1024L * 1024L
-    private const val PARALLEL_WORKERS = 2
+    private const val PARALLEL_CHUNK_BYTES = 5L * 1024L * 1024L
+    private const val SEQ_CHUNK_BYTES = 9L * 1024L * 1024L
+    private const val PARALLEL_WORKERS = 3
+    private const val MAX_CONCURRENT_QUEUE_DOWNLOADS = 2
     private const val SAFARI_UA =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15"
 
@@ -118,6 +119,136 @@ object VideoDownloadManager {
 
     private val _offlineProgress = MutableStateFlow<OfflineProgressMap>(emptyMap())
     val offlineProgress: StateFlow<OfflineProgressMap> = _offlineProgress.asStateFlow()
+
+    private data class QueuedDownloadItem(
+        val video: VideoCardItem,
+        val targetHeight: Int,
+        val preferRussianDub: Boolean
+    )
+
+    private val queueLock = Any()
+    private val downloadQueue = ArrayDeque<QueuedDownloadItem>()
+    private val lastTaskEmitMs = ConcurrentHashMap<String, Long>()
+    @Volatile private var lastAppContext: Context? = null
+
+    private val _queuedCount = MutableStateFlow(0)
+    val queuedCount: StateFlow<Int> = _queuedCount.asStateFlow()
+
+    private val _waitingForWifi = MutableStateFlow(false)
+    val waitingForWifi: StateFlow<Boolean> = _waitingForWifi.asStateFlow()
+
+    fun enqueueVideos(
+        context: Context,
+        videos: List<VideoCardItem>,
+        targetHeight: Int = 720,
+        preferRussianDub: Boolean = true
+    ): Int {
+        val appCtx = context.applicationContext
+        lastAppContext = appCtx
+        init(appCtx)
+        var added = 0
+        synchronized(queueLock) {
+            val existingKeys = downloadQueue.map { WatchHistoryManager.canonicalKey(it.video.url) }.toHashSet()
+            for (v in videos) {
+                if (v.url.isBlank() || v.url.startsWith("file://")) continue
+                if (findOfflineVideoFile(v.url, v.title) != null) continue
+                val key = WatchHistoryManager.canonicalKey(v.url)
+                if (existingKeys.add(key)) {
+                    downloadQueue.addLast(QueuedDownloadItem(v, targetHeight, preferRussianDub))
+                    added++
+                }
+            }
+            _queuedCount.value = downloadQueue.size
+        }
+        if (added > 0) {
+            NetworkClient.log("В очередь загрузки добавлено: $added")
+            processQueue(appCtx)
+        }
+        return added
+    }
+
+    fun clearQueue() {
+        synchronized(queueLock) {
+            downloadQueue.clear()
+            _queuedCount.value = 0
+            _waitingForWifi.value = false
+        }
+        NetworkClient.log("Очередь загрузок очищена")
+    }
+
+    fun resumeQueueIfPossible(context: Context) {
+        lastAppContext = context.applicationContext
+        processQueue(context.applicationContext)
+    }
+
+    private fun processQueue(appCtx: Context) {
+        if (AppSettings.downloadWifiOnly.value && !AppSettings.isWifiConnected(appCtx)) {
+            synchronized(queueLock) {
+                _waitingForWifi.value = downloadQueue.isNotEmpty()
+            }
+            return
+        }
+        _waitingForWifi.value = false
+        val toStart = ArrayList<QueuedDownloadItem>()
+        synchronized(queueLock) {
+            val freeSlots = (MAX_CONCURRENT_QUEUE_DOWNLOADS - activeJobs.size).coerceAtLeast(0)
+            repeat(freeSlots) {
+                val next = downloadQueue.removeFirstOrNull() ?: return@repeat
+                toStart.add(next)
+            }
+            _queuedCount.value = downloadQueue.size
+        }
+        for (item in toStart) {
+            launchQueuedItem(appCtx, item)
+        }
+    }
+
+    private fun launchQueuedItem(appCtx: Context, item: QueuedDownloadItem) {
+        val cleanTitle = sanitizeFileTitle(item.video.title).ifBlank { "NothingTube_Video" }
+        val prepId = "q_${System.currentTimeMillis()}_${item.video.url.hashCode() and 0xFFFF}"
+        updateTask(ActiveDownloadTask(prepId, cleanTitle, "${item.targetHeight}P", 0, "Поиск потока..."))
+        DownloadForegroundService.start(appCtx)
+        val prepJob = scope.launch {
+            try {
+                checkCancelled(prepId)
+                val vid = InnerTubeFallback.extractVideoId(item.video.url)
+                val details = YouTubeRepository.loadStreamDetails(item.video.url)
+                checkCancelled(prepId)
+                val chosen = if (item.targetHeight <= 1) {
+                    details.qualities.firstOrNull { it.height <= 1 } ?: details.qualities.lastOrNull()
+                } else {
+                    details.qualities
+                        .filter { it.height >= 144 }
+                        .minByOrNull { kotlin.math.abs(it.height - item.targetHeight) }
+                        ?: details.qualities.firstOrNull()
+                } ?: throw IllegalStateException("Поток не найден")
+                _tasks.value = _tasks.value.filterNot { it.id == prepId }
+                activeJobs.remove(prepId)
+                startDownload(
+                    context = appCtx,
+                    title = details.title.ifBlank { item.video.title },
+                    quality = chosen,
+                    userAgent = chosen.userAgent,
+                    videoId = vid,
+                    preferRussianDub = item.preferRussianDub,
+                    channel = details.channel.ifBlank { item.video.channel },
+                    avatarUrl = details.avatarUrl ?: item.video.avatarUrl,
+                    thumbnailUrl = item.video.thumbnailUrl,
+                    channelUrl = details.channelUrl ?: item.video.channelUrl
+                )
+            } catch (_: CancellationException) {
+                _tasks.value = _tasks.value.filterNot { it.id == prepId }
+            } catch (t: Throwable) {
+                val msg = t.message ?: t.javaClass.simpleName
+                updateTask(ActiveDownloadTask(prepId, cleanTitle, "${item.targetHeight}P", 0, "Ошибка: $msg", isError = true))
+            } finally {
+                activeJobs.remove(prepId)
+                cancelledIds.remove(prepId)
+                processQueue(appCtx)
+            }
+        }
+        activeJobs[prepId] = prepJob
+    }
 
     fun init(context: Context) {
         val appCtx = context.applicationContext
@@ -765,11 +896,13 @@ object VideoDownloadManager {
                 activeJobs.remove(taskId)
                 taskCalls.remove(taskId)
                 cancelledIds.remove(taskId)
+                lastTaskEmitMs.remove(taskId)
                 tmpVideo.delete()
                 tmpAudio.delete()
                 tmpTs.delete()
                 tmpVotMp3.delete()
                 tmpVotM4a.delete()
+                lastAppContext?.let { processQueue(it) }
             }
         }
         activeJobs[taskId] = job
@@ -781,6 +914,13 @@ object VideoDownloadManager {
 
     private fun updateTask(task: ActiveDownloadTask) {
         if (cancelledIds.contains(task.id)) return
+        val now = System.currentTimeMillis()
+        val isTerminal = task.progress <= 0 || task.progress >= 92 || task.isError
+        if (!isTerminal) {
+            val prev = lastTaskEmitMs[task.id] ?: 0L
+            if (now - prev < 250L) return
+        }
+        lastTaskEmitMs[task.id] = now
         val current = _tasks.value.toMutableList()
         val idx = current.indexOfFirst { it.id == task.id }
         if (idx >= 0) current[idx] = task else current.add(0, task)
@@ -832,13 +972,27 @@ object VideoDownloadManager {
         userAgent: String,
         rangeHeader: String? = null
     ): Request {
+        var targetUrl = url
+        var applyHeader = rangeHeader
+        if (!rangeHeader.isNullOrBlank() && rangeHeader.startsWith("bytes=") &&
+            url.contains("googlevideo.com", ignoreCase = true) &&
+            !url.contains("&range=", ignoreCase = true) &&
+            !url.contains("?range=", ignoreCase = true)
+        ) {
+            val rangeVal = rangeHeader.removePrefix("bytes=").trim()
+            if (rangeVal.contains("-")) {
+                val sep = if (url.contains("?")) "&" else "?"
+                targetUrl = "${url}${sep}range=$rangeVal"
+                applyHeader = null
+            }
+        }
         val b = Request.Builder()
-            .url(url)
+            .url(targetUrl)
             .header("User-Agent", userAgent)
             .header("Accept", "*/*")
             .get()
-        if (!rangeHeader.isNullOrBlank()) {
-            b.header("Range", rangeHeader)
+        if (!applyHeader.isNullOrBlank()) {
+            b.header("Range", applyHeader)
         }
         return b.build()
     }
@@ -901,7 +1055,7 @@ object VideoDownloadManager {
         dest: File,
         onProgress: (Int) -> Unit
     ) {
-        val buf = ByteArray(128 * 1024)
+        val buf = ByteArray(256 * 1024)
         var downloaded = 0L
         var totalLength = -1L
         var lastReported = -1
@@ -1342,7 +1496,7 @@ object VideoDownloadManager {
             val outA = if (aTrack >= 0) muxer.addTrack(extractor.getTrackFormat(aTrack)) else -1
             muxer.start()
             started = true
-            val buffer = ByteBuffer.allocate(1024 * 1024)
+            val buffer = ByteBuffer.allocate(2 * 1024 * 1024)
             val info = MediaCodec.BufferInfo()
             extractor.selectTrack(vTrack)
             val actualCuts = copyVideoSamplesWithCuts(taskId, extractor, muxer, outV, buffer, info, cutRangesUs)

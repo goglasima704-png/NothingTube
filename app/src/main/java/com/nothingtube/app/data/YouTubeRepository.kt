@@ -27,6 +27,7 @@ import org.schabi.newpipe.extractor.stream.StreamType
 import java.util.Collections
 import java.util.Locale
 
+@androidx.compose.runtime.Immutable
 data class VideoCardItem(
     val id: String,
     val url: String,
@@ -121,6 +122,9 @@ object YouTubeRepository {
 
     @Volatile
     private var consecutiveDirectFailures: Int = 0
+
+    @Volatile
+    private var consecutiveDirectSuccesses: Int = 0
 
     private val streamCache = LruCache<String, Pair<Long, StreamDetails>>(40)
     private val inFlightStreams = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<StreamDetails?>>()
@@ -507,6 +511,7 @@ object YouTubeRepository {
                 if (!fast.hlsUrl.isNullOrBlank() || fast.qualities.any { it.height >= 480 }) {
                     lastDirectFailureAt = 0L
                     consecutiveDirectFailures = 0
+                    consecutiveDirectSuccesses++
                     lastStreamSource = "InnerTube (${InnerTubeFallback.lastWorkingProfileLabel ?: "Direct"})"
                     lastStreamLoadMs = System.currentTimeMillis() - startedMs
                     NetworkClient.log("Поток $vid OK: $lastStreamSource (${lastStreamLoadMs} мс)")
@@ -548,6 +553,7 @@ object YouTubeRepository {
             return merged
         }
 
+        consecutiveDirectSuccesses = 0
         consecutiveDirectFailures++
         if (consecutiveDirectFailures >= 2) {
             lastDirectFailureAt = System.currentTimeMillis()
@@ -632,7 +638,7 @@ object YouTubeRepository {
             val rawNp = loadViaNewPipe(videoUrl)
             val sample = rawNp.qualities.firstOrNull { it.height in 360..1080 } ?: rawNp.qualities.firstOrNull()
             if (sample != null) {
-                val ok = DevModeManager.skipStreamProbe.value || (
+                val ok = DevModeManager.skipStreamProbe.value || consecutiveDirectSuccesses >= 2 || (
                     InnerTubeFallback.isStreamReachable(sample.videoUrl, sample.userAgent, sample.isHls) &&
                     (sample.audioUrl.isNullOrBlank() || InnerTubeFallback.isStreamReachable(sample.audioUrl, sample.userAgent, sample.isHls))
                 )
