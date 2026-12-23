@@ -216,6 +216,9 @@ fun SettingsScreen(
                 val navStyle by AppSettings.navBarStyle.collectAsState()
                 val compactCards by AppSettings.compactFeedCards.collectAsState()
                 val newYearMode by AppSettings.newYearModeEnabled.collectAsState()
+                val snowIntensity by AppSettings.snowIntensity.collectAsState()
+                val snowSpeed by AppSettings.snowSpeed.collectAsState()
+                val snowOverContent by AppSettings.snowOverContent.collectAsState()
                 val activeArgb = if (accentId == "custom") customArgb else AppSettings.accentColorArgb(accentId)
                 val hasWall = wallpaperPath.isNotBlank() && File(wallpaperPath).exists()
 
@@ -354,10 +357,63 @@ fun SettingsScreen(
                         CleanGroupedCard {
                             CleanSwitchRow(
                                 title = "Падающий снег и шапочка",
-                                subtitle = "Мягкий снегопад в ленте и плеере + шапочка на логотипе",
+                                subtitle = "Снегопад, сугробы и новогодняя шапочка на логотипе",
                                 checked = newYearMode,
                                 onCheckedChange = { AppSettings.setNewYearModeEnabled(it) }
                             )
+                            AnimatedVisibility(visible = newYearMode, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                                Column {
+                                    CleanDivider()
+                                    Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                                        com.nothingtube.app.ui.components.SnowSettingsPreviewCard(
+                                            intensity = snowIntensity,
+                                            speed = snowSpeed,
+                                            snowOverContent = snowOverContent,
+                                            liteMode = liteMode,
+                                            accent = liveAccent
+                                        )
+                                    }
+                                    CleanDivider()
+                                    CleanSwitchRow(
+                                        title = "Не перекрывать видео и обложки",
+                                        subtitle = "Снежинки летят только на фоне (выключи, чтобы летели поверх видео)",
+                                        checked = !snowOverContent,
+                                        onCheckedChange = { AppSettings.setSnowOverContent(!it) }
+                                    )
+                                    CleanDivider()
+                                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                        Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                            Text("Интенсивность снега и сугробов", color = NothingColors.White, fontSize = 13.5.sp)
+                                            Text("${(snowIntensity * 100f).roundToInt()}%", color = NothingColors.TextSecondary, fontSize = 12.sp)
+                                        }
+                                        Slider(
+                                            value = snowIntensity,
+                                            onValueChange = { AppSettings.setSnowIntensity(it) },
+                                            valueRange = 0.2f..1.5f,
+                                            colors = SliderDefaults.colors(
+                                                thumbColor = Color.White,
+                                                activeTrackColor = liveAccent,
+                                                inactiveTrackColor = NothingColors.Border
+                                            )
+                                        )
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                            Text("Скорость падения", color = NothingColors.White, fontSize = 13.5.sp)
+                                            Text(String.format(Locale.US, "%.1fx", snowSpeed), color = NothingColors.TextSecondary, fontSize = 12.sp)
+                                        }
+                                        Slider(
+                                            value = snowSpeed,
+                                            onValueChange = { AppSettings.setSnowSpeed(it) },
+                                            valueRange = 0.35f..2.0f,
+                                            colors = SliderDefaults.colors(
+                                                thumbColor = Color.White,
+                                                activeTrackColor = liveAccent,
+                                                inactiveTrackColor = NothingColors.Border
+                                            )
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 

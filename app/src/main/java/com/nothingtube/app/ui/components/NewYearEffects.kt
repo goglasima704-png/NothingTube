@@ -1,18 +1,38 @@
 package com.nothingtube.app.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -21,8 +41,12 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
 
@@ -42,29 +66,47 @@ private data class SnowFlakeSeed(
 @Composable
 fun NewYearSnowfallOverlay(
     liteMode: Boolean = false,
-    intensity: Float = 1f,
+    intensity: Float = 0.8f,
+    speed: Float = 1.0f,
     showDrifts: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val count = if (liteMode) 18 else 42
-    val flakes = remember(count) {
+    val maxCount = if (liteMode) 28 else 72
+    val flakes = remember(maxCount) {
         val rnd = Random(20261224)
-        List(count) { i ->
-            val layer = if (i % 3 == 0) 1 else 0
+        List(maxCount) { i ->
+            val layer = when {
+                i % 6 == 0 -> 2
+                i % 2 == 0 -> 1
+                else -> 0
+            }
             SnowFlakeSeed(
                 xFrac = rnd.nextFloat(),
                 yStart = rnd.nextFloat(),
-                speed = if (layer == 0) 0.022f + rnd.nextFloat() * 0.020f else 0.040f + rnd.nextFloat() * 0.030f,
-                radiusDp = if (layer == 0) 0.9f + rnd.nextFloat() * 0.9f else 1.8f + rnd.nextFloat() * 1.3f,
+                speed = when (layer) {
+                    0 -> 0.022f + rnd.nextFloat() * 0.020f
+                    1 -> 0.040f + rnd.nextFloat() * 0.030f
+                    else -> 0.056f + rnd.nextFloat() * 0.032f
+                },
+                radiusDp = when (layer) {
+                    0 -> 0.9f + rnd.nextFloat() * 0.9f
+                    1 -> 1.8f + rnd.nextFloat() * 1.3f
+                    else -> 2.8f + rnd.nextFloat() * 1.4f
+                },
                 driftAmp = if (layer == 0) 0.010f + rnd.nextFloat() * 0.012f else 0.018f + rnd.nextFloat() * 0.018f,
                 driftFreq = 0.45f + rnd.nextFloat() * 0.70f,
                 phase = rnd.nextFloat() * 6.283f,
-                alpha = if (layer == 0) 0.22f + rnd.nextFloat() * 0.20f else 0.40f + rnd.nextFloat() * 0.26f,
+                alpha = when (layer) {
+                    0 -> 0.24f + rnd.nextFloat() * 0.22f
+                    1 -> 0.44f + rnd.nextFloat() * 0.28f
+                    else -> 0.62f + rnd.nextFloat() * 0.26f
+                },
                 layer = layer,
-                spinSpeed = 0f
+                spinSpeed = (if (rnd.nextBoolean()) 1f else -1f) * (18f + rnd.nextFloat() * 32f)
             )
         }
     }
+    val curSpeed by rememberUpdatedState(speed.coerceIn(0.35f, 2.0f))
     var elapsedSec by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
         var lastNs = 0L
@@ -72,21 +114,23 @@ fun NewYearSnowfallOverlay(
             withFrameNanos { frameNs ->
                 if (lastNs != 0L) {
                     val dt = ((frameNs - lastNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                    elapsedSec += dt
+                    elapsedSec += dt * curSpeed
                 }
                 lastNs = frameNs
             }
         }
     }
 
+    val safeInt = intensity.coerceIn(0.2f, 1.5f)
+    val activeCount = ((safeInt / 1.5f) * flakes.size).roundToInt().coerceIn(8, flakes.size)
+    val alphaBoost = (0.70f + safeInt * 0.26f).coerceIn(0.65f, 1.15f)
     val softTint = Color(0xFFEAF4FF)
     Canvas(modifier = modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
         val t = elapsedSec
         if (w <= 1f || h <= 1f) return@Canvas
-        val baseScale = intensity.coerceIn(0.2f, 1.2f)
-        for (i in flakes.indices) {
+        for (i in 0 until activeCount) {
             val f = flakes[i]
             val yFrac = (f.yStart + t * f.speed) % 1f
             val edgeFade = when {
@@ -94,7 +138,7 @@ fun NewYearSnowfallOverlay(
                 yFrac > 0.90f -> ((1f - yFrac) / 0.10f).coerceIn(0f, 1f)
                 else -> 1f
             }
-            val a = (f.alpha * edgeFade * baseScale).coerceIn(0f, 0.95f)
+            val a = (f.alpha * edgeFade * alphaBoost).coerceIn(0f, 0.95f)
             if (a < 0.02f) continue
             val sway = sin((t * f.driftFreq + f.phase).toDouble()).toFloat() +
                 0.35f * sin((t * 0.42f + f.phase * 1.7f).toDouble()).toFloat()
@@ -102,16 +146,40 @@ fun NewYearSnowfallOverlay(
             val y = yFrac * h
             val rPx = f.radiusDp.dp.toPx()
             val center = Offset(x, y)
-            if (f.layer == 0) {
-                drawCircle(color = softTint.copy(alpha = a), radius = rPx, center = center)
-            } else {
-                drawCircle(color = softTint.copy(alpha = a * 0.22f), radius = rPx * 2.15f, center = center)
-                drawCircle(color = Color.White.copy(alpha = a * 0.85f), radius = rPx * 0.85f, center = center)
+            when (f.layer) {
+                0 -> drawCircle(color = softTint.copy(alpha = a), radius = rPx, center = center)
+                1 -> {
+                    drawCircle(color = softTint.copy(alpha = a * 0.22f), radius = rPx * 2.15f, center = center)
+                    drawCircle(color = Color.White.copy(alpha = a * 0.85f), radius = rPx * 0.85f, center = center)
+                }
+                else -> {
+                    drawCircle(color = softTint.copy(alpha = a * 0.18f), radius = rPx * 2.0f, center = center)
+                    if (liteMode) {
+                        drawCircle(color = Color.White.copy(alpha = a), radius = rPx * 0.9f, center = center)
+                    } else {
+                        val strokePx = (rPx * 0.28f).coerceAtLeast(1.1f)
+                        val baseAngleRad = Math.toRadians((t * f.spinSpeed + f.phase * 57f).toDouble())
+                        for (arm in 0 until 3) {
+                            val ang = baseAngleRad + arm * (Math.PI / 3.0)
+                            val dx = (cos(ang) * rPx).toFloat()
+                            val dy = (sin(ang) * rPx).toFloat()
+                            drawLine(
+                                color = Color.White.copy(alpha = a),
+                                start = Offset(x - dx, y - dy),
+                                end = Offset(x + dx, y + dy),
+                                strokeWidth = strokePx,
+                                cap = StrokeCap.Round
+                            )
+                        }
+                        drawCircle(color = Color.White.copy(alpha = a), radius = rPx * 0.24f, center = center)
+                    }
+                }
             }
         }
         if (showDrifts) {
-            val growth = (0.20f + (t / 32f)).coerceIn(0.20f, 1f)
-            drawSnowDrifts(growth = growth, maxPeakPx = 28.dp.toPx())
+            val growth = (0.24f + (t / 28f)).coerceIn(0.24f, 1f)
+            val peakPx = (14f + safeInt * 32f).dp.toPx()
+            drawSnowDrifts(growth = growth, maxPeakPx = peakPx)
         }
     }
 }
@@ -119,13 +187,14 @@ fun NewYearSnowfallOverlay(
 @Composable
 fun NewYearForegroundSnowOverlay(
     liteMode: Boolean = false,
-    intensity: Float = 0.82f,
+    intensity: Float = 0.8f,
+    speed: Float = 1.0f,
     modifier: Modifier = Modifier
 ) {
-    val count = if (liteMode) 8 else 18
-    val flakes = remember(count) {
+    val maxCount = if (liteMode) 12 else 28
+    val flakes = remember(maxCount) {
         val rnd = Random(20261231)
-        List(count) { i ->
+        List(maxCount) { i ->
             val isStar = i % 3 == 0
             SnowFlakeSeed(
                 xFrac = rnd.nextFloat(),
@@ -135,12 +204,13 @@ fun NewYearForegroundSnowOverlay(
                 driftAmp = 0.024f + rnd.nextFloat() * 0.024f,
                 driftFreq = 0.50f + rnd.nextFloat() * 0.65f,
                 phase = rnd.nextFloat() * 6.283f,
-                alpha = if (isStar) 0.56f + rnd.nextFloat() * 0.26f else 0.42f + rnd.nextFloat() * 0.24f,
+                alpha = if (isStar) 0.54f + rnd.nextFloat() * 0.26f else 0.40f + rnd.nextFloat() * 0.24f,
                 layer = if (isStar) 2 else 1,
                 spinSpeed = (if (rnd.nextBoolean()) 1f else -1f) * (20f + rnd.nextFloat() * 34f)
             )
         }
     }
+    val curSpeed by rememberUpdatedState(speed.coerceIn(0.35f, 2.0f))
     var elapsedSec by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
         var lastNs = 0L
@@ -148,21 +218,23 @@ fun NewYearForegroundSnowOverlay(
             withFrameNanos { frameNs ->
                 if (lastNs != 0L) {
                     val dt = ((frameNs - lastNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                    elapsedSec += dt
+                    elapsedSec += dt * curSpeed
                 }
                 lastNs = frameNs
             }
         }
     }
 
+    val safeInt = intensity.coerceIn(0.2f, 1.5f)
+    val activeCount = ((safeInt / 1.5f) * flakes.size).roundToInt().coerceIn(4, flakes.size)
+    val alphaBoost = (0.68f + safeInt * 0.24f).coerceIn(0.60f, 1.10f)
     val softTint = Color(0xFFEAF4FF)
     Canvas(modifier = modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
         val t = elapsedSec
         if (w <= 1f || h <= 1f) return@Canvas
-        val baseScale = intensity.coerceIn(0.2f, 1.1f)
-        for (i in flakes.indices) {
+        for (i in 0 until activeCount) {
             val f = flakes[i]
             val yFrac = (f.yStart + t * f.speed) % 1f
             val edgeFade = when {
@@ -170,7 +242,7 @@ fun NewYearForegroundSnowOverlay(
                 yFrac > 0.90f -> ((1f - yFrac) / 0.10f).coerceIn(0f, 1f)
                 else -> 1f
             }
-            val a = (f.alpha * edgeFade * baseScale).coerceIn(0f, 0.90f)
+            val a = (f.alpha * edgeFade * alphaBoost).coerceIn(0f, 0.92f)
             if (a < 0.02f) continue
             val sway = sin((t * f.driftFreq + f.phase).toDouble()).toFloat() +
                 0.30f * sin((t * 0.38f + f.phase * 1.9f).toDouble()).toFloat()
@@ -206,28 +278,165 @@ fun NewYearForegroundSnowOverlay(
 @Composable
 fun NewYearSnowDriftsOverlay(
     liteMode: Boolean = false,
+    intensity: Float = 0.8f,
+    speed: Float = 1.0f,
+    instantPreview: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    var elapsedSec by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(Unit) {
+    val curSpeed by rememberUpdatedState(speed.coerceIn(0.35f, 2.0f))
+    val animIntensity by animateFloatAsState(
+        targetValue = intensity.coerceIn(0.2f, 1.5f),
+        animationSpec = tween(220),
+        label = "snowDriftIntensity"
+    )
+    var elapsedSec by remember(instantPreview) { mutableFloatStateOf(if (instantPreview) 40f else 0f) }
+    LaunchedEffect(instantPreview) {
+        if (instantPreview) return@LaunchedEffect
         var lastNs = 0L
         while (elapsedSec < 40f) {
             withFrameNanos { frameNs ->
                 if (lastNs != 0L) {
                     val dt = ((frameNs - lastNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                    elapsedSec += dt
+                    elapsedSec += dt * curSpeed
                 }
                 lastNs = frameNs
             }
         }
     }
-    val growth = (0.22f + (elapsedSec / 34f)).coerceIn(0.22f, 1f)
+    val growth = if (instantPreview) 1f else (0.22f + (elapsedSec / 30f)).coerceIn(0.22f, 1f)
+    val maxBoxDp = if (instantPreview) 46.dp else if (liteMode) 48.dp else 68.dp
+    val targetPeakDp = if (instantPreview) {
+        (6f + animIntensity * 24f).dp
+    } else if (liteMode) {
+        (8f + animIntensity * 24f).dp
+    } else {
+        (10f + animIntensity * 36f).dp
+    }
     Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(if (liteMode) 26.dp else 36.dp)
+            .height(maxBoxDp)
     ) {
-        drawSnowDrifts(growth = growth, maxPeakPx = size.height * 0.88f)
+        drawSnowDrifts(growth = growth, maxPeakPx = targetPeakDp.toPx().coerceAtMost(size.height * 0.94f))
+    }
+}
+
+@Composable
+fun SnowSettingsPreviewCard(
+    intensity: Float,
+    speed: Float,
+    snowOverContent: Boolean,
+    liteMode: Boolean,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(152.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Brush.verticalGradient(listOf(Color(0xFF0A0F1A), Color(0xFF101829), Color(0xFF0C1018))))
+            .border(0.85.dp, Color(0x28FFFFFF), RoundedCornerShape(16.dp))
+    ) {
+        NewYearSnowfallOverlay(
+            liteMode = liteMode,
+            intensity = intensity,
+            speed = speed,
+            showDrifts = false,
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Мини-карточка видео для наглядного примера (наезжает ли снег на видео и обложки)
+        Column(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(bottom = 14.dp)
+                .width(184.dp)
+                .clip(RoundedCornerShape(13.dp))
+                .background(Color(0xF014141C))
+                .border(0.8.dp, Color(0x28FFFFFF), RoundedCornerShape(13.dp))
+                .padding(5.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(72.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(Brush.linearGradient(listOf(accent.copy(alpha = 0.55f), Color(0xFF1B2438), Color(0xFF121622))))
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xB80A0A10))
+                        .border(1.dp, Color(0x55FFFFFF), CircleShape)
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(5.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(Color(0xCC08080C))
+                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                ) {
+                    Text("12:34", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth(0.45f)
+                        .height(2.5.dp)
+                        .background(accent)
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp)) {
+                Box(modifier = Modifier.size(14.dp).clip(CircleShape).background(accent.copy(alpha = 0.45f)))
+                Spacer(modifier = Modifier.width(6.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Box(modifier = Modifier.width(108.dp).height(5.dp).clip(CircleShape).background(Color(0xD8FFFFFF)))
+                    Box(modifier = Modifier.width(66.dp).height(4.dp).clip(CircleShape).background(Color(0x66FFFFFF)))
+                }
+            }
+        }
+
+        if (snowOverContent) {
+            NewYearForegroundSnowOverlay(
+                liteMode = liteMode,
+                intensity = intensity,
+                speed = speed,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        NewYearSnowDriftsOverlay(
+            liteMode = liteMode,
+            intensity = intensity,
+            speed = speed,
+            instantPreview = true,
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(8.dp)
+                .clip(CircleShape)
+                .background(Color(0xB80A0A10))
+                .border(0.75.dp, Color(0x33FFFFFF), CircleShape)
+                .padding(horizontal = 8.dp, vertical = 3.dp)
+        ) {
+            Text(
+                text = if (snowOverContent) "Поверх видео" else "Только на фоне",
+                color = Color.White,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
     }
 }
 

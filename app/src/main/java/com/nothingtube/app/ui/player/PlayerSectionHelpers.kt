@@ -117,7 +117,10 @@ internal data class PlayerAppSettings(
     val miniPlayerStyle: String = "docked",
     val backgroundPlaybackEnabled: Boolean = false,
     val screenOffPlaybackEnabled: Boolean = false,
-    val newYearModeEnabled: Boolean = true
+    val newYearModeEnabled: Boolean = true,
+    val snowIntensity: Float = 0.8f,
+    val snowSpeed: Float = 1.0f,
+    val snowOverContent: Boolean = false
 )
 
 @Composable
@@ -144,6 +147,9 @@ internal fun rememberPlayerAppSettings(): PlayerAppSettings {
     val backgroundPlaybackEnabled by AppSettings.backgroundPlaybackEnabled.collectAsState()
     val screenOffPlaybackEnabled by AppSettings.screenOffPlaybackEnabled.collectAsState()
     val newYearModeEnabled by AppSettings.newYearModeEnabled.collectAsState()
+    val snowIntensity by AppSettings.snowIntensity.collectAsState()
+    val snowSpeed by AppSettings.snowSpeed.collectAsState()
+    val snowOverContent by AppSettings.snowOverContent.collectAsState()
     return PlayerAppSettings(
         autoSkipAds = autoSkipAds,
         subtitleSizeSp = subtitleSizeSp,
@@ -166,7 +172,10 @@ internal fun rememberPlayerAppSettings(): PlayerAppSettings {
         miniPlayerStyle = miniPlayerStyle,
         backgroundPlaybackEnabled = backgroundPlaybackEnabled,
         screenOffPlaybackEnabled = screenOffPlaybackEnabled,
-        newYearModeEnabled = newYearModeEnabled
+        newYearModeEnabled = newYearModeEnabled,
+        snowIntensity = snowIntensity,
+        snowSpeed = snowSpeed,
+        snowOverContent = snowOverContent
     )
 }
 
@@ -304,7 +313,8 @@ internal data class PortraitFeedActions(
     val onOpenDownload: () -> Unit,
     val onReloadStream: () -> Unit,
     val onOpenComments: () -> Unit,
-    val onSelectRelated: (VideoCardItem) -> Unit
+    val onSelectRelated: (VideoCardItem) -> Unit,
+    val onOpenMoreMenu: () -> Unit = {}
 )
 
 @Composable
@@ -379,7 +389,6 @@ internal fun PlayerPortraitFeedSection(
             val descDateStr = data.ruMeta?.uploadDate?.takeIf { it.isNotBlank() }
                 ?: data.initialVideo.metaText.substringAfter(" • ", "").ifBlank { "—" }
             val resolvedAvatar = data.directDetails?.avatarUrl ?: data.initialVideo.avatarUrl
-            var showMoreMenu by remember(data.initialVideo.url) { mutableStateOf(false) }
             val curKey = remember(data.initialVideo.url) { WatchHistoryManager.canonicalKey(data.initialVideo.url) }
             val inWatchLater = curKey in watchLaterKeys
 
@@ -624,88 +633,9 @@ internal fun PlayerPortraitFeedSection(
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(CircleShape)
-                                .bounceClickable(scaleDown = 0.88f) { showMoreMenu = true }
+                                .bounceClickable(scaleDown = 0.88f) { actions.onOpenMoreMenu() }
                         ) {
                             Icon(Icons.Rounded.MoreHoriz, contentDescription = "Ещё", tint = NothingColors.White, modifier = Modifier.size(21.dp))
-                        }
-                    }
-                }
-                if (showMoreMenu) {
-                    Dialog(
-                        onDismissRequest = { showMoreMenu = false },
-                        properties = DialogProperties(
-                            usePlatformDefaultWidth = false,
-                            decorFitsSystemWindows = false
-                        )
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.BottomCenter,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color(0x66000000))
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null
-                                ) { showMoreMenu = false }
-                                .statusBarsPadding()
-                                .navigationBarsPadding()
-                                .padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 22.dp)
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(22.dp),
-                                color = if (isLight) NothingColors.Surface else Color(0xF514141B),
-                                border = BorderStroke(0.85.dp, ytSubtleBorder),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                        onClick = {}
-                                    )
-                            ) {
-                                Column(modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 12.dp)) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.CenterHorizontally)
-                                            .padding(bottom = 6.dp)
-                                            .width(38.dp)
-                                            .height(4.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0x40FFFFFF))
-                                    )
-                                    if (data.isLocalFile) {
-                                        YtQuickActionRow(Icons.Rounded.Download, "Сохранить в Галерею", "Экспортировать в Movies/NothingTube") {
-                                            showMoreMenu = false
-                                            val localPath = android.net.Uri.parse(data.initialVideo.url).path ?: data.initialVideo.url.removePrefix("file://")
-                                            scope.launch {
-                                                val res = com.nothingtube.app.data.VideoDownloadManager.exportToGallery(context, localPath)
-                                                actions.onDownloadBanner(res)
-                                            }
-                                        }
-                                    } else {
-                                        YtQuickActionRow(Icons.Rounded.Download, "Скачать", "") {
-                                            showMoreMenu = false
-                                            actions.onOpenDownload()
-                                        }
-                                        YtQuickActionRow(Icons.Rounded.Translate, "Звуковая дорожка", "") {
-                                            showMoreMenu = false
-                                            actions.onToggleRuDub()
-                                        }
-                                        YtQuickActionRow(
-                                            Icons.Rounded.Groups,
-                                            if (watchPartyState.isActive) "Смотреть вместе (${watchPartyState.memberCount})" else "Смотреть вместе",
-                                            ""
-                                        ) {
-                                            showMoreMenu = false
-                                            actions.onOpenWatchParty()
-                                        }
-                                        YtQuickActionRow(Icons.Rounded.Refresh, "Обновить поток", "") {
-                                            showMoreMenu = false
-                                            actions.onReloadStream()
-                                        }
-                                    }
-                                }
-                            }
                         }
                     }
                 }
@@ -900,6 +830,99 @@ private fun YtQuickActionRow(
             Text(title, color = NothingColors.White, fontWeight = FontWeight.Medium, fontSize = 15.sp)
             if (subtitle.isNotBlank()) {
                 Text(subtitle, color = NothingColors.TextSecondary, fontSize = 11.5.sp)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PlayerQuickMoreSheet(
+    isLocalFile: Boolean,
+    localFileUrl: String,
+    onExportBanner: (String) -> Unit,
+    onOpenDownload: () -> Unit,
+    onToggleRuDub: () -> Unit,
+    onOpenWatchParty: () -> Unit,
+    onReloadStream: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val watchPartyState by WatchPartyManager.state.collectAsState()
+    val isLight = NothingColors.isLightTheme
+    val accent = NothingColors.Red
+    val sheetFill = if (isLight) NothingColors.Surface else Color(0xF5121219)
+    val sheetBorder = androidx.compose.ui.graphics.Brush.verticalGradient(
+        listOf(accent.copy(alpha = 0.55f), if (isLight) NothingColors.Border else Color(0x1EFFFFFF))
+    )
+    Box(
+        contentAlignment = Alignment.BottomCenter,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0x88000000))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            )
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 18.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = sheetFill,
+            border = BorderStroke(1.dp, sheetBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 10.dp)) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .padding(bottom = 8.dp)
+                        .width(42.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(if (isLight) Color(0xFFBEBECA) else Color(0x4DFFFFFF))
+                        .clickable(onClick = onDismiss)
+                )
+                if (isLocalFile) {
+                    YtQuickActionRow(Icons.Rounded.Download, "Сохранить в Галерею", "Экспортировать в Movies/NothingTube") {
+                        onDismiss()
+                        val localPath = android.net.Uri.parse(localFileUrl).path ?: localFileUrl.removePrefix("file://")
+                        scope.launch {
+                            val res = com.nothingtube.app.data.VideoDownloadManager.exportToGallery(context, localPath)
+                            onExportBanner(res)
+                        }
+                    }
+                } else {
+                    YtQuickActionRow(Icons.Rounded.Download, "Скачать", "") {
+                        onDismiss()
+                        onOpenDownload()
+                    }
+                    YtQuickActionRow(Icons.Rounded.Translate, "Звуковая дорожка", "") {
+                        onDismiss()
+                        onToggleRuDub()
+                    }
+                    YtQuickActionRow(
+                        Icons.Rounded.Groups,
+                        if (watchPartyState.isActive) "Смотреть вместе (${watchPartyState.memberCount})" else "Смотреть вместе",
+                        ""
+                    ) {
+                        onDismiss()
+                        onOpenWatchParty()
+                    }
+                    YtQuickActionRow(Icons.Rounded.Refresh, "Обновить поток", "") {
+                        onDismiss()
+                        onReloadStream()
+                    }
+                }
             }
         }
     }

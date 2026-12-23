@@ -572,6 +572,9 @@ private fun NothingTubeApp() {
     val miniPlayerStyle by AppSettings.miniPlayerStyle.collectAsState()
     val hasCompletedOnboarding by AppSettings.hasCompletedOnboarding.collectAsState()
     val newYearModeEnabled by AppSettings.newYearModeEnabled.collectAsState()
+    val snowIntensity by AppSettings.snowIntensity.collectAsState()
+    val snowSpeed by AppSettings.snowSpeed.collectAsState()
+    val snowOverContent by AppSettings.snowOverContent.collectAsState()
     var showLaunchSplash by remember { mutableStateOf(!AppSessionCache.hasShownSplash && startupAnimationEnabled && !liteModeEnabled) }
     var splashContentRevealed by remember { mutableStateOf(!showLaunchSplash) }
     var showUiCustomizerDialog by remember { mutableStateOf(false) }
@@ -1289,7 +1292,11 @@ private fun NothingTubeApp() {
             }
         }
         if (newYearModeEnabled && selectedTab != "shorts") {
-            com.nothingtube.app.ui.components.NewYearSnowfallOverlay(liteMode = liteModeEnabled)
+            com.nothingtube.app.ui.components.NewYearSnowfallOverlay(
+                liteMode = liteModeEnabled,
+                intensity = snowIntensity,
+                speed = snowSpeed
+            )
         }
         if (showNotificationsScreen) {
             Box(modifier = Modifier.fillMaxSize().zIndex(40f)) {
@@ -3540,13 +3547,18 @@ private fun NothingTubeApp() {
         }
 
         if (newYearModeEnabled && selectedTab != "shorts" && !isSearchOpen) {
-            com.nothingtube.app.ui.components.NewYearForegroundSnowOverlay(
-                liteMode = liteModeEnabled,
-                intensity = 0.80f,
-                modifier = Modifier.fillMaxSize().zIndex(35f)
-            )
+            if (snowOverContent) {
+                com.nothingtube.app.ui.components.NewYearForegroundSnowOverlay(
+                    liteMode = liteModeEnabled,
+                    intensity = snowIntensity,
+                    speed = snowSpeed,
+                    modifier = Modifier.fillMaxSize().zIndex(35f)
+                )
+            }
             com.nothingtube.app.ui.components.NewYearSnowDriftsOverlay(
                 liteMode = liteModeEnabled,
+                intensity = snowIntensity,
+                speed = snowSpeed,
                 modifier = Modifier.align(Alignment.BottomCenter).zIndex(36f)
             )
         }

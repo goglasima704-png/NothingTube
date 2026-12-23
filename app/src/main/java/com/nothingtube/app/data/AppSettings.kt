@@ -97,6 +97,9 @@ object AppSettings {
     private const val KEY_BACKGROUND_PLAYBACK = "player_background_playback"
     private const val KEY_SCREEN_OFF_PLAYBACK = "player_screen_off_playback"
     private const val KEY_NEW_YEAR_MODE = "ui_new_year_mode"
+    private const val KEY_SNOW_INTENSITY = "ui_snow_intensity"
+    private const val KEY_SNOW_SPEED = "ui_snow_speed"
+    private const val KEY_SNOW_OVER_CONTENT = "ui_snow_over_content"
 
     val defaultNavTabOrder = listOf("feed", "chats", "shorts", "downloads", "profile", "system")
     val defaultSbCategories = setOf("sponsor", "selfpromo")
@@ -363,6 +366,15 @@ object AppSettings {
     private val _newYearModeEnabled = MutableStateFlow(true)
     val newYearModeEnabled: StateFlow<Boolean> = _newYearModeEnabled.asStateFlow()
 
+    private val _snowIntensity = MutableStateFlow(0.8f)
+    val snowIntensity: StateFlow<Float> = _snowIntensity.asStateFlow()
+
+    private val _snowSpeed = MutableStateFlow(1.0f)
+    val snowSpeed: StateFlow<Float> = _snowSpeed.asStateFlow()
+
+    private val _snowOverContent = MutableStateFlow(false)
+    val snowOverContent: StateFlow<Boolean> = _snowOverContent.asStateFlow()
+
     fun init(context: Context) {
         if (prefs == null) {
             val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -490,6 +502,9 @@ object AppSettings {
             _backgroundPlaybackEnabled.value = bgDef
             _screenOffPlaybackEnabled.value = sp.getBoolean(KEY_SCREEN_OFF_PLAYBACK, bgDef)
             _newYearModeEnabled.value = sp.getBoolean(KEY_NEW_YEAR_MODE, true)
+            _snowIntensity.value = sp.getFloat(KEY_SNOW_INTENSITY, 0.8f).coerceIn(0.2f, 1.5f)
+            _snowSpeed.value = sp.getFloat(KEY_SNOW_SPEED, 1.0f).coerceIn(0.35f, 2.0f)
+            _snowOverContent.value = sp.getBoolean(KEY_SNOW_OVER_CONTENT, false)
         }
     }
 
@@ -502,6 +517,23 @@ object AppSettings {
     fun setNewYearModeEnabled(enabled: Boolean) {
         _newYearModeEnabled.value = enabled
         prefs?.edit()?.putBoolean(KEY_NEW_YEAR_MODE, enabled)?.apply()
+    }
+
+    fun setSnowIntensity(value: Float) {
+        val safe = value.coerceIn(0.2f, 1.5f)
+        _snowIntensity.value = safe
+        prefs?.edit()?.putFloat(KEY_SNOW_INTENSITY, safe)?.apply()
+    }
+
+    fun setSnowSpeed(value: Float) {
+        val safe = value.coerceIn(0.35f, 2.0f)
+        _snowSpeed.value = safe
+        prefs?.edit()?.putFloat(KEY_SNOW_SPEED, safe)?.apply()
+    }
+
+    fun setSnowOverContent(enabled: Boolean) {
+        _snowOverContent.value = enabled
+        prefs?.edit()?.putBoolean(KEY_SNOW_OVER_CONTENT, enabled)?.apply()
     }
 
     fun setBackgroundPlaybackEnabled(enabled: Boolean) {
@@ -1157,6 +1189,9 @@ object AppSettings {
             put(KEY_BACKGROUND_PLAYBACK, _backgroundPlaybackEnabled.value)
             put(KEY_SCREEN_OFF_PLAYBACK, _screenOffPlaybackEnabled.value)
             put(KEY_NEW_YEAR_MODE, _newYearModeEnabled.value)
+            put(KEY_SNOW_INTENSITY, _snowIntensity.value.toDouble())
+            put(KEY_SNOW_SPEED, _snowSpeed.value.toDouble())
+            put(KEY_SNOW_OVER_CONTENT, _snowOverContent.value)
         }
         val root = JSONObject().apply {
             put("app", "NothingTube")
@@ -1288,6 +1323,9 @@ object AppSettings {
             if (s.has(KEY_BACKGROUND_PLAYBACK)) { setBackgroundPlaybackEnabled(s.optBoolean(KEY_BACKGROUND_PLAYBACK, false)); count++ }
             if (s.has(KEY_SCREEN_OFF_PLAYBACK)) { setScreenOffPlaybackEnabled(s.optBoolean(KEY_SCREEN_OFF_PLAYBACK, false)); count++ }
             if (s.has(KEY_NEW_YEAR_MODE)) { setNewYearModeEnabled(s.optBoolean(KEY_NEW_YEAR_MODE, true)); count++ }
+            if (s.has(KEY_SNOW_INTENSITY)) { setSnowIntensity(s.optDouble(KEY_SNOW_INTENSITY, 0.8).toFloat()); count++ }
+            if (s.has(KEY_SNOW_SPEED)) { setSnowSpeed(s.optDouble(KEY_SNOW_SPEED, 1.0).toFloat()); count++ }
+            if (s.has(KEY_SNOW_OVER_CONTENT)) { setSnowOverContent(s.optBoolean(KEY_SNOW_OVER_CONTENT, false)); count++ }
 
             if (includeLibrary) {
                 val lib = root.optJSONObject("library")

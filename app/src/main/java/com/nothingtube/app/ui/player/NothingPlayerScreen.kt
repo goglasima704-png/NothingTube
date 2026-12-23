@@ -880,6 +880,7 @@ fun NothingPlayerScreen(
     var isScreenLocked by remember(initialVideo.url) { mutableStateOf(false) }
     var showSettingsSheet by remember(initialVideo.url) { mutableStateOf(false) }
     var settingsSubPage by remember(initialVideo.url) { mutableStateOf("main") }
+    var showMoreMenuSheet by remember(initialVideo.url) { mutableStateOf(false) }
 
     var webExtractedQualities by remember(initialVideo.url) { mutableStateOf<List<VideoQualityOption>>(emptyList()) }
     var webDescription by remember(initialVideo.url) { mutableStateOf("") }
@@ -1024,6 +1025,7 @@ fun NothingPlayerScreen(
             descriptionExpanded -> descriptionExpanded = false
             showWatchPartySheet -> showWatchPartySheet = false
             showCommentsSheet -> showCommentsSheet = false
+            showMoreMenuSheet -> showMoreMenuSheet = false
             showSettingsSheet -> showSettingsSheet = false
             showDownloadDialog -> showDownloadDialog = false
             isScreenLocked -> isScreenLocked = false
@@ -2266,7 +2268,8 @@ fun NothingPlayerScreen(
             if (appCfg.newYearModeEnabled) {
                 com.nothingtube.app.ui.components.NewYearSnowfallOverlay(
                     liteMode = appCfg.liteModeEnabled,
-                    intensity = 0.85f,
+                    intensity = appCfg.snowIntensity,
+                    speed = appCfg.snowSpeed,
                     showDrifts = false,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -3078,7 +3081,8 @@ fun NothingPlayerScreen(
                             streamReloadNonce++
                         },
                         onOpenComments = { showCommentsSheet = true },
-                        onSelectRelated = { rel -> onSelectVideo(rel, curSec) }
+                        onSelectRelated = { rel -> onSelectVideo(rel, curSec) },
+                        onOpenMoreMenu = { showMoreMenuSheet = true }
                     )
                 )
             }
@@ -3371,14 +3375,64 @@ fun NothingPlayerScreen(
         )
 
         if (!isFullscreen && !compactMini && !inPip && appCfg.newYearModeEnabled) {
-            com.nothingtube.app.ui.components.NewYearForegroundSnowOverlay(
-                liteMode = appCfg.liteModeEnabled,
-                intensity = 0.80f,
-                modifier = Modifier.fillMaxSize()
-            )
+            if (appCfg.snowOverContent) {
+                com.nothingtube.app.ui.components.NewYearForegroundSnowOverlay(
+                    liteMode = appCfg.liteModeEnabled,
+                    intensity = appCfg.snowIntensity,
+                    speed = appCfg.snowSpeed,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
             com.nothingtube.app.ui.components.NewYearSnowDriftsOverlay(
                 liteMode = appCfg.liteModeEnabled,
+                intensity = appCfg.snowIntensity,
+                speed = appCfg.snowSpeed,
                 modifier = Modifier.align(Alignment.BottomCenter)
+            )
+        }
+
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showMoreMenuSheet && !compactMini && !inPip,
+            enter = slideInVertically(initialOffsetY = { it / 3 }, animationSpec = tween(220)) + fadeIn(tween(180)),
+            exit = slideOutVertically(targetOffsetY = { it / 3 }, animationSpec = tween(180)) + fadeOut(tween(150)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            PlayerQuickMoreSheet(
+                isLocalFile = isLocalFile,
+                localFileUrl = initialVideo.url,
+                onExportBanner = { downloadBanner = it },
+                onOpenDownload = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && activity != null) {
+                        val granted = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.POST_NOTIFICATIONS
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (!granted) {
+                            ActivityCompat.requestPermissions(
+                                activity,
+                                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                                1001
+                            )
+                        }
+                    }
+                    if (!directLoading && downloadChoices.none { it.height >= 720 }) {
+                        directError = null
+                        directLoading = true
+                        streamReloadNonce++
+                    }
+                    showDownloadDialog = true
+                },
+                onToggleRuDub = { com.nothingtube.app.data.YandexVotManager.toggleForVideo(videoId, resolvedTitle, durSec) },
+                onOpenWatchParty = { showWatchPartySheet = true },
+                onReloadStream = {
+                    nativeErrorCount = 0
+                    useWebFallback = false
+                    exoFirstFrame = false
+                    webHadReady = false
+                    webState = WebPlayerState()
+                    streamReloadNonce++
+                },
+                onDismiss = { showMoreMenuSheet = false }
             )
         }
     }
