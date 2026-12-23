@@ -2,6 +2,8 @@ package com.nothingtube.app.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -12,9 +14,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.unit.dp
 import kotlin.math.cos
@@ -38,6 +43,7 @@ private data class SnowFlakeSeed(
 fun NewYearSnowfallOverlay(
     liteMode: Boolean = false,
     intensity: Float = 1f,
+    showDrifts: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val count = if (liteMode) 22 else 54
@@ -105,7 +111,7 @@ fun NewYearSnowfallOverlay(
             val yFrac = (f.yStart + t * f.speed) % 1f
             val edgeFade = when {
                 yFrac < 0.06f -> yFrac / 0.06f
-                yFrac > 0.88f -> ((1f - yFrac) / 0.12f).coerceIn(0f, 1f)
+                yFrac > 0.90f -> ((1f - yFrac) / 0.10f).coerceIn(0f, 1f)
                 else -> 1f
             }
             val a = (f.alpha * edgeFade * baseScale).coerceIn(0f, 0.95f)
@@ -148,7 +154,86 @@ fun NewYearSnowfallOverlay(
                 }
             }
         }
+        if (showDrifts) {
+            val growth = (0.20f + (t / 32f)).coerceIn(0.20f, 1f)
+            drawSnowDrifts(growth = growth, maxPeakPx = 28.dp.toPx())
+        }
     }
+}
+
+@Composable
+fun NewYearSnowDriftsOverlay(
+    liteMode: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    var elapsedSec by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        var lastNs = 0L
+        while (elapsedSec < 40f) {
+            withFrameNanos { frameNs ->
+                if (lastNs != 0L) {
+                    val dt = ((frameNs - lastNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                    elapsedSec += dt
+                }
+                lastNs = frameNs
+            }
+        }
+    }
+    val growth = (0.22f + (elapsedSec / 34f)).coerceIn(0.22f, 1f)
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(if (liteMode) 26.dp else 36.dp)
+    ) {
+        drawSnowDrifts(growth = growth, maxPeakPx = size.height * 0.88f)
+    }
+}
+
+private fun DrawScope.drawSnowDrifts(growth: Float, maxPeakPx: Float) {
+    val w = size.width
+    val h = size.height
+    if (w <= 1f || h <= 1f) return
+    val peak = maxPeakPx * growth
+    val backPath = Path().apply {
+        moveTo(0f, h)
+        lineTo(0f, h - peak * 0.58f)
+        cubicTo(w * 0.16f, h - peak * 1.05f, w * 0.34f, h - peak * 0.36f, w * 0.52f, h - peak * 0.72f)
+        cubicTo(w * 0.70f, h - peak * 1.08f, w * 0.86f, h - peak * 0.45f, w, h - peak * 0.82f)
+        lineTo(w, h)
+        close()
+    }
+    drawPath(
+        path = backPath,
+        brush = Brush.verticalGradient(
+            colors = listOf(Color(0x55DCEBFF), Color(0x88EBF4FF)),
+            startY = h - peak,
+            endY = h
+        )
+    )
+    val frontTop = Path().apply {
+        moveTo(0f, h - peak * 0.42f)
+        cubicTo(w * 0.12f, h - peak * 0.78f, w * 0.26f, h - peak * 0.22f, w * 0.44f, h - peak * 0.56f)
+        cubicTo(w * 0.60f, h - peak * 0.86f, w * 0.78f, h - peak * 0.28f, w, h - peak * 0.62f)
+    }
+    val frontFill = Path().apply {
+        addPath(frontTop)
+        lineTo(w, h)
+        lineTo(0f, h)
+        close()
+    }
+    drawPath(
+        path = frontFill,
+        brush = Brush.verticalGradient(
+            colors = listOf(Color(0xB8FFFFFF), Color(0xE8F3F8FF)),
+            startY = h - peak * 0.88f,
+            endY = h
+        )
+    )
+    drawPath(
+        path = frontTop,
+        color = Color(0xD9FFFFFF),
+        style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round)
+    )
 }
 
 @Composable
@@ -156,20 +241,20 @@ fun SantaHatBadge(modifier: Modifier = Modifier) {
     Canvas(modifier = modifier.size(width = 20.dp, height = 14.dp)) {
         val w = size.width
         val h = size.height
-        rotate(degrees = -12f, pivot = Offset(w * 0.42f, h * 0.78f)) {
+        rotate(degrees = -10f, pivot = Offset(w * 0.42f, h * 0.80f)) {
             val hatPath = Path().apply {
-                moveTo(w * 0.10f, h * 0.78f)
-                cubicTo(w * 0.20f, h * 0.14f, w * 0.62f, h * 0.04f, w * 0.88f, h * 0.34f)
-                cubicTo(w * 0.72f, h * 0.44f, w * 0.66f, h * 0.58f, w * 0.74f, h * 0.78f)
+                moveTo(w * 0.10f, h * 0.80f)
+                cubicTo(w * 0.20f, h * 0.16f, w * 0.62f, h * 0.06f, w * 0.88f, h * 0.36f)
+                cubicTo(w * 0.72f, h * 0.46f, w * 0.66f, h * 0.60f, w * 0.74f, h * 0.80f)
                 close()
             }
             drawPath(path = hatPath, color = Color(0xFFE51924))
             drawCircle(
                 color = Color.White,
                 radius = w * 0.13f,
-                center = Offset(w * 0.89f, h * 0.36f)
+                center = Offset(w * 0.89f, h * 0.38f)
             )
-            val cuffY = h * 0.80f
+            val cuffY = h * 0.82f
             val r = h * 0.17f
             for (i in 0..4) {
                 val cx = w * (0.12f + i * 0.155f)

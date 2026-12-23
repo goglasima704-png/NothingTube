@@ -113,6 +113,7 @@ internal data class PlayerAppSettings(
     val liteModeEnabled: Boolean = false,
     val miniPlayerStyle: String = "docked",
     val backgroundPlaybackEnabled: Boolean = false,
+    val screenOffPlaybackEnabled: Boolean = false,
     val newYearModeEnabled: Boolean = true
 )
 
@@ -138,6 +139,7 @@ internal fun rememberPlayerAppSettings(): PlayerAppSettings {
     val liteModeEnabled by AppSettings.liteModeEnabled.collectAsState()
     val miniPlayerStyle by AppSettings.miniPlayerStyle.collectAsState()
     val backgroundPlaybackEnabled by AppSettings.backgroundPlaybackEnabled.collectAsState()
+    val screenOffPlaybackEnabled by AppSettings.screenOffPlaybackEnabled.collectAsState()
     val newYearModeEnabled by AppSettings.newYearModeEnabled.collectAsState()
     return PlayerAppSettings(
         autoSkipAds = autoSkipAds,
@@ -160,6 +162,7 @@ internal fun rememberPlayerAppSettings(): PlayerAppSettings {
         liteModeEnabled = liteModeEnabled,
         miniPlayerStyle = miniPlayerStyle,
         backgroundPlaybackEnabled = backgroundPlaybackEnabled,
+        screenOffPlaybackEnabled = screenOffPlaybackEnabled,
         newYearModeEnabled = newYearModeEnabled
     )
 }

@@ -208,6 +208,8 @@ class MainActivity : ComponentActivity() {
         var onPipNextCallback: (() -> Unit)? = null
         @Volatile
         var onPipDismissedCallback: (() -> Unit)? = null
+        @Volatile
+        var isPlayerFullscreenNow: Boolean = false
         val isInPipModeFlow = kotlinx.coroutines.flow.MutableStateFlow(false)
         val isEnteringPipFlow = kotlinx.coroutines.flow.MutableStateFlow(false)
     }
@@ -321,7 +323,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+        val pm = getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
+        val isScreenOn = pm?.isInteractive != false
+        if (isScreenOn &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             AppSettings.pipEnabled.value &&
             isVideoPlayingForPip &&
             !isInPictureInPictureMode
@@ -363,6 +368,9 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         if (!isInPictureInPictureMode) {
             isEnteringPipFlow.value = false
+            if (!isPlayerFullscreenNow) {
+                requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
             DisplayRefreshManager.applyToActivity(this, AppSettings.targetFps.value)
         }
         NothingDpiProxy.onAppResumed()
@@ -384,12 +392,18 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
+    private fun shouldKeepAudioOnStop(): Boolean {
+        val pm = getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
+        val screenOn = pm?.isInteractive != false
+        return if (screenOn) AppSettings.backgroundPlaybackEnabled.value else AppSettings.screenOffPlaybackEnabled.value
+    }
+
     override fun onStop() {
         super.onStop()
         if (isInPipModeFlow.value || isEnteringPipFlow.value) {
             isInPipModeFlow.value = false
             isEnteringPipFlow.value = false
-            if (!AppSettings.backgroundPlaybackEnabled.value) {
+            if (!shouldKeepAudioOnStop()) {
                 onPipDismissedCallback?.invoke()
             }
         }
@@ -405,10 +419,13 @@ class MainActivity : ComponentActivity() {
         isEnteringPipFlow.value = false
         if (!isInPictureInPictureMode) {
             if (wasInPip && !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
-                if (!AppSettings.backgroundPlaybackEnabled.value) {
+                if (!shouldKeepAudioOnStop()) {
                     onPipDismissedCallback?.invoke()
                 }
             } else {
+                if (!isPlayerFullscreenNow) {
+                    requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                }
                 DisplayRefreshManager.applyToActivity(this, AppSettings.targetFps.value)
             }
         }
@@ -471,8 +488,12 @@ class MainActivity : ComponentActivity() {
             },
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
+        if (!isPlayerFullscreenNow) {
+            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
         AppSettings.init(applicationContext)
         AppSessionCache.init(applicationContext)
+        VideoDownloadManager.init(applicationContext)
         NothingHaptics.init(applicationContext)
         DisplayRefreshManager.applyToActivity(this, AppSettings.targetFps.value)
         NothingDpiProxy.init(applicationContext)
@@ -1801,10 +1822,10 @@ private fun NothingTubeApp() {
                                 com.nothingtube.app.ui.components.SantaHatBadge(
                                     modifier = Modifier
                                         .align(Alignment.TopStart)
-                                        .padding(start = 29.dp)
+                                        .padding(start = 31.dp)
                                         .graphicsLayer {
-                                            translationX = (-2).dp.toPx()
-                                            translationY = (-7).dp.toPx()
+                                            translationX = 1.dp.toPx()
+                                            translationY = (-2.5f).dp.toPx()
                                         }
                                 )
                             }
@@ -3505,6 +3526,12 @@ private fun NothingTubeApp() {
             }
         }
 
+        if (newYearModeEnabled && selectedTab != "shorts" && !isSearchOpen) {
+            com.nothingtube.app.ui.components.NewYearSnowDriftsOverlay(
+                liteMode = liteModeEnabled,
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
+        }
         if (!isSearchOpen && navBarPosition == "bottom") {
             CustomMainNavBar(
                 activeTab = selectedTab,

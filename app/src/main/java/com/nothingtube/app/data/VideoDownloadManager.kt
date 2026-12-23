@@ -67,10 +67,84 @@ object VideoDownloadManager {
     private const val SAFARI_UA =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15"
 
+    private const val OFFLINE_INDEX_PREFS = "nothingtube_offline_index_v1"
+    @Volatile private var offlinePrefs: android.content.SharedPreferences? = null
+    @Volatile private var appVaultDir: File? = null
+    private val offlineByVideoId = ConcurrentHashMap<String, String>()
     private val activeJobs = ConcurrentHashMap<String, Job>()
     private val taskCalls = ConcurrentHashMap<String, MutableList<Call>>()
     private val cancelledIds = Collections.synchronizedSet(HashSet<String>())
     private val cyrillicRegex = Regex("[А-Яа-яЁё]")
+
+    fun init(context: Context) {
+        val appCtx = context.applicationContext
+        if (appVaultDir == null) appVaultDir = getVaultDir(appCtx)
+        if (offlinePrefs != null) return
+        synchronized(this) {
+            if (offlinePrefs != null) return
+            val sp = appCtx.getSharedPreferences(OFFLINE_INDEX_PREFS, Context.MODE_PRIVATE)
+            offlinePrefs = sp
+            for ((k, v) in sp.all) {
+                val path = v as? String ?: continue
+                if (k.length == 11 && File(path).exists()) {
+                    offlineByVideoId[k] = path
+                }
+            }
+        }
+    }
+
+    private fun sanitizeFileTitle(title: String): String {
+        return title.replace(Regex("[^\\p{L}\\p{N}\\s._-]"), "")
+            .trim()
+            .replace(Regex("\\s+"), " ")
+            .take(48)
+    }
+
+    private fun registerOfflineVideo(context: Context, videoId: String?, file: File) {
+        if (videoId.isNullOrBlank() || videoId.length != 11) return
+        if (!file.exists() || file.name.endsWith(".m4a", ignoreCase = true)) return
+        init(context)
+        offlineByVideoId[videoId] = file.absolutePath
+        offlinePrefs?.edit()?.putString(videoId, file.absolutePath)?.apply()
+    }
+
+    fun findOfflineVideoFile(videoUrl: String?, title: String? = null): File? {
+        val vid = videoUrl?.let { InnerTubeFallback.extractVideoId(it) }
+        if (!vid.isNullOrBlank()) {
+            val mapped = offlineByVideoId[vid]
+            if (!mapped.isNullOrBlank()) {
+                val f = File(mapped)
+                if (f.exists() && f.length() > 1024L && !f.name.endsWith(".m4a", ignoreCase = true)) {
+                    return f
+                } else {
+                    offlineByVideoId.remove(vid)
+                    offlinePrefs?.edit()?.remove(vid)?.apply()
+                }
+            }
+        }
+        val clean = sanitizeFileTitle(title.orEmpty())
+        if (clean.length >= 6) {
+            val fromSaved = _savedFiles.value.firstOrNull { sf ->
+                !sf.path.endsWith(".m4a", ignoreCase = true) &&
+                    (sf.name.startsWith(clean, ignoreCase = true) || clean.startsWith(sf.name.substringBeforeLast('_'), ignoreCase = true))
+            }?.let { File(it.path) }
+            val matched = fromSaved?.takeIf { it.exists() && it.length() > 1024L }
+                ?: appVaultDir?.listFiles()?.firstOrNull { f ->
+                    f.isFile && !f.name.startsWith("tmp_") &&
+                        (f.name.endsWith(".mp4", ignoreCase = true) || f.name.endsWith(".ts", ignoreCase = true)) &&
+                        f.nameWithoutExtension.startsWith(clean, ignoreCase = true) &&
+                        f.length() > 1024L
+                }
+            if (matched != null) {
+                if (!vid.isNullOrBlank() && vid.length == 11) {
+                    offlineByVideoId[vid] = matched.absolutePath
+                    offlinePrefs?.edit()?.putString(vid, matched.absolutePath)?.apply()
+                }
+                return matched
+            }
+        }
+        return null
+    }
 
     private val downloadClient: OkHttpClient by lazy {
         val dlDisp = Dispatcher().apply {
@@ -135,6 +209,7 @@ object VideoDownloadManager {
     }
 
     fun refreshSavedFiles(context: Context) {
+        init(context)
         scope.launch {
             val dir = getVaultDir(context)
             val files = dir.listFiles()
@@ -163,6 +238,11 @@ object VideoDownloadManager {
         scope.launch {
             try {
                 File(path).delete()
+                val toRemove = offlineByVideoId.entries.filter { it.value == path }.map { it.key }
+                toRemove.forEach { k ->
+                    offlineByVideoId.remove(k)
+                    offlinePrefs?.edit()?.remove(k)?.apply()
+                }
             } catch (_: Throwable) {
             }
             refreshSavedFiles(context)
@@ -538,6 +618,9 @@ object VideoDownloadManager {
                     else if (usedRuDub) add("RU (YouTube)")
                     if (hasCuts && !isAudioOnly) add("Без рекламы")
                 }.joinToString(" • ")
+                if (!isAudioOnly && outFile.exists()) {
+                    registerOfflineVideo(appCtx, videoId, outFile)
+                }
                 updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 100, doneStatus))
                 NetworkClient.log("Скачано: $cleanTitle [${quality.label}] ($doneStatus)")
                 refreshSavedFiles(appCtx)

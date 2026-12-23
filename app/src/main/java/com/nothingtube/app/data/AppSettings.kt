@@ -95,6 +95,7 @@ object AppSettings {
     private const val KEY_AUTO_YT_RU_DUB = "player_auto_yt_ru_dub"
     private const val KEY_ALLOW_YANDEX_VOT = "player_allow_yandex_vot"
     private const val KEY_BACKGROUND_PLAYBACK = "player_background_playback"
+    private const val KEY_SCREEN_OFF_PLAYBACK = "player_screen_off_playback"
     private const val KEY_NEW_YEAR_MODE = "ui_new_year_mode"
 
     val defaultNavTabOrder = listOf("feed", "chats", "shorts", "downloads", "profile", "system")
@@ -356,6 +357,9 @@ object AppSettings {
     private val _backgroundPlaybackEnabled = MutableStateFlow(false)
     val backgroundPlaybackEnabled: StateFlow<Boolean> = _backgroundPlaybackEnabled.asStateFlow()
 
+    private val _screenOffPlaybackEnabled = MutableStateFlow(false)
+    val screenOffPlaybackEnabled: StateFlow<Boolean> = _screenOffPlaybackEnabled.asStateFlow()
+
     private val _newYearModeEnabled = MutableStateFlow(true)
     val newYearModeEnabled: StateFlow<Boolean> = _newYearModeEnabled.asStateFlow()
 
@@ -482,9 +486,17 @@ object AppSettings {
             _hasCompletedOnboarding.value = sp.getBoolean(KEY_ONBOARDING_DONE, false)
             _autoYtRuDub.value = sp.getBoolean(KEY_AUTO_YT_RU_DUB, true)
             _allowYandexVotFallback.value = sp.getBoolean(KEY_ALLOW_YANDEX_VOT, false)
-            _backgroundPlaybackEnabled.value = sp.getBoolean(KEY_BACKGROUND_PLAYBACK, false)
+            val bgDef = sp.getBoolean(KEY_BACKGROUND_PLAYBACK, false)
+            _backgroundPlaybackEnabled.value = bgDef
+            _screenOffPlaybackEnabled.value = sp.getBoolean(KEY_SCREEN_OFF_PLAYBACK, bgDef)
             _newYearModeEnabled.value = sp.getBoolean(KEY_NEW_YEAR_MODE, true)
         }
+    }
+
+    fun setScreenOffPlaybackEnabled(enabled: Boolean) {
+        _screenOffPlaybackEnabled.value = enabled
+        prefs?.edit()?.putBoolean(KEY_SCREEN_OFF_PLAYBACK, enabled)?.apply()
+        NetworkClient.log("Звук с выкл. экраном: ${if (enabled) "ВКЛ" else "ВЫКЛ"}")
     }
 
     fun setNewYearModeEnabled(enabled: Boolean) {
@@ -1143,6 +1155,7 @@ object AppSettings {
             put(KEY_AUTO_YT_RU_DUB, _autoYtRuDub.value)
             put(KEY_ALLOW_YANDEX_VOT, _allowYandexVotFallback.value)
             put(KEY_BACKGROUND_PLAYBACK, _backgroundPlaybackEnabled.value)
+            put(KEY_SCREEN_OFF_PLAYBACK, _screenOffPlaybackEnabled.value)
             put(KEY_NEW_YEAR_MODE, _newYearModeEnabled.value)
         }
         val root = JSONObject().apply {
@@ -1273,6 +1286,7 @@ object AppSettings {
             if (s.has(KEY_AUTO_YT_RU_DUB)) { setAutoYtRuDub(s.optBoolean(KEY_AUTO_YT_RU_DUB, true)); count++ }
             if (s.has(KEY_ALLOW_YANDEX_VOT)) { setAllowYandexVotFallback(s.optBoolean(KEY_ALLOW_YANDEX_VOT, false)); count++ }
             if (s.has(KEY_BACKGROUND_PLAYBACK)) { setBackgroundPlaybackEnabled(s.optBoolean(KEY_BACKGROUND_PLAYBACK, false)); count++ }
+            if (s.has(KEY_SCREEN_OFF_PLAYBACK)) { setScreenOffPlaybackEnabled(s.optBoolean(KEY_SCREEN_OFF_PLAYBACK, false)); count++ }
             if (s.has(KEY_NEW_YEAR_MODE)) { setNewYearModeEnabled(s.optBoolean(KEY_NEW_YEAR_MODE, true)); count++ }
 
             if (includeLibrary) {

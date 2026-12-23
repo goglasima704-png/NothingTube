@@ -809,6 +809,12 @@ fun NothingPlayerScreen(
     val listState = rememberLazyListState()
     val isLocalFile = remember(initialVideo.url) { initialVideo.url.startsWith("file://") }
     val videoId = remember(initialVideo.url) { InnerTubeFallback.extractVideoId(initialVideo.url) }
+    val savedOfflineFiles by VideoDownloadManager.savedFiles.collectAsState()
+    val offlineLocalFile = remember(initialVideo.url, initialVideo.title, isLocalFile, savedOfflineFiles) {
+        if (isLocalFile) null else VideoDownloadManager.findOfflineVideoFile(initialVideo.url, initialVideo.title)
+    }
+    val hasOfflineCopy = offlineLocalFile != null && offlineLocalFile.exists()
+    val playFromLocal = isLocalFile || hasOfflineCopy
     val appCfg = rememberPlayerAppSettings()
     val hudCfg = rememberPlayerHudConfig()
     var showPlayerGestureDialog by remember { mutableStateOf(false) }
@@ -842,11 +848,11 @@ fun NothingPlayerScreen(
     var sponsorToast by remember(initialVideo.url) { mutableStateOf<String?>(null) }
 
     val cached = remember(initialVideo.url) { YouTubeRepository.getCachedStream(initialVideo.url) }
-    val startWebFast = remember(initialVideo.url) {
-        !isLocalFile && (com.nothingtube.app.data.DevModeManager.forceWebPlayer.value || (cached == null && YouTubeRepository.shouldStartWebImmediately()))
+    val startWebFast = remember(initialVideo.url, playFromLocal) {
+        !playFromLocal && (com.nothingtube.app.data.DevModeManager.forceWebPlayer.value || (cached == null && YouTubeRepository.shouldStartWebImmediately()))
     }
     var directDetails by remember(initialVideo.url) { mutableStateOf<StreamDetails?>(cached) }
-    var directLoading by remember(initialVideo.url) { mutableStateOf(!isLocalFile && cached == null) }
+    var directLoading by remember(initialVideo.url, playFromLocal) { mutableStateOf(!playFromLocal && cached == null) }
     var directError by remember(initialVideo.url) { mutableStateOf<String?>(null) }
     var useWebFallback by remember(initialVideo.url) { mutableStateOf(startWebFast) }
 
@@ -941,15 +947,16 @@ fun NothingPlayerScreen(
     val nativeVideoQualities = remember(directDetails) {
         directDetails?.qualities?.filter { it.height >= 144 }.orEmpty()
     }
-    val useMasterHls = !isLocalFile && !useWebFallback && !directDetails?.hlsUrl.isNullOrBlank()
+    val useMasterHls = !playFromLocal && !useWebFallback && !directDetails?.hlsUrl.isNullOrBlank()
     val hasNativePlayable = useMasterHls || nativeVideoQualities.isNotEmpty()
-    val usingExo = isLocalFile || (!useWebFallback && hasNativePlayable)
-    val usingWeb = !isLocalFile && useWebFallback && !videoId.isNullOrBlank()
+    val usingExo = playFromLocal || (!useWebFallback && hasNativePlayable)
+    val usingWeb = !playFromLocal && useWebFallback && !videoId.isNullOrBlank()
 
     fun exitFullscreen() {
         isFullscreen = false
+        MainActivity.isPlayerFullscreenNow = false
         isZoomFill = false
-        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         activity?.window?.let { win ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 win.attributes = win.attributes.apply {
@@ -968,6 +975,7 @@ fun NothingPlayerScreen(
     }
 
     LaunchedEffect(isFullscreen) {
+        MainActivity.isPlayerFullscreenNow = isFullscreen
         if (usingWeb) webController.protectRotation()
         val shouldResumeExo = usingExo && exoPlayer.playWhenReady
         if (isFullscreen) {
@@ -997,7 +1005,10 @@ fun NothingPlayerScreen(
         }
     }
 
-    LaunchedEffect(screenOrientation) {
+    LaunchedEffect(screenOrientation, isFullscreen, inPip) {
+        if (!isFullscreen && !inPip && screenOrientation == Configuration.ORIENTATION_LANDSCAPE) {
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
         if (usingWeb && webHadReady) {
             webController.protectRotation()
         } else if (usingExo && exoPlayer.playWhenReady && !exoPlayer.isPlaying) {
@@ -1081,8 +1092,8 @@ fun NothingPlayerScreen(
         }
     }
 
-    LaunchedEffect(initialVideo.url, directLoading, directDetails, useWebFallback) {
-        if (!isLocalFile && directLoading && directDetails == null && !useWebFallback && !videoId.isNullOrBlank()) {
+    LaunchedEffect(initialVideo.url, directLoading, directDetails, useWebFallback, playFromLocal) {
+        if (!playFromLocal && directLoading && directDetails == null && !useWebFallback && !videoId.isNullOrBlank()) {
             delay(2_200L)
             if (directDetails == null && !useWebFallback) {
                 NetworkClient.log("Быстрый старт: запуск WebView без ожидания")
@@ -1091,8 +1102,8 @@ fun NothingPlayerScreen(
         }
     }
 
-    LaunchedEffect(usingExo, exoFirstFrame, directLoading, initialVideo.url) {
-        if (!isLocalFile && usingExo && !exoFirstFrame && !directLoading) {
+    LaunchedEffect(usingExo, exoFirstFrame, directLoading, initialVideo.url, playFromLocal) {
+        if (!playFromLocal && usingExo && !exoFirstFrame && !directLoading) {
             delay(6_000L)
             if (!exoFirstFrame && !videoId.isNullOrBlank()) {
                 NetworkClient.log("EXO нет кадра за 6с — резервный поток")
@@ -1141,26 +1152,44 @@ fun NothingPlayerScreen(
         }
     }
 
-    LaunchedEffect(initialVideo.url) {
-        if (isLocalFile) {
-            lastPlayedUrl = initialVideo.url
-            exoReady = false
-            exoFirstFrame = false
-            val rawPath = Uri.parse(initialVideo.url).path ?: initialVideo.url.removePrefix("file://")
-            val file = File(rawPath)
-            if (file.exists()) {
+    LaunchedEffect(initialVideo.url, offlineLocalFile?.absolutePath) {
+        if (playFromLocal) {
+            val file = if (isLocalFile) {
+                val rawPath = Uri.parse(initialVideo.url).path ?: initialVideo.url.removePrefix("file://")
+                File(rawPath)
+            } else {
+                offlineLocalFile
+            }
+            if (file != null && file.exists()) {
+                val resumeMs = if (lastPlayedUrl == initialVideo.url && exoPlayer.currentPosition > 500L) {
+                    exoPlayer.currentPosition
+                } else {
+                    (initialStartSec * 1000f).toLong().coerceAtLeast(0L)
+                }
+                lastPlayedUrl = initialVideo.url
+                useWebFallback = false
+                exoReady = false
+                exoFirstFrame = false
                 exoPlayer.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
                 exoPlayer.prepare()
-                if (initialStartSec > 1f) exoPlayer.seekTo((initialStartSec * 1000f).toLong())
+                if (resumeMs > 500L) exoPlayer.seekTo(resumeMs)
                 exoPlayer.setPlaybackSpeed(playbackRate)
+                exoPlayer.volume = if (exoMuted) 0f else 1f
                 exoPlayer.playWhenReady = true
+                if (hasOfflineCopy) {
+                    NetworkClient.log("Офлайн-режим: открыт локальный файл ${file.name}")
+                }
             }
         }
     }
 
-    LaunchedEffect(initialVideo.url, streamReloadNonce, isLoggedIn) {
+    LaunchedEffect(initialVideo.url, streamReloadNonce, isLoggedIn, hasOfflineCopy, showDownloadDialog) {
         if (isLocalFile) return@LaunchedEffect
         val force = streamReloadNonce > 0
+        if (hasOfflineCopy && !force && !showDownloadDialog) {
+            directLoading = false
+            return@LaunchedEffect
+        }
         if (!force && directDetails != null) {
             directLoading = false
             return@LaunchedEffect
@@ -1215,8 +1244,8 @@ fun NothingPlayerScreen(
     }
 
     val mp4QualityKey = if (useMasterHls) null else selectedDirectQuality
-    LaunchedEffect(initialVideo.url, directDetails, mp4QualityKey, selectedDirectSubtitle, useWebFallback) {
-        if (isLocalFile) return@LaunchedEffect
+    LaunchedEffect(initialVideo.url, directDetails, mp4QualityKey, selectedDirectSubtitle, useWebFallback, playFromLocal) {
+        if (playFromLocal) return@LaunchedEffect
         if (useWebFallback) {
             exoPlayer.pause()
             return@LaunchedEffect
@@ -1447,7 +1476,7 @@ fun NothingPlayerScreen(
         webHadReady = true
     }
     val isVideoReady = when {
-        usingExo -> exoFirstFrame || (isLocalFile && exoReady)
+        usingExo -> exoFirstFrame || (playFromLocal && exoReady)
         usingWeb -> webHadReady
         else -> false
     }
@@ -1541,7 +1570,7 @@ fun NothingPlayerScreen(
         title = resolvedTitle,
         channel = resolvedChannel,
         description = resolvedDescription,
-        isLocalFile = isLocalFile,
+        isLocalFile = playFromLocal,
         isVideoReady = isVideoReady,
         currentlyPlaying = currentlyPlaying,
         isBuffering = isBufferingNow,
@@ -1626,9 +1655,9 @@ fun NothingPlayerScreen(
         }
     }
 
-    LaunchedEffect(inPip, isRoadMode, appCfg.pipEnabled, appCfg.backgroundPlaybackEnabled, isMinimized, usingWeb, usingExo) {
+    LaunchedEffect(inPip, isRoadMode, appCfg.pipEnabled, appCfg.backgroundPlaybackEnabled, appCfg.screenOffPlaybackEnabled, isMinimized, usingWeb, usingExo) {
         if (usingWeb) {
-            webController.setBackgroundAudioMode(isRoadMode || inPip || appCfg.backgroundPlaybackEnabled || (appCfg.pipEnabled && !isMinimized))
+            webController.setBackgroundAudioMode(isRoadMode || inPip || appCfg.backgroundPlaybackEnabled || appCfg.screenOffPlaybackEnabled || (appCfg.pipEnabled && !isMinimized))
             webController.setPipMode(inPip)
         }
         if (inPip) {
@@ -1745,10 +1774,77 @@ fun NothingPlayerScreen(
     val curPlayingState by rememberUpdatedState(currentlyPlaying)
     val curIsMinimized by rememberUpdatedState(isMinimized)
     val curBgPlay by rememberUpdatedState(appCfg.backgroundPlaybackEnabled)
+    val curScreenOffPlay by rememberUpdatedState(appCfg.screenOffPlaybackEnabled)
     val curTitleState by rememberUpdatedState(resolvedTitle)
     val curChannelState by rememberUpdatedState(resolvedChannel)
     var wasPlayingBeforeStop by remember { mutableStateOf(false) }
     DisposableEffect(context) {
+        fun startBgAudioService() {
+            if (curUsingWeb) webController.setBackgroundAudioMode(true)
+            BackgroundAudioService.bindControls(
+                onTogglePlay = {
+                    if (curUsingExo) {
+                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                    } else {
+                        webController.togglePlayPause()
+                    }
+                },
+                onSeekBy = { delta ->
+                    if (curUsingExo) {
+                        val next = (exoPlayer.currentPosition + (delta * 1000f).toLong()).coerceAtLeast(0L)
+                        exoPlayer.seekTo(next)
+                    } else {
+                        webController.seekBy(delta)
+                    }
+                },
+                onStop = {
+                    if (curUsingExo) exoPlayer.pause() else webController.pauseForBackground()
+                }
+            )
+            BackgroundAudioService.startOrUpdate(
+                context = context,
+                title = curTitleState,
+                channel = curChannelState,
+                isPlaying = true,
+                thumbnailUrl = initialVideo.thumbnailUrl,
+                positionMs = (latestCurSec * 1000f).toLong(),
+                durationMs = (latestDurSec * 1000f).toLong()
+            )
+        }
+        fun pauseForStop() {
+            if (curUsingExo) {
+                exoPlayer.pause()
+            } else if (curUsingWeb) {
+                webController.setBackgroundAudioMode(false)
+                webController.pauseForBackground()
+            }
+            if (com.nothingtube.app.data.YandexVotManager.state.value.videoId == videoId) {
+                com.nothingtube.app.data.YandexVotManager.stop()
+            }
+            BackgroundAudioService.stop(context)
+        }
+        val screenOffReceiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: Context?, intent: Intent?) {
+                if (intent?.action != Intent.ACTION_SCREEN_OFF || curRoadMode) return
+                val playingNow = curPlayingState || (curUsingExo && exoPlayer.playWhenReady)
+                if (curScreenOffPlay && playingNow) {
+                    wasPlayingBeforeStop = true
+                    startBgAudioService()
+                } else if (!curScreenOffPlay) {
+                    if (playingNow) wasPlayingBeforeStop = true
+                    pauseForStop()
+                }
+            }
+        }
+        try {
+            ContextCompat.registerReceiver(
+                context,
+                screenOffReceiver,
+                android.content.IntentFilter(Intent.ACTION_SCREEN_OFF),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+        } catch (_: Throwable) {
+        }
         val lifecycle = (context as? LifecycleOwner)?.lifecycle
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -1758,55 +1854,22 @@ fun NothingPlayerScreen(
                     }
                     com.nothingtube.app.data.AppSessionCache.saveActiveVideo(context, latestHistoryVideo, latestCurSec, curIsMinimized)
                     if (!curRoadMode) {
+                        val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+                        val screenIsOn = pm?.isInteractive != false
+                        val allowKeep = if (screenIsOn) curBgPlay else curScreenOffPlay
                         val playingBefore = curPlayingState || (curUsingExo && exoPlayer.playWhenReady)
                         wasPlayingBeforeStop = playingBefore
-                        if (curBgPlay && playingBefore) {
-                            if (curUsingWeb) webController.setBackgroundAudioMode(true)
-                            BackgroundAudioService.bindControls(
-                                onTogglePlay = {
-                                    if (curUsingExo) {
-                                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-                                    } else {
-                                        webController.togglePlayPause()
-                                    }
-                                },
-                                onSeekBy = { delta ->
-                                    if (curUsingExo) {
-                                        val next = (exoPlayer.currentPosition + (delta * 1000f).toLong()).coerceAtLeast(0L)
-                                        exoPlayer.seekTo(next)
-                                    } else {
-                                        webController.seekBy(delta)
-                                    }
-                                },
-                                onStop = {
-                                    if (curUsingExo) exoPlayer.pause() else webController.pauseForBackground()
-                                }
-                            )
-                            BackgroundAudioService.startOrUpdate(
-                                context = context,
-                                title = curTitleState,
-                                channel = curChannelState,
-                                isPlaying = true,
-                                thumbnailUrl = initialVideo.thumbnailUrl,
-                                positionMs = (latestCurSec * 1000f).toLong(),
-                                durationMs = (latestDurSec * 1000f).toLong()
-                            )
+                        if (allowKeep && playingBefore) {
+                            startBgAudioService()
                         } else {
-                            if (curUsingExo) {
-                                exoPlayer.pause()
-                            } else if (curUsingWeb) {
-                                webController.setBackgroundAudioMode(false)
-                                webController.pauseForBackground()
-                            }
-                            if (com.nothingtube.app.data.YandexVotManager.state.value.videoId == videoId) {
-                                com.nothingtube.app.data.YandexVotManager.stop()
-                            }
+                            pauseForStop()
                         }
                     }
                 }
                 Lifecycle.Event.ON_RESUME -> {
                     val shouldResume = wasPlayingBeforeStop
                     wasPlayingBeforeStop = false
+                    val bgAny = curBgPlay || curScreenOffPlay
                     if (!curRoadMode) {
                         BackgroundAudioService.stop(context)
                     }
@@ -1818,7 +1881,7 @@ fun NothingPlayerScreen(
                         if (exoPlayer.playbackState == androidx.media3.common.Player.STATE_IDLE) {
                             exoPlayer.prepare()
                         }
-                        if (exoPlayer.isPlaying || (curBgPlay && exoPlayer.playWhenReady)) {
+                        if (exoPlayer.isPlaying || (bgAny && exoPlayer.playWhenReady)) {
                             exoReady = true
                             exoFirstFrame = true
                         } else if (shouldResume) {
@@ -1828,7 +1891,7 @@ fun NothingPlayerScreen(
                             if (pMs > 0L) exoPlayer.seekTo(pMs)
                         }
                     } else if (curUsingWeb) {
-                        if (curBgPlay && shouldResume) {
+                        if (bgAny && shouldResume) {
                             webController.refit()
                         } else {
                             webController.onAppResumed(shouldResume)
@@ -1839,7 +1902,10 @@ fun NothingPlayerScreen(
             }
         }
         lifecycle?.addObserver(observer)
-        onDispose { lifecycle?.removeObserver(observer) }
+        onDispose {
+            lifecycle?.removeObserver(observer)
+            try { context.unregisterReceiver(screenOffReceiver) } catch (_: Throwable) {}
+        }
     }
 
     LaunchedEffect(isRoadMode) {
@@ -1976,7 +2042,7 @@ fun NothingPlayerScreen(
     }
 
     val topQualityBadge = when {
-        isLocalFile -> "ОФЛАЙН"
+        playFromLocal -> "ОФЛАЙН"
         usingExo && exoLiveHeight > 0 -> formatHeightLabel(exoLiveHeight).ifBlank { "HD" }
         usingExo && !useMasterHls -> selectedDirectQuality?.label ?: "HD"
         realWebQualityLabel.isNotBlank() -> realWebQualityLabel
@@ -1984,7 +2050,7 @@ fun NothingPlayerScreen(
     }
 
     val currentQualitySummary = when {
-        isLocalFile -> "Офлайн"
+        playFromLocal -> "Офлайн (скачано)"
         useMasterHls -> {
             val live = if (exoLiveHeight > 0) " (${formatHeightLabel(exoLiveHeight)})" else ""
             if (hlsTargetHeight == 0) "Авто$live" else formatHeightLabel(hlsTargetHeight).ifBlank { "HD" }
@@ -2157,6 +2223,7 @@ fun NothingPlayerScreen(
                 com.nothingtube.app.ui.components.NewYearSnowfallOverlay(
                     liteMode = appCfg.liteModeEnabled,
                     intensity = 0.85f,
+                    showDrifts = false,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -2209,10 +2276,9 @@ fun NothingPlayerScreen(
                 modifier = (when {
                     isDockedMini -> Modifier.width(102.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp))
                     compactMini -> Modifier.width(animMiniWidth).aspectRatio(16f / 9f)
-                    isFullscreen || inPip -> Modifier.fillMaxSize()
+                    isFullscreen || inPip || screenOrientation == Configuration.ORIENTATION_LANDSCAPE -> Modifier.fillMaxSize()
                     else -> Modifier
                         .fillMaxWidth()
-                        .heightIn(max = nonFullMaxHeight)
                         .aspectRatio(16f / 9f)
                 })
                     .onGloballyPositioned { coords ->
@@ -2601,7 +2667,11 @@ fun NothingPlayerScreen(
                     },
                     onToggleFullscreen = {
                         hudTouchNonce++
-                        isFullscreen = !isFullscreen
+                        if (isFullscreen || screenOrientation == Configuration.ORIENTATION_LANDSCAPE) {
+                            exitFullscreen()
+                        } else {
+                            isFullscreen = true
+                        }
                     }
                 )
                 }
@@ -2982,6 +3052,7 @@ fun NothingPlayerScreen(
                 errorText = if (directLoading) null else directError,
                 videoId = videoId,
                 videoTitle = resolvedTitle,
+                alreadyDownloaded = hasOfflineCopy,
                 onRetry = {
                     directError = null
                     directLoading = true
@@ -3037,7 +3108,7 @@ fun NothingPlayerScreen(
                 isFullscreen = isFullscreen,
                 subPage = settingsSubPage,
                 onSubPageChange = { settingsSubPage = it },
-                isLocalFile = isLocalFile,
+                isLocalFile = playFromLocal,
                 usingExo = usingExo,
                 qualitySummary = currentQualitySummary,
                 qualityOptions = exactQualityOptions,
@@ -3251,7 +3322,12 @@ fun NothingPlayerScreen(
             )
         )
 
-
+        if (!isFullscreen && !compactMini && !inPip && appCfg.newYearModeEnabled) {
+            com.nothingtube.app.ui.components.NewYearSnowDriftsOverlay(
+                liteMode = appCfg.liteModeEnabled,
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
+        }
     }
 }
 
@@ -3592,6 +3668,7 @@ private fun DownloadQualityOverlay(
     errorText: String?,
     videoId: String? = null,
     videoTitle: String = "",
+    alreadyDownloaded: Boolean = false,
     onRetry: () -> Unit,
     onDismiss: () -> Unit,
     onSelect: (VideoQualityOption, Boolean) -> Unit
@@ -3656,6 +3733,27 @@ private fun DownloadQualityOverlay(
                     )
                 }
                 Spacer(modifier = Modifier.height(10.dp))
+                if (alreadyDownloaded) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0x2230D158))
+                            .border(0.8.dp, Color(0x8830D158), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Icon(Icons.Rounded.Check, contentDescription = null, tint = Color(0xFF30D158), modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Уже скачано — сейчас играет без интернета",
+                            color = Color.White,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
                 if (!videoId.isNullOrBlank()) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,

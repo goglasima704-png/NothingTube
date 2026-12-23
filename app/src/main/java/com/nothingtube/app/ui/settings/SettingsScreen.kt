@@ -549,6 +549,7 @@ fun SettingsScreen(
                 val miniOn by AppSettings.miniPlayerEnabled.collectAsState()
                 val pipOn by AppSettings.pipEnabled.collectAsState()
                 val bgPlayOn by AppSettings.backgroundPlaybackEnabled.collectAsState()
+                val screenOffOn by AppSettings.screenOffPlaybackEnabled.collectAsState()
                 val swipeOn by AppSettings.swipeGesturesEnabled.collectAsState()
                 val targetFps by AppSettings.targetFps.collectAsState()
                 val availFps by DisplayRefreshManager.availableTargets.collectAsState()
@@ -575,6 +576,13 @@ fun SettingsScreen(
                                 subtitle = "Звук продолжает играть при выходе из приложения, а при возврате видео сразу идёт без чёрного экрана",
                                 checked = bgPlayOn,
                                 onCheckedChange = { AppSettings.setBackgroundPlaybackEnabled(it) }
+                            )
+                            CleanDivider()
+                            CleanSwitchRow(
+                                title = "Играть с выключенным экраном",
+                                subtitle = "Продолжать звук при блокировке телефона (выключи, чтобы видео ставилось на паузу)",
+                                checked = screenOffOn,
+                                onCheckedChange = { AppSettings.setScreenOffPlaybackEnabled(it) }
                             )
                             CleanDivider()
                             CleanSwitchRow(
