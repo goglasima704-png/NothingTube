@@ -565,9 +565,7 @@ private fun NothingTubeApp() {
     val liteModeEnabled by AppSettings.liteModeEnabled.collectAsState()
     val miniPlayerStyle by AppSettings.miniPlayerStyle.collectAsState()
     val hasCompletedOnboarding by AppSettings.hasCompletedOnboarding.collectAsState()
-    val mascotEnabled by AppSettings.mascotEnabled.collectAsState()
     val newYearModeEnabled by AppSettings.newYearModeEnabled.collectAsState()
-    var showAppearanceStudio by remember { mutableStateOf(false) }
     var showLaunchSplash by remember { mutableStateOf(!AppSessionCache.hasShownSplash && startupAnimationEnabled && !liteModeEnabled) }
     var splashContentRevealed by remember { mutableStateOf(!showLaunchSplash) }
     var showUiCustomizerDialog by remember { mutableStateOf(false) }
@@ -788,7 +786,7 @@ private fun NothingTubeApp() {
         selectedTab = "feed"
     }
 
-    BackHandler(enabled = !isSearchOpen && selectedTab == "feed" && (activeVideo == null || isPlayerMinimized) && activeChannelName == null && activeShortsItems.isEmpty() && !showLoginScreen && !showNotificationsScreen && !showGestureZonesDialog && !showSponsorBlockDialog && !showUiCustomizerDialog && !showDpiDialog && !showBackupDialog && !showPlayerOverlayDialog && !showAppearanceStudio) {
+    BackHandler(enabled = !isSearchOpen && selectedTab == "feed" && (activeVideo == null || isPlayerMinimized) && activeChannelName == null && activeShortsItems.isEmpty() && !showLoginScreen && !showNotificationsScreen && !showGestureZonesDialog && !showSponsorBlockDialog && !showUiCustomizerDialog && !showDpiDialog && !showBackupDialog && !showPlayerOverlayDialog) {
         AppSessionCache.feedScrollIndex = feedListState.firstVisibleItemIndex
         AppSessionCache.feedScrollOffset = feedListState.firstVisibleItemScrollOffset
         (context as? android.app.Activity)?.moveTaskToBack(true)
@@ -1379,11 +1377,7 @@ private fun NothingTubeApp() {
                 sharedPlayer(activeVideo!!)
             }
         }
-        if (showAppearanceStudio) {
-            com.nothingtube.app.ui.components.AppearanceStudioDialog(
-                onDismiss = { showAppearanceStudio = false }
-            )
-        }
+
         if (showGestureZonesDialog) {
             GestureZoneSettingsDialog(onDismiss = { showGestureZonesDialog = false })
         }
@@ -1807,8 +1801,11 @@ private fun NothingTubeApp() {
                                 com.nothingtube.app.ui.components.SantaHatBadge(
                                     modifier = Modifier
                                         .align(Alignment.TopStart)
-                                        .padding(start = 18.dp)
-                                        .graphicsLayer { translationY = -10f }
+                                        .padding(start = 29.dp)
+                                        .graphicsLayer {
+                                            translationX = (-2).dp.toPx()
+                                            translationY = (-7).dp.toPx()
+                                        }
                                 )
                             }
                         }
@@ -3524,11 +3521,7 @@ private fun NothingTubeApp() {
                     .staggeredEntrance(startupAnimationEnabled && !liteModeEnabled, 3, 48f, 560, 0, startWhen = splashContentRevealed)
             )
         }
-        if (mascotEnabled && hasCompletedOnboarding && !isInPipMode && selectedTab != "shorts" && (activeVideo == null || isPlayerMinimized)) {
-            com.nothingtube.app.ui.components.FloatingPixelMascotOverlay(
-                modifier = Modifier.fillMaxSize().zIndex(120f)
-            )
-        }
+
     }
 }
 

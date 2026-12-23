@@ -33,7 +33,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
@@ -71,8 +70,6 @@ fun OnboardingWizardScreen(onFinish: () -> Unit) {
     val miniStyle by AppSettings.miniPlayerStyle.collectAsState()
     val navStyle by AppSettings.navBarStyle.collectAsState()
     val ambEnabled by AppSettings.ambilightEnabled.collectAsState()
-    val mascotEnabled by AppSettings.mascotEnabled.collectAsState()
-    val mascotType by AppSettings.mascotType.collectAsState()
     val newYearMode by AppSettings.newYearModeEnabled.collectAsState()
     val autoYtRu by AppSettings.autoYtRuDub.collectAsState()
     val autoSkipAds by AppSettings.autoSkipAds.collectAsState()
@@ -164,7 +161,7 @@ fun OnboardingWizardScreen(onFinish: () -> Unit) {
                             lineHeight = 29.sp
                         )
                         Text(
-                            text = "Подбери режим производительности под свой смартфон и выбери питомца-маскота.",
+                            text = "Подбери режим производительности под свой смартфон — потом можно поменять в Настройках.",
                             color = NothingColors.TextSecondary,
                             fontSize = 13.5.sp,
                             lineHeight = 19.sp
@@ -197,56 +194,6 @@ fun OnboardingWizardScreen(onFinish: () -> Unit) {
                                 AppSettings.applyPerformancePreset(lite = true)
                             }
                         )
-
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = cardBg,
-                            border = BorderStroke(0.8.dp, NothingColors.Border),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
-                                Text("Пиксельный маскот (можно перетащить к краю экрана)", color = NothingColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    item {
-                                        val offSel = !mascotEnabled
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            modifier = Modifier
-                                                .width(74.dp)
-                                                .clip(RoundedCornerShape(14.dp))
-                                                .background(if (offSel) liveAccent.copy(alpha = 0.18f) else NothingColors.SurfaceElevated)
-                                                .border(if (offSel) 1.4.dp else 0.8.dp, if (offSel) liveAccent else NothingColors.Border, RoundedCornerShape(14.dp))
-                                                .bounceClickable(scaleDown = 0.94f) { AppSettings.setMascotEnabled(false) }
-                                                .padding(vertical = 10.dp)
-                                        ) {
-                                            Icon(Icons.Rounded.Block, contentDescription = null, tint = NothingColors.TextSecondary, modifier = Modifier.size(34.dp))
-                                            Spacer(modifier = Modifier.height(4.dp))
-                                            Text("Убрать", color = NothingColors.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                                        }
-                                    }
-                                    items(listOf("manul", "dino", "cat", "dog")) { id ->
-                                        val sel = mascotEnabled && mascotType == id
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            modifier = Modifier
-                                                .width(74.dp)
-                                                .clip(RoundedCornerShape(14.dp))
-                                                .background(if (sel) liveAccent.copy(alpha = 0.18f) else NothingColors.SurfaceElevated)
-                                                .border(if (sel) 1.4.dp else 0.8.dp, if (sel) liveAccent else NothingColors.Border, RoundedCornerShape(14.dp))
-                                                .bounceClickable(scaleDown = 0.94f) {
-                                                    AppSettings.setMascotEnabled(true)
-                                                    AppSettings.setMascotType(id)
-                                                }
-                                                .padding(vertical = 10.dp)
-                                        ) {
-                                            PixelMascotSprite(type = id, modifier = Modifier.size(34.dp))
-                                            Spacer(modifier = Modifier.height(4.dp))
-                                            Text(mascotTitle(id), color = NothingColors.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                                        }
-                                    }
-                                }
-                            }
-                        }
                     }
 
                     1 -> {

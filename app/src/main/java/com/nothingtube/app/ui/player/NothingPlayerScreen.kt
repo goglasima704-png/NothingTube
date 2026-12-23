@@ -912,6 +912,7 @@ fun NothingPlayerScreen(
     var exoBuffering by remember(initialVideo.url) { mutableStateOf(true) }
     var exoMuted by remember(initialVideo.url) { mutableStateOf(false) }
     var exoLiveHeight by remember(initialVideo.url) { mutableStateOf(0) }
+    var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
 
     val exoPlayer = remember {
         val audioAttrs = AudioAttributes.Builder()
@@ -1184,7 +1185,8 @@ fun NothingPlayerScreen(
                 useWebFallback = true
             }
             if (relatedItems.isEmpty() && loaded.related.isNotEmpty()) {
-                relatedItems = loaded.related
+                val curK = WatchHistoryManager.canonicalKey(initialVideo.url)
+                relatedItems = loaded.related.filter { !it.isShort && WatchHistoryManager.canonicalKey(it.url) != curK }
             }
         } catch (ce: CancellationException) {
             throw ce
@@ -1280,10 +1282,12 @@ fun NothingPlayerScreen(
 
         val finalSource = if (sources.size == 1) sources[0] else MergingMediaSource(*sources.toTypedArray())
         lastPlayedUrl = initialVideo.url
-        try {
-            val initEffs = buildExoVideoEffects(appCfg.aiEnhanceMode, appCfg.aiEnhanceStrength)
-            exoPlayer.setVideoEffects(initEffs)
-        } catch (_: Throwable) {
+        if (appCfg.aiEnhanceMode != "off") {
+            try {
+                val initEffs = buildExoVideoEffects(appCfg.aiEnhanceMode, appCfg.aiEnhanceStrength)
+                if (initEffs.isNotEmpty()) exoPlayer.setVideoEffects(initEffs)
+            } catch (_: Throwable) {
+            }
         }
         exoPlayer.setMediaSource(finalSource)
         exoPlayer.prepare()
@@ -1297,20 +1301,46 @@ fun NothingPlayerScreen(
         if (isLocalFile) return@LaunchedEffect
         relatedLoading = true
         relatedContinuation = null
+        val curKey = WatchHistoryManager.canonicalKey(initialVideo.url)
+        val watchedMap = WatchHistoryManager.buildProgressMap(WatchHistoryManager.history.value)
+        fun rankRelated(raw: List<VideoCardItem>): List<VideoCardItem> {
+            val seen = HashSet<String>()
+            seen.add(curKey)
+            val unique = raw.filter { !it.isShort && seen.add(WatchHistoryManager.canonicalKey(it.url)) }
+            val fresh = ArrayList<VideoCardItem>()
+            val watched = ArrayList<VideoCardItem>()
+            for (v in unique) {
+                val k = WatchHistoryManager.canonicalKey(v.url)
+                if ((watchedMap[k] ?: 0f) >= 0.78f) watched.add(v) else fresh.add(v)
+            }
+            return fresh + watched
+        }
         try {
             val nextPage = YouTubeAccountApi.fetchRelatedVideos(initialVideo.url)
-            if (nextPage.items.isNotEmpty()) {
-                relatedItems = nextPage.items.filter { it.url != initialVideo.url }
+            val fromApi = rankRelated(nextPage.items)
+            if (fromApi.isNotEmpty()) {
+                relatedItems = fromApi
                 relatedContinuation = nextPage.continuation
-            } else if (relatedItems.isEmpty()) {
-                relatedItems = fallbackVideos.filter { it.url != initialVideo.url }
+            } else {
+                val fromDetails = rankRelated(directDetails?.related.orEmpty())
+                if (fromDetails.isNotEmpty()) {
+                    relatedItems = fromDetails
+                } else {
+                    val topic = initialVideo.channel.takeIf { it.isNotBlank() && it != "YouTube" }
+                        ?: initialVideo.title.split(" ").take(3).joinToString(" ")
+                    val byTopic = try {
+                        if (topic.isNotBlank()) rankRelated(YouTubeRepository.loadFeed(topic).items) else emptyList()
+                    } catch (_: Throwable) {
+                        emptyList()
+                    }
+                    relatedItems = if (byTopic.isNotEmpty()) byTopic else rankRelated(fallbackVideos)
+                }
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Throwable) {
-            if (relatedItems.isEmpty()) {
-                relatedItems = fallbackVideos.filter { it.url != initialVideo.url }
-            }
+            val fromDetails = rankRelated(directDetails?.related.orEmpty())
+            relatedItems = if (fromDetails.isNotEmpty()) fromDetails else rankRelated(fallbackVideos)
         } finally {
             relatedLoading = false
         }
@@ -1781,6 +1811,10 @@ fun NothingPlayerScreen(
                         BackgroundAudioService.stop(context)
                     }
                     if (curUsingExo) {
+                        playerViewRef?.let { pv ->
+                            pv.player = null
+                            pv.player = exoPlayer
+                        }
                         if (exoPlayer.playbackState == androidx.media3.common.Player.STATE_IDLE) {
                             exoPlayer.prepare()
                         }
@@ -1789,8 +1823,9 @@ fun NothingPlayerScreen(
                             exoFirstFrame = true
                         } else if (shouldResume) {
                             exoPlayer.play()
-                        } else if (exoPlayer.currentPosition > 0L) {
-                            exoPlayer.seekTo(exoPlayer.currentPosition)
+                        } else {
+                            val pMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                            if (pMs > 0L) exoPlayer.seekTo(pMs)
                         }
                     } else if (curUsingWeb) {
                         if (curBgPlay && shouldResume) {
@@ -2118,6 +2153,13 @@ fun NothingPlayerScreen(
                         scaleY = dragScale
                     }
             )
+            if (appCfg.newYearModeEnabled) {
+                com.nothingtube.app.ui.components.NewYearSnowfallOverlay(
+                    liteMode = appCfg.liteModeEnabled,
+                    intensity = 0.85f,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
         Column(
             modifier = when {
@@ -2209,6 +2251,7 @@ fun NothingPlayerScreen(
                         factory = { ctx ->
                             val view = LayoutInflater.from(ctx)
                                 .inflate(R.layout.nothing_player_view, null, false) as PlayerView
+                            playerViewRef = view
                             view.apply {
                                 player = exoPlayer
                                 useController = false
@@ -2228,6 +2271,7 @@ fun NothingPlayerScreen(
                             }
                         },
                         update = { view ->
+                            playerViewRef = view
                             if (view.player !== exoPlayer) view.player = exoPlayer
                             PlayerAmbientBridge.setExoSurface(view.videoSurfaceView)
                             val targetResize = if (isFullscreen && isZoomFill) {
@@ -2862,7 +2906,7 @@ fun NothingPlayerScreen(
                     data = PortraitFeedUiData(
                         isLocalFile = isLocalFile,
                         isLoggedIn = isLoggedIn,
-                        hasBottomNav = onSelectNavTab != null,
+                        hasBottomNav = false,
                         initialVideo = initialVideo,
                         videoId = videoId,
                         videoReactionKey = videoReactionKey,
@@ -3207,29 +3251,7 @@ fun NothingPlayerScreen(
             )
         )
 
-        // Постоянная нижняя панель навигации в портретном режиме с мягким затемнением снизу
-        if (!inPip) {
-            val showBottomNavNow = !isFullscreen && !compactMini && !isRoadMode && !showChaptersSheet && !descriptionExpanded && onSelectNavTab != null && !showCommentsSheet && !showSettingsSheet && !showDownloadDialog && !showWatchPartySheet
-            androidx.compose.animation.AnimatedVisibility(
-                visible = showBottomNavNow,
-                enter = slideInVertically(initialOffsetY = { it }, animationSpec = tween(220)) + fadeIn(tween(180)),
-                exit = slideOutVertically(targetOffsetY = { it }, animationSpec = tween(180)) + fadeOut(tween(150)),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(bottom = 10.dp)
-            ) {
-                PlayerFloatingNavBar(
-                    activeTab = activeNavTab,
-                    onSelectTab = { tab ->
-                        if (!isLocalFile && latestReady && latestCurSec >= 2f) {
-                            WatchHistoryManager.saveProgress(latestHistoryVideo, latestCurSec, latestDurSec)
-                        }
-                        onSelectNavTab?.invoke(tab)
-                    }
-                )
-            }
-        }
+
     }
 }
 
@@ -4652,15 +4674,6 @@ private fun NothingPlayerHud(
                                             fontSize = 9.sp
                                         )
                                     }
-                                } else {
-                                    HudCircleButton(
-                                        icon = Icons.Rounded.Groups,
-                                        desc = "Смотреть вместе",
-                                        size = (30f * btnSc).dp,
-                                        iconSize = (15f * btnSc).dp,
-                                        accentBorder = false,
-                                        onClick = onOpenWatchParty
-                                    )
                                 }
                             }
                         }
@@ -5514,17 +5527,4 @@ private fun DescStatCard(value: String, label: String, modifier: Modifier = Modi
     }
 }
 
-@Composable
-private fun PlayerFloatingNavBar(
-    activeTab: String,
-    onSelectTab: (String) -> Unit
-) {
-    val navOrder by AppSettings.navTabOrder.collectAsState()
-    val hiddenTabs by AppSettings.hiddenNavTabs.collectAsState()
-    val items = remember(navOrder, hiddenTabs) { buildOrderedNavItems(navOrder, hiddenTabs) }
-    LiquidGlassFloatingNavBar(
-        items = items,
-        activeTab = activeTab,
-        onSelectTab = onSelectTab
-    )
-}
+

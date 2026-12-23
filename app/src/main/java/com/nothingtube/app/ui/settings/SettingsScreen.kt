@@ -92,9 +92,7 @@ import com.nothingtube.app.ui.components.FullColorPalettePicker
 import com.nothingtube.app.ui.components.LiveAppearancePreviewCard
 import com.nothingtube.app.ui.components.NothingImageLoader
 import com.nothingtube.app.ui.components.NothingPillTag
-import com.nothingtube.app.ui.components.PixelMascotSprite
 import com.nothingtube.app.ui.components.SmoothSegmentedControl
-import com.nothingtube.app.ui.components.mascotTitle
 import com.nothingtube.app.ui.components.bounceClickable
 import com.nothingtube.app.ui.components.rememberLiquidGlassAccentColor
 import com.nothingtube.app.ui.components.saveDownscaledWallpaper
@@ -216,9 +214,6 @@ fun SettingsScreen(
                 val miniStyle by AppSettings.miniPlayerStyle.collectAsState()
                 val navStyle by AppSettings.navBarStyle.collectAsState()
                 val compactCards by AppSettings.compactFeedCards.collectAsState()
-                val mascotEnabled by AppSettings.mascotEnabled.collectAsState()
-                val mascotType by AppSettings.mascotType.collectAsState()
-                val mascotScale by AppSettings.mascotScale.collectAsState()
                 val newYearMode by AppSettings.newYearModeEnabled.collectAsState()
                 val activeArgb = if (accentId == "custom") customArgb else AppSettings.accentColorArgb(accentId)
                 val hasWall = wallpaperPath.isNotBlank() && File(wallpaperPath).exists()
@@ -354,60 +349,14 @@ fun SettingsScreen(
                     }
 
                     item {
-                        CleanSectionHeader("Пиксельный маскот и Новый год")
+                        CleanSectionHeader("Новогоднее оформление")
                         CleanGroupedCard {
                             CleanSwitchRow(
-                                title = "Новогодний режим (снег и шапочка)",
-                                subtitle = "Падающий белый снег на фоне и праздничная шапочка на логотипе",
+                                title = "Падающий снег и шапочка",
+                                subtitle = "Мягкий снегопад в ленте и плеере + шапочка на логотипе",
                                 checked = newYearMode,
                                 onCheckedChange = { AppSettings.setNewYearModeEnabled(it) }
                             )
-                            CleanDivider()
-                            CleanSwitchRow(
-                                title = "Пиксельный маскот на экране",
-                                subtitle = "Перетаскивай по экрану — у края он будет выглядывать",
-                                checked = mascotEnabled,
-                                onCheckedChange = { AppSettings.setMascotEnabled(it) }
-                            )
-                            AnimatedVisibility(visible = mascotEnabled, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                        listOf("manul", "dino", "cat", "dog").forEach { id ->
-                                            val sel = mascotType == id
-                                            Column(
-                                                horizontalAlignment = Alignment.CenterHorizontally,
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .clip(RoundedCornerShape(14.dp))
-                                                    .background(if (sel) liveAccent.copy(alpha = 0.18f) else NothingColors.SurfaceElevated)
-                                                    .border(if (sel) 1.4.dp else 0.8.dp, if (sel) liveAccent else NothingColors.Border, RoundedCornerShape(14.dp))
-                                                    .bounceClickable(scaleDown = 0.94f) { AppSettings.setMascotType(id) }
-                                                    .padding(vertical = 9.dp)
-                                            ) {
-                                                PixelMascotSprite(type = id, modifier = Modifier.size(32.dp))
-                                                Spacer(modifier = Modifier.height(4.dp))
-                                                Text(mascotTitle(id), color = NothingColors.White, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                                            }
-                                        }
-                                    }
-                                    Column {
-                                        Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                                            Text("Размер маскота", color = NothingColors.TextSecondary, fontSize = 12.sp)
-                                            Text("${(mascotScale * 100f).roundToInt()}%", color = NothingColors.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                                        }
-                                        Slider(
-                                            value = mascotScale,
-                                            onValueChange = { AppSettings.setMascotScale(it) },
-                                            valueRange = 0.75f..1.35f,
-                                            colors = SliderDefaults.colors(
-                                                thumbColor = Color.White,
-                                                activeTrackColor = liveAccent,
-                                                inactiveTrackColor = NothingColors.Border
-                                            )
-                                        )
-                                    }
-                                }
-                            }
                         }
                     }
 

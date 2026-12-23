@@ -95,12 +95,6 @@ object AppSettings {
     private const val KEY_AUTO_YT_RU_DUB = "player_auto_yt_ru_dub"
     private const val KEY_ALLOW_YANDEX_VOT = "player_allow_yandex_vot"
     private const val KEY_BACKGROUND_PLAYBACK = "player_background_playback"
-    private const val KEY_MASCOT_ENABLED = "ui_mascot_enabled"
-    private const val KEY_MASCOT_TYPE = "ui_mascot_type"
-    private const val KEY_MASCOT_SCALE = "ui_mascot_scale"
-    private const val KEY_MASCOT_X = "ui_mascot_x"
-    private const val KEY_MASCOT_Y = "ui_mascot_y"
-    private const val KEY_MASCOT_PEEK = "ui_mascot_peek"
     private const val KEY_NEW_YEAR_MODE = "ui_new_year_mode"
 
     val defaultNavTabOrder = listOf("feed", "chats", "shorts", "downloads", "profile", "system")
@@ -362,24 +356,6 @@ object AppSettings {
     private val _backgroundPlaybackEnabled = MutableStateFlow(false)
     val backgroundPlaybackEnabled: StateFlow<Boolean> = _backgroundPlaybackEnabled.asStateFlow()
 
-    private val _mascotEnabled = MutableStateFlow(true)
-    val mascotEnabled: StateFlow<Boolean> = _mascotEnabled.asStateFlow()
-
-    private val _mascotType = MutableStateFlow("manul")
-    val mascotType: StateFlow<String> = _mascotType.asStateFlow()
-
-    private val _mascotScale = MutableStateFlow(1.0f)
-    val mascotScale: StateFlow<Float> = _mascotScale.asStateFlow()
-
-    private val _mascotX = MutableStateFlow(0.84f)
-    val mascotX: StateFlow<Float> = _mascotX.asStateFlow()
-
-    private val _mascotY = MutableStateFlow(0.70f)
-    val mascotY: StateFlow<Float> = _mascotY.asStateFlow()
-
-    private val _mascotPeek = MutableStateFlow("none")
-    val mascotPeek: StateFlow<String> = _mascotPeek.asStateFlow()
-
     private val _newYearModeEnabled = MutableStateFlow(true)
     val newYearModeEnabled: StateFlow<Boolean> = _newYearModeEnabled.asStateFlow()
 
@@ -507,47 +483,8 @@ object AppSettings {
             _autoYtRuDub.value = sp.getBoolean(KEY_AUTO_YT_RU_DUB, true)
             _allowYandexVotFallback.value = sp.getBoolean(KEY_ALLOW_YANDEX_VOT, false)
             _backgroundPlaybackEnabled.value = sp.getBoolean(KEY_BACKGROUND_PLAYBACK, false)
-            _mascotEnabled.value = sp.getBoolean(KEY_MASCOT_ENABLED, true)
-            val mType = sp.getString(KEY_MASCOT_TYPE, "manul") ?: "manul"
-            _mascotType.value = if (mType in listOf("manul", "dino", "cat", "dog")) mType else "manul"
-            _mascotScale.value = sp.getFloat(KEY_MASCOT_SCALE, 1.0f).coerceIn(0.75f, 1.35f)
-            _mascotX.value = sp.getFloat(KEY_MASCOT_X, 0.84f).coerceIn(0.02f, 0.98f)
-            _mascotY.value = sp.getFloat(KEY_MASCOT_Y, 0.70f).coerceIn(0.10f, 0.86f)
-            val mPeek = sp.getString(KEY_MASCOT_PEEK, "none") ?: "none"
-            _mascotPeek.value = if (mPeek in listOf("none", "left", "right")) mPeek else "none"
             _newYearModeEnabled.value = sp.getBoolean(KEY_NEW_YEAR_MODE, true)
         }
-    }
-
-    fun setMascotEnabled(enabled: Boolean) {
-        _mascotEnabled.value = enabled
-        prefs?.edit()?.putBoolean(KEY_MASCOT_ENABLED, enabled)?.apply()
-    }
-
-    fun setMascotType(type: String) {
-        val safe = if (type in listOf("manul", "dino", "cat", "dog")) type else "manul"
-        _mascotType.value = safe
-        prefs?.edit()?.putString(KEY_MASCOT_TYPE, safe)?.apply()
-    }
-
-    fun setMascotScale(scale: Float) {
-        val safe = scale.coerceIn(0.75f, 1.35f)
-        _mascotScale.value = safe
-        prefs?.edit()?.putFloat(KEY_MASCOT_SCALE, safe)?.apply()
-    }
-
-    fun setMascotPosition(xFrac: Float, yFrac: Float, peek: String) {
-        val sx = xFrac.coerceIn(0.02f, 0.98f)
-        val sy = yFrac.coerceIn(0.10f, 0.86f)
-        val sp = if (peek in listOf("none", "left", "right")) peek else "none"
-        _mascotX.value = sx
-        _mascotY.value = sy
-        _mascotPeek.value = sp
-        prefs?.edit()
-            ?.putFloat(KEY_MASCOT_X, sx)
-            ?.putFloat(KEY_MASCOT_Y, sy)
-            ?.putString(KEY_MASCOT_PEEK, sp)
-            ?.apply()
     }
 
     fun setNewYearModeEnabled(enabled: Boolean) {
@@ -1206,9 +1143,6 @@ object AppSettings {
             put(KEY_AUTO_YT_RU_DUB, _autoYtRuDub.value)
             put(KEY_ALLOW_YANDEX_VOT, _allowYandexVotFallback.value)
             put(KEY_BACKGROUND_PLAYBACK, _backgroundPlaybackEnabled.value)
-            put(KEY_MASCOT_ENABLED, _mascotEnabled.value)
-            put(KEY_MASCOT_TYPE, _mascotType.value)
-            put(KEY_MASCOT_SCALE, _mascotScale.value.toDouble())
             put(KEY_NEW_YEAR_MODE, _newYearModeEnabled.value)
         }
         val root = JSONObject().apply {
@@ -1339,9 +1273,6 @@ object AppSettings {
             if (s.has(KEY_AUTO_YT_RU_DUB)) { setAutoYtRuDub(s.optBoolean(KEY_AUTO_YT_RU_DUB, true)); count++ }
             if (s.has(KEY_ALLOW_YANDEX_VOT)) { setAllowYandexVotFallback(s.optBoolean(KEY_ALLOW_YANDEX_VOT, false)); count++ }
             if (s.has(KEY_BACKGROUND_PLAYBACK)) { setBackgroundPlaybackEnabled(s.optBoolean(KEY_BACKGROUND_PLAYBACK, false)); count++ }
-            if (s.has(KEY_MASCOT_ENABLED)) { setMascotEnabled(s.optBoolean(KEY_MASCOT_ENABLED, true)); count++ }
-            if (s.has(KEY_MASCOT_TYPE)) { setMascotType(s.optString(KEY_MASCOT_TYPE, "manul")); count++ }
-            if (s.has(KEY_MASCOT_SCALE)) { setMascotScale(s.optDouble(KEY_MASCOT_SCALE, 1.0).toFloat()); count++ }
             if (s.has(KEY_NEW_YEAR_MODE)) { setNewYearModeEnabled(s.optBoolean(KEY_NEW_YEAR_MODE, true)); count++ }
 
             if (includeLibrary) {

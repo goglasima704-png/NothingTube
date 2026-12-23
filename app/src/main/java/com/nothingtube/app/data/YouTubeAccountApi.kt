@@ -52,7 +52,12 @@ object YouTubeAccountApi {
                 videoId = if (continuation == null) videoId else null,
                 continuation = continuation
             )
-            parseFeedResponse(root)
+            val secondary = root.optJSONObject("contents")
+                ?.optJSONObject("twoColumnWatchNextResults")
+                ?.optJSONObject("secondaryResults")
+            val parsed = if (secondary != null) { parseFeedResponse(secondary, skipShorts = true) } else { parseFeedResponse(root, skipShorts = true) }
+            val finalPage = if (parsed.items.isNotEmpty() || secondary == null) parsed else parseFeedResponse(root, skipShorts = true)
+            finalPage.copy(items = finalPage.items.filterNot { InnerTubeFallback.extractVideoId(it.url) == videoId })
         }
     }
 
@@ -71,6 +76,8 @@ object YouTubeAccountApi {
         }
         val payload = JSONObject().apply {
             put("context", JSONObject().put("client", clientJson))
+            put("racyCheckOk", true)
+            put("contentCheckOk", true)
             if (!continuation.isNullOrBlank()) {
                 put("continuation", continuation)
             } else {
@@ -84,6 +91,7 @@ object YouTubeAccountApi {
             .post(payload.toString().toRequestBody(JSON_MEDIA))
             .header("User-Agent", NetworkClient.USER_AGENT)
             .header("Content-Type", "application/json")
+            .header("Accept-Language", "ru-RU,ru;q=0.9")
             .header("Origin", "https://www.youtube.com")
             .header("X-Origin", "https://www.youtube.com")
             .header("X-YouTube-Client-Name", "1")
@@ -110,11 +118,11 @@ object YouTubeAccountApi {
         }
     }
 
-    private fun parseFeedResponse(root: JSONObject): AccountFeedPage {
+    private fun parseFeedResponse(root: JSONObject, skipShorts: Boolean = false): AccountFeedPage {
         val items = ArrayList<VideoCardItem>()
         val seen = HashSet<String>()
         val continuationHolder = arrayOfNulls<String>(1)
-        walkJson(root, items, seen, continuationHolder)
+        walkJson(root, items, seen, continuationHolder, skipShorts)
         return AccountFeedPage(items = items, continuation = continuationHolder[0])
     }
 
@@ -122,7 +130,8 @@ object YouTubeAccountApi {
         node: Any?,
         items: MutableList<VideoCardItem>,
         seen: MutableSet<String>,
-        continuationHolder: Array<String?>
+        continuationHolder: Array<String?>,
+        skipShorts: Boolean
     ) {
         when (node) {
             is JSONObject -> {
@@ -134,14 +143,14 @@ object YouTubeAccountApi {
                         "videoRenderer", "compactVideoRenderer" -> {
                             if (value is JSONObject) {
                                 parseClassicRenderer(value)?.let { card ->
-                                    if (seen.add(card.id)) items.add(card)
+                                    if ((!skipShorts || !card.isShort) && seen.add(card.id)) items.add(card)
                                 }
                             }
                         }
                         "lockupViewModel" -> {
                             if (value is JSONObject) {
                                 parseLockupViewModel(value)?.let { card ->
-                                    if (seen.add(card.id)) items.add(card)
+                                    if ((!skipShorts || !card.isShort) && seen.add(card.id)) items.add(card)
                                 }
                             }
                         }
@@ -154,13 +163,13 @@ object YouTubeAccountApi {
                                 if (token != null) continuationHolder[0] = token
                             }
                         }
-                        else -> walkJson(value, items, seen, continuationHolder)
+                        else -> walkJson(value, items, seen, continuationHolder, skipShorts)
                     }
                 }
             }
             is JSONArray -> {
                 for (i in 0 until node.length()) {
-                    walkJson(node.opt(i), items, seen, continuationHolder)
+                    walkJson(node.opt(i), items, seen, continuationHolder, skipShorts)
                 }
             }
         }
@@ -171,6 +180,36 @@ object YouTubeAccountApi {
         return t.equals("LIVE", ignoreCase = true) ||
             t.equals("ЭФИР", ignoreCase = true) ||
             t.equals("В ЭФИРЕ", ignoreCase = true)
+    }
+
+    private fun isShortDuration(dur: String): Boolean {
+        val clean = dur.trim()
+        if (clean.equals("SHORTS", ignoreCase = true)) return true
+        val parts = clean.split(":").mapNotNull { it.toIntOrNull() }
+        if (parts.size == 2) {
+            val sec = parts[0] * 60 + parts[1]
+            return sec in 1..61
+        }
+        return false
+    }
+
+    private fun extractChannelUrl(obj: JSONObject): String? {
+        val sources = listOf(
+            obj.optJSONObject("ownerText"),
+            obj.optJSONObject("longBylineText"),
+            obj.optJSONObject("shortBylineText")
+        )
+        for (src in sources) {
+            val runs = src?.optJSONArray("runs") ?: continue
+            for (i in 0 until runs.length()) {
+                val be = runs.optJSONObject(i)?.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint") ?: continue
+                val canon = be.optString("canonicalBaseUrl", "").trim()
+                if (canon.startsWith("/")) return "https://www.youtube.com$canon"
+                val bid = be.optString("browseId", "").trim()
+                if (bid.startsWith("UC")) return "https://www.youtube.com/channel/$bid"
+            }
+        }
+        return null
     }
 
     private fun parseClassicRenderer(obj: JSONObject): VideoCardItem? {
@@ -215,10 +254,12 @@ object YouTubeAccountApi {
             }
         }
 
-        val views = extractText(obj.optJSONObject("shortViewCountText"))
-            .ifBlank { extractText(obj.optJSONObject("viewCountText")) }
-        val published = extractText(obj.optJSONObject("publishedTimeText"))
-        val meta = listOf(views, published).filter { it.isNotBlank() }.joinToString(" • ").ifBlank { "YOUTUBE" }
+        val views = YouTubeRepository.localizeRelativeDateRu(
+            extractText(obj.optJSONObject("shortViewCountText"))
+                .ifBlank { extractText(obj.optJSONObject("viewCountText")) }
+        )
+        val published = YouTubeRepository.localizeRelativeDateRu(extractText(obj.optJSONObject("publishedTimeText")))
+        val meta = listOf(views, published).filter { it.isNotBlank() }.joinToString(" • ").ifBlank { "YouTube" }
 
         val thumb = lastImageUrl(obj.optJSONObject("thumbnail")?.optJSONArray("thumbnails"))
             ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
@@ -239,7 +280,9 @@ object YouTubeAccountApi {
             thumbnailUrl = thumb,
             durationText = if (isLive) "ЭФИР" else lengthText,
             metaText = meta,
-            isLive = isLive
+            isLive = isLive,
+            channelUrl = extractChannelUrl(obj),
+            isShort = !isLive && isShortDuration(lengthText)
         )
     }
 
@@ -248,7 +291,8 @@ object YouTubeAccountApi {
         if (videoId.length != 11) return null
         val contentType = obj.optString("contentType", "")
         if (contentType.contains("PLAYLIST", ignoreCase = true) ||
-            contentType.contains("CHANNEL", ignoreCase = true)
+            contentType.contains("CHANNEL", ignoreCase = true) ||
+            contentType.contains("SHORT", ignoreCase = true)
         ) return null
 
         val metaVm = obj.optJSONObject("metadata")?.optJSONObject("lockupMetadataViewModel") ?: return null
@@ -294,6 +338,7 @@ object YouTubeAccountApi {
         val duration = badgeInfo.first
         val isLive = badgeInfo.second
         val url = "https://www.youtube.com/watch?v=$videoId"
+        val niceMeta = metaParts.map { YouTubeRepository.localizeRelativeDateRu(it) }.filter { it.isNotBlank() }.joinToString(" • ").ifBlank { "YouTube" }
 
         return VideoCardItem(
             id = url,
@@ -303,8 +348,9 @@ object YouTubeAccountApi {
             avatarUrl = avatar,
             thumbnailUrl = thumb,
             durationText = if (isLive) "ЭФИР" else duration,
-            metaText = metaParts.joinToString(" • ").ifBlank { "YOUTUBE" },
-            isLive = isLive
+            metaText = niceMeta,
+            isLive = isLive,
+            isShort = !isLive && isShortDuration(duration)
         )
     }
 

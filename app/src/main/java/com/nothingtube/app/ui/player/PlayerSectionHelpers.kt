@@ -112,7 +112,8 @@ internal data class PlayerAppSettings(
     val ambilightLiveMode: Boolean = true,
     val liteModeEnabled: Boolean = false,
     val miniPlayerStyle: String = "docked",
-    val backgroundPlaybackEnabled: Boolean = false
+    val backgroundPlaybackEnabled: Boolean = false,
+    val newYearModeEnabled: Boolean = true
 )
 
 @Composable
@@ -137,6 +138,7 @@ internal fun rememberPlayerAppSettings(): PlayerAppSettings {
     val liteModeEnabled by AppSettings.liteModeEnabled.collectAsState()
     val miniPlayerStyle by AppSettings.miniPlayerStyle.collectAsState()
     val backgroundPlaybackEnabled by AppSettings.backgroundPlaybackEnabled.collectAsState()
+    val newYearModeEnabled by AppSettings.newYearModeEnabled.collectAsState()
     return PlayerAppSettings(
         autoSkipAds = autoSkipAds,
         subtitleSizeSp = subtitleSizeSp,
@@ -157,7 +159,8 @@ internal fun rememberPlayerAppSettings(): PlayerAppSettings {
         ambilightLiveMode = ambilightLiveMode,
         liteModeEnabled = liteModeEnabled,
         miniPlayerStyle = miniPlayerStyle,
-        backgroundPlaybackEnabled = backgroundPlaybackEnabled
+        backgroundPlaybackEnabled = backgroundPlaybackEnabled,
+        newYearModeEnabled = newYearModeEnabled
     )
 }
 
@@ -607,23 +610,32 @@ internal fun PlayerPortraitFeedSection(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                                    YtQuickActionRow(Icons.Rounded.Download, "Скачать", "Сохранить MP4 для просмотра офлайн") {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.CenterHorizontally)
+                                            .padding(bottom = 6.dp)
+                                            .width(38.dp)
+                                            .height(4.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0x40FFFFFF))
+                                    )
+                                    YtQuickActionRow(Icons.Rounded.Download, "Скачать", "") {
                                         showMoreMenu = false
                                         actions.onOpenDownload()
+                                    }
+                                    YtQuickActionRow(Icons.Rounded.Translate, "Звуковая дорожка", "") {
+                                        showMoreMenu = false
+                                        actions.onToggleRuDub()
                                     }
                                     YtQuickActionRow(
                                         Icons.Rounded.Groups,
                                         if (watchPartyState.isActive) "Смотреть вместе (${watchPartyState.memberCount})" else "Смотреть вместе",
-                                        "Синхронный просмотр с друзьями"
+                                        ""
                                     ) {
                                         showMoreMenu = false
                                         actions.onOpenWatchParty()
                                     }
-                                    YtQuickActionRow(Icons.Rounded.Translate, "Звуковая дорожка", "Выбор официальной озвучки YouTube") {
-                                        showMoreMenu = false
-                                        actions.onToggleRuDub()
-                                    }
-                                    YtQuickActionRow(Icons.Rounded.Refresh, "Перезагрузить поток", "Обновить плеер и качество") {
+                                    YtQuickActionRow(Icons.Rounded.Refresh, "Обновить поток", "") {
                                         showMoreMenu = false
                                         actions.onReloadStream()
                                     }
@@ -792,7 +804,9 @@ private fun YtQuickActionRow(
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(title, color = NothingColors.White, fontWeight = FontWeight.Medium, fontSize = 15.sp)
-            Text(subtitle, color = NothingColors.TextSecondary, fontSize = 11.5.sp)
+            if (subtitle.isNotBlank()) {
+                Text(subtitle, color = NothingColors.TextSecondary, fontSize = 11.5.sp)
+            }
         }
     }
 }
