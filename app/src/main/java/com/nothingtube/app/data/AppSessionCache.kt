@@ -23,6 +23,7 @@ object AppSessionCache {
     private const val KEY_LAST_TAB = "last_tab"
     private const val KEY_LAST_CATEGORY = "last_category"
     private const val KEY_ACTIVE_VIDEO_JSON = "last_active_video_json"
+    private const val KEY_LAST_SEEN_VERSION = "last_seen_version"
 
     @Volatile var restoredActiveVideo: SavedActiveVideo? = null
     @Volatile var lastActiveMinimized: Boolean = false
@@ -132,6 +133,25 @@ object AppSessionCache {
             )
         } catch (_: Throwable) {
             null
+        }
+    }
+
+    fun shouldShowWhatsNew(context: Context, currentVersion: String): Boolean {
+        return try {
+            val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            sp.getString(KEY_LAST_SEEN_VERSION, null) != currentVersion
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun markWhatsNewSeen(context: Context, currentVersion: String) {
+        try {
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_LAST_SEEN_VERSION, currentVersion)
+                .apply()
+        } catch (_: Throwable) {
         }
     }
 

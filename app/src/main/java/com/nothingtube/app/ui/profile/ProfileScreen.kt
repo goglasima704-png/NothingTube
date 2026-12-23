@@ -225,7 +225,10 @@ fun ProfileScreen(
             onSelectVideo = onSelectVideo
         )
     } else if (activeSection == "history") {
-        BackHandler { profileSection = "overview" }
+        BackHandler {
+            historySearch = ""
+            profileSection = "overview"
+        }
         Column(modifier = Modifier.fillMaxSize()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -991,6 +994,7 @@ private fun ProfileCompactHistoryCard(
         if (video.thumbnailUrl.isNullOrBlank()) null
         else ImageRequest.Builder(context)
             .data(video.thumbnailUrl)
+            .size(336, 189)
             .crossfade(120)
             .allowHardware(true)
             .build()

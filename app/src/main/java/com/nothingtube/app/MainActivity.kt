@@ -525,47 +525,48 @@ private fun NothingTubeApp() {
     val scope = rememberCoroutineScope()
     val appVersion = remember {
         try {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.58"
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "2.1.0"
         } catch (_: Throwable) {
-            "1.58"
+            "2.1.0"
         }
     }
-    val autoSkipAds by AppSettings.autoSkipAds.collectAsState()
-    val subtitleSizeSp by AppSettings.subtitleSizeSp.collectAsState()
-    val subtitleAlign by AppSettings.subtitleAlign.collectAsState()
-    val themeMode by AppSettings.themeMode.collectAsState()
+    val autoSkipAds = AppSettings.autoSkipAds.value
+    val subtitleSizeSp = AppSettings.subtitleSizeSp.value
+    val subtitleAlign = AppSettings.subtitleAlign.value
+    val themeMode = AppSettings.themeMode.value
     val miniPlayerEnabled by AppSettings.miniPlayerEnabled.collectAsState()
-    val pipEnabled by AppSettings.pipEnabled.collectAsState()
-    val swipeGesturesEnabled by AppSettings.swipeGesturesEnabled.collectAsState()
-    val brightnessOnLeft by AppSettings.brightnessOnLeft.collectAsState()
-    val brightnessZonePercent by AppSettings.brightnessZonePercent.collectAsState()
-    val volumeZonePercent by AppSettings.volumeZonePercent.collectAsState()
-    val gestureHudScale by AppSettings.gestureHudScale.collectAsState()
-    val aiEnhanceMode by AppSettings.aiEnhanceMode.collectAsState()
-    val wifiQualityHeight by AppSettings.wifiQualityHeight.collectAsState()
-    val mobileQualityHeight by AppSettings.mobileQualityHeight.collectAsState()
-    val sbEnabled by AppSettings.sbEnabled.collectAsState()
-    val sbCategories by AppSettings.sbCategories.collectAsState()
+    val pipEnabled = AppSettings.pipEnabled.value
+    val swipeGesturesEnabled = AppSettings.swipeGesturesEnabled.value
+    val brightnessOnLeft = AppSettings.brightnessOnLeft.value
+    val brightnessZonePercent = AppSettings.brightnessZonePercent.value
+    val volumeZonePercent = AppSettings.volumeZonePercent.value
+    val gestureHudScale = AppSettings.gestureHudScale.value
+    val aiEnhanceMode = AppSettings.aiEnhanceMode.value
+    val wifiQualityHeight = AppSettings.wifiQualityHeight.value
+    val mobileQualityHeight = AppSettings.mobileQualityHeight.value
+    val sbEnabled = AppSettings.sbEnabled.value
+    val sbCategories = AppSettings.sbCategories.value
     val showQuickNotifs by AppSettings.showQuickNotifs.collectAsState()
-    val showQuickQuality by AppSettings.showQuickQuality.collectAsState()
+    val showQuickQuality = AppSettings.showQuickQuality.value
     val showCategoriesRow by AppSettings.showCategoriesRow.collectAsState()
-    val categoriesAboveQuickBar by AppSettings.categoriesAboveQuickBar.collectAsState()
+    val categoriesAboveQuickBar = AppSettings.categoriesAboveQuickBar.value
     val navTabOrder by AppSettings.navTabOrder.collectAsState()
     val hiddenNavTabs by AppSettings.hiddenNavTabs.collectAsState()
     val navBarPosition by AppSettings.navBarPosition.collectAsState()
     val navBarStyle by AppSettings.navBarStyle.collectAsState()
     val miniPlayerCorner by AppSettings.miniPlayerCorner.collectAsState()
-    val dpiBypassMode by AppSettings.dpiBypassMode.collectAsState()
-    val dpiAutoVpn by AppSettings.dpiAutoVpn.collectAsState()
-    val vpnActive by NothingDpiProxy.isVpnActive.collectAsState()
+    val dpiBypassMode = AppSettings.dpiBypassMode.value
+    val dpiAutoVpn = AppSettings.dpiAutoVpn.value
+    val vpnActive = NothingDpiProxy.isVpnActive.value
     val startupAnimationEnabled by AppSettings.startupAnimationEnabled.collectAsState()
     val tabTransitionsEnabled by AppSettings.tabTransitionsEnabled.collectAsState()
-    val hapticProfile by AppSettings.hapticProfile.collectAsState()
-    val antiClickbaitEnabled by AppSettings.antiClickbaitEnabled.collectAsState()
-    val antiClickbaitTitles by AppSettings.antiClickbaitTitles.collectAsState()
-    val antiClickbaitThumbs by AppSettings.antiClickbaitThumbs.collectAsState()
-    val antiClickbaitApi by AppSettings.antiClickbaitDeArrowApi.collectAsState()
-    val nightAudioEnabled by AppSettings.nightAudioEnabled.collectAsState()
+    val hapticProfile = AppSettings.hapticProfile.value
+    val antiClickbaitEnabled = AppSettings.antiClickbaitEnabled.value
+    val antiClickbaitTitles = AppSettings.antiClickbaitTitles.value
+    val antiClickbaitThumbs = AppSettings.antiClickbaitThumbs.value
+    val antiClickbaitApi = AppSettings.antiClickbaitDeArrowApi.value
+    val nightAudioEnabled = AppSettings.nightAudioEnabled.value
+    var showWhatsNewDialog by remember { mutableStateOf(AppSessionCache.shouldShowWhatsNew(context, appVersion)) }
     val topGlowEnabled by AppSettings.topGlowEnabled.collectAsState()
     val wallpaperPath by AppSettings.wallpaperPath.collectAsState()
     val wallpaperDim by AppSettings.wallpaperDim.collectAsState()
@@ -1422,6 +1423,15 @@ private fun NothingTubeApp() {
         }
         if (updaterState.showDialog && updaterState.availableRelease != null) {
             UpdateDialog(onDismiss = { AppUpdater.dismissDialog() })
+        }
+        if (showWhatsNewDialog && hasCompletedOnboarding && !showLaunchSplash) {
+            WhatsNewDialog(
+                appVersion = appVersion,
+                onDismiss = {
+                    AppSessionCache.markWhatsNewSeen(context, appVersion)
+                    showWhatsNewDialog = false
+                }
+            )
         }
         if (showDevModeDialog) {
             com.nothingtube.app.ui.components.DevConsoleDialog(
@@ -3643,6 +3653,99 @@ private fun NothingTubeApp() {
             )
         }
 
+    }
+}
+
+@Composable
+private fun WhatsNewDialog(
+    appVersion: String,
+    onDismiss: () -> Unit
+) {
+    val items = remember {
+        listOf(
+            "Мини-плеер: исправлено позиционирование — свёрнутая полоса всегда строго внизу над навигацией",
+            "Быстрая загрузка: 3 параллельных потока, обход троттлинга CDN (&range=), прогрев видео и предзагрузка следующего ролика",
+            "Очередь скачиваний и плейлисты: кнопка «Скачать все» в плейлистах и тумблер «Только по Wi-Fi» во вкладке Файлы",
+            "Умное продолжение: перенос просмотра с другого устройства по коду в Профиле + поиск по истории",
+            "Финальная оптимизация: убраны лишние перерисовки интерфейса, ускорен кэш обложек и исправлена ориентация"
+        )
+    }
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = if (NothingColors.isLightTheme) NothingColors.Surface else Color(0xF5101016),
+            border = BorderStroke(
+                1.dp,
+                androidx.compose.ui.graphics.Brush.verticalGradient(listOf(NothingColors.Red.copy(alpha = 0.7f), NothingColors.Border))
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp)
+        ) {
+            Column(modifier = Modifier.padding(20.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(NothingColors.Red))
+                    Text(
+                        text = "ОБНОВЛЕНО ДО v$appVersion",
+                        color = NothingColors.Red,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        letterSpacing = 1.4.sp
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Что нового в NothingTube",
+                    color = NothingColors.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    items.forEach { line ->
+                        Row(verticalAlignment = Alignment.Top) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(top = 6.dp)
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(NothingColors.Red)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = line,
+                                color = NothingColors.TextSecondary,
+                                fontSize = 12.5.sp,
+                                lineHeight = 17.5.sp
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(18.dp))
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(CircleShape)
+                        .background(NothingColors.Red)
+                        .clickable(onClick = onDismiss)
+                        .padding(vertical = 11.dp)
+                ) {
+                    Text(
+                        text = "ОТЛИЧНО",
+                        color = Color.White,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        letterSpacing = 1.2.sp
+                    )
+                }
+            }
+        }
     }
 }
 

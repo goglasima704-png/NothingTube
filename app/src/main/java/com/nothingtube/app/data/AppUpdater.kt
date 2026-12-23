@@ -82,9 +82,9 @@ object AppUpdater {
 
     fun getCurrentVersionName(context: Context): String {
         return try {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.58"
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "2.1.0"
         } catch (_: Throwable) {
-            "1.58"
+            "2.1.0"
         }
     }
 
@@ -278,7 +278,7 @@ object AppUpdater {
                     }
                     val body = resp.body ?: throw IllegalStateException("Пустой ответ сервера")
                     val total = body.contentLength().takeIf { it > 0L } ?: release.apkSizeBytes
-                    val buf = ByteArray(32 * 1024)
+                    val buf = ByteArray(128 * 1024)
                     var done = 0L
                     var lastEmitMs = 0L
 

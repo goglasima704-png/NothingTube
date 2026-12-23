@@ -49,6 +49,7 @@ data class FeedPageResult(
     val query: String
 )
 
+@androidx.compose.runtime.Immutable
 data class VideoQualityOption(
     val label: String,
     val height: Int,
@@ -60,6 +61,7 @@ data class VideoQualityOption(
     val userAgent: String = NetworkClient.USER_AGENT
 )
 
+@androidx.compose.runtime.Immutable
 data class SubtitleOption(
     val label: String,
     val languageTag: String,
@@ -84,6 +86,7 @@ data class StreamDetails(
     val likeCount: Long = -1L
 )
 
+@androidx.compose.runtime.Immutable
 data class ChannelTabOption(
     val title: String,
     val contentFilter: String,

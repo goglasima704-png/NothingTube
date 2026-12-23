@@ -1966,7 +1966,7 @@ fun NothingPlayerScreen(
             if (isFullscreen) exitFullscreen()
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         } else if (!isFullscreen) {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
     }
 
@@ -2219,41 +2219,17 @@ fun NothingPlayerScreen(
         miniOffsetY = miniOffsetY.coerceIn(minYBound, maxYBound)
     }
 
+    val floatMiniAlign = when (appCfg.miniPlayerCorner) {
+        "bottom_start" -> Alignment.BottomStart
+        "top_end" -> Alignment.TopEnd
+        "top_start" -> Alignment.TopStart
+        else -> Alignment.BottomEnd
+    }
     Box(
-        contentAlignment = if (isDockedMini) Alignment.BottomCenter else Alignment.TopStart,
-        modifier = when {
-            isDockedMini -> Modifier
-                .fillMaxWidth()
-                .wrapContentHeight()
-                .navigationBarsPadding()
-                .padding(start = 12.dp, end = 12.dp, bottom = 84.dp)
-            compactMini -> Modifier
-                .then(if (isMiniTop) Modifier.statusBarsPadding().padding(top = 66.dp) else Modifier.navigationBarsPadding().padding(bottom = 86.dp))
-                .padding(start = if (isMiniLeft) 12.dp else 0.dp, end = if (isMiniLeft) 0.dp else 12.dp)
-                .offset { IntOffset(kotlin.math.round(miniOffsetX).toInt(), kotlin.math.round(miniOffsetY).toInt()) }
-                .pointerInput(maxMiniW) {
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
-                        do {
-                            val ev = awaitPointerEvent()
-                            if (ev.changes.count { it.pressed } >= 2) {
-                                val z = ev.calculateZoom()
-                                if (z != 1f) {
-                                    miniWidthDp = (miniWidthDp * z).coerceIn(168f, maxMiniW)
-                                    ev.changes.forEach { it.consume() }
-                                }
-                            }
-                        } while (ev.changes.any { it.pressed })
-                    }
-                }
-                .pointerInput(minXBound, maxXBound, minYBound, maxYBound) {
-                    detectDragGestures { change, dragAmount ->
-                        change.consume()
-                        miniOffsetX = (miniOffsetX + dragAmount.x).coerceIn(minXBound, maxXBound)
-                        miniOffsetY = (miniOffsetY + dragAmount.y).coerceIn(minYBound, maxYBound)
-                    }
-                }
-            else -> Modifier
+        modifier = if (compactMini) {
+            Modifier.fillMaxSize()
+        } else {
+            Modifier
                 .fillMaxSize()
                 .background(if (inPip) Color.Black else NothingColors.Black)
         }
@@ -2290,7 +2266,11 @@ fun NothingPlayerScreen(
         Column(
             modifier = when {
                 isDockedMini -> Modifier
+                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
+                    .wrapContentHeight()
+                    .navigationBarsPadding()
+                    .padding(start = 12.dp, end = 12.dp, bottom = 84.dp)
                     .clip(RoundedCornerShape(18.dp))
                     .background(Color(0xF2121218))
                     .border(1.dp, Brush.verticalGradient(listOf(NothingColors.Red.copy(alpha = 0.65f), Color(0x2AFFFFFF))), RoundedCornerShape(18.dp))
@@ -2299,6 +2279,32 @@ fun NothingPlayerScreen(
                         onExpand()
                     }
                 compactMini -> Modifier
+                    .align(floatMiniAlign)
+                    .then(if (isMiniTop) Modifier.statusBarsPadding().padding(top = 66.dp) else Modifier.navigationBarsPadding().padding(bottom = 86.dp))
+                    .padding(start = if (isMiniLeft) 12.dp else 0.dp, end = if (isMiniLeft) 0.dp else 12.dp)
+                    .offset { IntOffset(kotlin.math.round(miniOffsetX).toInt(), kotlin.math.round(miniOffsetY).toInt()) }
+                    .pointerInput(maxMiniW) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            do {
+                                val ev = awaitPointerEvent()
+                                if (ev.changes.count { it.pressed } >= 2) {
+                                    val z = ev.calculateZoom()
+                                    if (z != 1f) {
+                                        miniWidthDp = (miniWidthDp * z).coerceIn(168f, maxMiniW)
+                                        ev.changes.forEach { it.consume() }
+                                    }
+                                }
+                            } while (ev.changes.any { it.pressed })
+                        }
+                    }
+                    .pointerInput(minXBound, maxXBound, minYBound, maxYBound) {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            miniOffsetX = (miniOffsetX + dragAmount.x).coerceIn(minXBound, maxXBound)
+                            miniOffsetY = (miniOffsetY + dragAmount.y).coerceIn(minYBound, maxYBound)
+                        }
+                    }
                     .width(animMiniWidth)
                     .clip(RoundedCornerShape(18.dp))
                     .background(Color.Black)
