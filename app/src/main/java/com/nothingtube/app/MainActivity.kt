@@ -2807,8 +2807,11 @@ private fun NothingTubeApp() {
                                 }
                             }
                         )
-                        /* legacy settings removed */
-                        if (false) {
+                        if (false) LazyColumn(
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 104.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
                             item {
                                 Surface(
                                     shape = RoundedCornerShape(22.dp),
