@@ -119,7 +119,11 @@ object YouTubeRepository {
     @Volatile
     private var lastDirectFailureAt: Long = 0L
 
-    private val streamCache = LruCache<String, Pair<Long, StreamDetails>>(24)
+    @Volatile
+    private var consecutiveDirectFailures: Int = 0
+
+    private val streamCache = LruCache<String, Pair<Long, StreamDetails>>(40)
+    private val inFlightStreams = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<StreamDetails?>>()
     private val shortsQueries = listOf("#shorts", "#shorts приколы", "#shorts майнкрафт", "#shorts игры", "#shorts топ")
 
     @Volatile var lastStreamSource: String = "—"
@@ -128,6 +132,7 @@ object YouTubeRepository {
     fun clearStreamCache() {
         synchronized(streamCache) { streamCache.evictAll() }
         lastDirectFailureAt = 0L
+        consecutiveDirectFailures = 0
         NetworkClient.log("Кэш потоков очищен")
     }
 
@@ -135,11 +140,12 @@ object YouTubeRepository {
 
     fun shouldStartWebImmediately(): Boolean {
         val ts = lastDirectFailureAt
-        return ts > 0L && (System.currentTimeMillis() - ts) < 5 * 60_000L
+        return ts > 0L && consecutiveDirectFailures >= 2 && (System.currentTimeMillis() - ts) < 90_000L
     }
 
     fun resetDirectFailureHint() {
         lastDirectFailureAt = 0L
+        consecutiveDirectFailures = 0
     }
 
     fun ensureInitialized() {
@@ -435,18 +441,28 @@ object YouTubeRepository {
         if (videoUrl.isBlank() || videoUrl.startsWith("file://")) return
         if (getCachedStream(videoUrl) != null) return
         if (shouldStartWebImmediately() || DevModeManager.forceWebPlayer.value) return
-        if (!prefetchInFlight.add(videoUrl)) return
+        val deferred = kotlinx.coroutines.CompletableDeferred<StreamDetails?>()
+        if (inFlightStreams.putIfAbsent(videoUrl, deferred) != null) return
+        if (!prefetchInFlight.add(videoUrl)) {
+            inFlightStreams.remove(videoUrl, deferred)
+            deferred.complete(null)
+            return
+        }
         prefetchScope.launch {
+            var resolved: StreamDetails? = null
             try {
                 ensureInitialized()
-                val fast = withTimeoutOrNull(3_600L) {
+                val fast = withTimeoutOrNull(3_200L) {
                     InnerTubeFallback.fetchStreamDetailsFast(videoUrl)
                 }
-                if (fast != null && fast.qualities.any { it.height >= 360 }) {
+                if (fast != null && (!fast.hlsUrl.isNullOrBlank() || fast.qualities.any { it.height >= 360 })) {
                     synchronized(streamCache) { streamCache.put(videoUrl, Pair(System.currentTimeMillis(), fast)) }
+                    resolved = fast
                 }
             } catch (_: Throwable) {
             } finally {
+                deferred.complete(resolved)
+                inFlightStreams.remove(videoUrl, deferred)
                 prefetchInFlight.remove(videoUrl)
             }
         }
@@ -463,22 +479,34 @@ object YouTubeRepository {
                 lastStreamLoadMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L)
                 return it
             }
+            inFlightStreams[videoUrl]?.let { pending ->
+                val awaited = withTimeoutOrNull(2_600L) { pending.await() }
+                if (awaited != null) {
+                    lastDirectFailureAt = 0L
+                    consecutiveDirectFailures = 0
+                    lastStreamSource = "Предзагрузка"
+                    lastStreamLoadMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L)
+                    NetworkClient.log("Поток $vid OK: Предзагрузка (${lastStreamLoadMs} мс)")
+                    return awaited
+                }
+            }
         }
         ensureInitialized()
         var stage1Err: String? = null
         var stage1Result: StreamDetails? = null
 
         try {
-            val fast = withTimeoutOrNull(4_200L) {
+            val fast = withTimeoutOrNull(3_000L) {
                 InnerTubeFallback.fetchStreamDetailsFast(videoUrl)
             }
             if (fast == null) {
-                stage1Err = "Таймаут прямого этапа (4.2с)"
-                NetworkClient.log("Этап 1 ($vid): таймаут 4.2с")
+                stage1Err = "Таймаут прямого этапа (3.0с)"
+                NetworkClient.log("Этап 1 ($vid): таймаут 3.0с")
             } else {
                 stage1Result = fast
-                if (fast.qualities.any { it.height >= 720 }) {
+                if (!fast.hlsUrl.isNullOrBlank() || fast.qualities.any { it.height >= 480 }) {
                     lastDirectFailureAt = 0L
+                    consecutiveDirectFailures = 0
                     lastStreamSource = "InnerTube (${InnerTubeFallback.lastWorkingProfileLabel ?: "Direct"})"
                     lastStreamLoadMs = System.currentTimeMillis() - startedMs
                     NetworkClient.log("Поток $vid OK: $lastStreamSource (${lastStreamLoadMs} мс)")
@@ -495,7 +523,7 @@ object YouTubeRepository {
 
         val stage2Start = System.currentTimeMillis()
         val stage2 = try {
-            withTimeoutOrNull(4_500L) {
+            withTimeoutOrNull(2_800L) {
                 raceBackupProviders(videoUrl)
             }.also {
                 if (it == null) {
@@ -512,6 +540,7 @@ object YouTubeRepository {
         val merged = mergeDetails(stage2, stage1Result)
         if (merged != null && (merged.qualities.isNotEmpty() || !merged.hlsUrl.isNullOrBlank())) {
             lastDirectFailureAt = 0L
+            consecutiveDirectFailures = 0
             lastStreamSource = if (stage2 != null) "Резерв (Invidious/NewPipe)" else "InnerTube (SD)"
             lastStreamLoadMs = System.currentTimeMillis() - startedMs
             NetworkClient.log("Поток $vid OK: $lastStreamSource (${lastStreamLoadMs} мс)")
@@ -519,7 +548,10 @@ object YouTubeRepository {
             return merged
         }
 
-        lastDirectFailureAt = System.currentTimeMillis()
+        consecutiveDirectFailures++
+        if (consecutiveDirectFailures >= 2) {
+            lastDirectFailureAt = System.currentTimeMillis()
+        }
         lastStreamSource = "Fallback -> WebView"
         lastStreamLoadMs = System.currentTimeMillis() - startedMs
         val msg = stage1Err ?: "Потоки заблокированы на текущем VPN-сервере"

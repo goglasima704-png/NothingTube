@@ -21,8 +21,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -231,18 +234,22 @@ internal fun rememberPlayerMetaAndCommentsState(
         if (isLocalFile) return@LaunchedEffect
         if (!videoId.isNullOrBlank()) {
             launch {
+                delay(220L)
+                val m = YouTubeInteractionsApi.fetchVideoRuMeta(videoId)
+                if (m != null) holder.ruMeta = m
+            }
+            launch {
+                delay(480L)
                 val v = YouTubeInteractionsApi.fetchVideoVotes(videoId)
                 if (v.likes >= 0L || v.dislikes >= 0L) holder.fetchedVotes = v
             }
             launch {
+                delay(700L)
                 val hm = YouTubeInteractionsApi.fetchVideoHeatmap(videoId)
                 if (hm.isNotEmpty()) holder.heatmapPoints = hm
             }
-            launch {
-                val m = YouTubeInteractionsApi.fetchVideoRuMeta(videoId)
-                if (m != null) holder.ruMeta = m
-            }
         }
+        delay(550L)
         holder.commentsLoading = true
         holder.commentsError = null
         try {
@@ -320,15 +327,20 @@ internal fun PlayerPortraitFeedSection(
 
     val firstPrefetchUrl = data.relatedItems.getOrNull(0)?.url
     val secondPrefetchUrl = data.relatedItems.getOrNull(1)?.url
-    LaunchedEffect(firstPrefetchUrl, secondPrefetchUrl, data.isLocalFile) {
+    val thirdPrefetchUrl = data.relatedItems.getOrNull(2)?.url
+    LaunchedEffect(firstPrefetchUrl, secondPrefetchUrl, thirdPrefetchUrl, data.isLocalFile) {
         if (data.isLocalFile) return@LaunchedEffect
         if (!firstPrefetchUrl.isNullOrBlank()) {
-            delay(450L)
+            delay(1_100L)
             YouTubeRepository.prefetchStreamAsync(firstPrefetchUrl)
         }
         if (!secondPrefetchUrl.isNullOrBlank()) {
-            delay(1_200L)
+            delay(1_500L)
             YouTubeRepository.prefetchStreamAsync(secondPrefetchUrl)
+        }
+        if (!thirdPrefetchUrl.isNullOrBlank()) {
+            delay(2_100L)
+            YouTubeRepository.prefetchStreamAsync(thirdPrefetchUrl)
         }
     }
 
@@ -621,22 +633,37 @@ internal fun PlayerPortraitFeedSection(
                 if (showMoreMenu) {
                     Dialog(
                         onDismissRequest = { showMoreMenu = false },
-                        properties = DialogProperties(usePlatformDefaultWidth = false)
+                        properties = DialogProperties(
+                            usePlatformDefaultWidth = false,
+                            decorFitsSystemWindows = false
+                        )
                     ) {
                         Box(
                             contentAlignment = Alignment.BottomCenter,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .clickable { showMoreMenu = false }
-                                .padding(horizontal = 12.dp, vertical = 16.dp)
+                                .background(Color(0x66000000))
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) { showMoreMenu = false }
+                                .statusBarsPadding()
+                                .navigationBarsPadding()
+                                .padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 22.dp)
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(22.dp),
                                 color = if (isLight) NothingColors.Surface else Color(0xF514141B),
                                 border = BorderStroke(0.85.dp, ytSubtleBorder),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = {}
+                                    )
                             ) {
-                                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                                Column(modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 12.dp)) {
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.CenterHorizontally)

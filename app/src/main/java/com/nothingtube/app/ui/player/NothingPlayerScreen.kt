@@ -927,8 +927,8 @@ fun NothingPlayerScreen(
             .build()
         val isLite = AppSettings.liteModeEnabled.value
         val fastLoadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(if (isLite) 6_000 else 16_000, if (isLite) 22_000 else 60_000, 80, 180)
-            .setBackBuffer(if (isLite) 6_000 else 16_000, true)
+            .setBufferDurationsMs(if (isLite) 5_000 else 12_000, if (isLite) 20_000 else 50_000, 50, 150)
+            .setBackBuffer(if (isLite) 6_000 else 14_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
         ExoPlayer.Builder(context)
@@ -1095,7 +1095,7 @@ fun NothingPlayerScreen(
 
     LaunchedEffect(initialVideo.url, directLoading, directDetails, useWebFallback, playFromLocal) {
         if (!playFromLocal && directLoading && directDetails == null && !useWebFallback && !videoId.isNullOrBlank()) {
-            delay(2_200L)
+            delay(3_200L)
             if (directDetails == null && !useWebFallback) {
                 NetworkClient.log("Быстрый старт: запуск WebView без ожидания")
                 useWebFallback = true
@@ -1197,9 +1197,6 @@ fun NothingPlayerScreen(
         }
         directLoading = true
         directError = null
-        if (!force && startWebFast) {
-            delay(1_200L)
-        }
         if (force && !showDownloadDialog) {
             useWebFallback = false
             exoFirstFrame = false
@@ -1213,6 +1210,8 @@ fun NothingPlayerScreen(
             selectedDirectQuality = vids.firstOrNull { it.height <= targetH } ?: vids.lastOrNull() ?: vids.firstOrNull()
             if (loaded.hlsUrl.isNullOrBlank() && vids.isEmpty() && !videoId.isNullOrBlank()) {
                 useWebFallback = true
+            } else if (useWebFallback && !webHadReady) {
+                useWebFallback = false
             }
             if (relatedItems.isEmpty() && loaded.related.isNotEmpty()) {
                 val curK = WatchHistoryManager.canonicalKey(initialVideo.url)
@@ -1331,6 +1330,7 @@ fun NothingPlayerScreen(
         if (isLocalFile) return@LaunchedEffect
         relatedLoading = true
         relatedContinuation = null
+        delay(350L)
         val curKey = WatchHistoryManager.canonicalKey(initialVideo.url)
         val watchedMap = WatchHistoryManager.buildProgressMap(WatchHistoryManager.history.value)
         fun rankRelated(raw: List<VideoCardItem>): List<VideoCardItem> {

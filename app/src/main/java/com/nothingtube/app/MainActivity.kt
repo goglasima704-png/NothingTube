@@ -749,18 +749,15 @@ private fun NothingTubeApp() {
             }
         }
     }
-    val topFeedUrl0 = feedItems.getOrNull(0)?.url
-    val topFeedUrl1 = feedItems.getOrNull(1)?.url
-    LaunchedEffect(topFeedUrl0, topFeedUrl1, liteModeEnabled) {
-        if (liteModeEnabled) return@LaunchedEffect
-        if (!topFeedUrl0.isNullOrBlank()) {
-            delay(400L)
-            YouTubeRepository.prefetchStreamAsync(topFeedUrl0)
-        }
-        if (!topFeedUrl1.isNullOrBlank()) {
-            delay(900L)
-            YouTubeRepository.prefetchStreamAsync(topFeedUrl1)
-        }
+    LaunchedEffect(feedListState.firstVisibleItemIndex, feedItems.size, extraFeedItems.size, liteModeEnabled, activeVideo == null) {
+        if (liteModeEnabled || activeVideo != null) return@LaunchedEffect
+        val pool = if (extraFeedItems.isEmpty()) feedItems else feedItems + extraFeedItems
+        if (pool.isEmpty()) return@LaunchedEffect
+        delay(550L)
+        val idx = feedListState.firstVisibleItemIndex.coerceIn(0, (pool.size - 1).coerceAtLeast(0))
+        pool.getOrNull(idx)?.url?.let { YouTubeRepository.prefetchStreamAsync(it) }
+        delay(450L)
+        pool.getOrNull(idx + 1)?.url?.let { YouTubeRepository.prefetchStreamAsync(it) }
     }
     val searchListState = rememberLazyListState()
     val keyboardController = LocalSoftwareKeyboardController.current

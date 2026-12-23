@@ -30,7 +30,7 @@ object NetworkClient {
     private val timedRequests = AtomicLong(0L)
 
     private val dnsResultCache = java.util.concurrent.ConcurrentHashMap<String, Pair<List<InetAddress>, Long>>()
-    private const val DNS_CACHE_TTL_MS = 45_000L
+    private const val DNS_CACHE_TTL_MS = 180_000L
 
     private val ipv4FirstDns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
@@ -61,8 +61,8 @@ object NetworkClient {
             .dns(ipv4FirstDns)
             .proxySelector(NothingDpiProxy.dynamicProxySelector)
             .connectionPool(ConnectionPool(32, 5, TimeUnit.MINUTES))
-            .connectTimeout(7, TimeUnit.SECONDS)
-            .readTimeout(12, TimeUnit.SECONDS)
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
             .writeTimeout(12, TimeUnit.SECONDS)
             .callTimeout(16, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
@@ -107,14 +107,13 @@ object NetworkClient {
 
     val streamingHttpClient: OkHttpClient by lazy {
         val streamDispatcher = Dispatcher().apply {
-            maxRequests = 40
-            maxRequestsPerHost = 16
+            maxRequests = 48
+            maxRequestsPerHost = 20
         }
         okHttpClient.newBuilder()
             .dispatcher(streamDispatcher)
-            .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
-            .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(22, TimeUnit.SECONDS)
             .callTimeout(0, TimeUnit.SECONDS)
             .build()
     }
