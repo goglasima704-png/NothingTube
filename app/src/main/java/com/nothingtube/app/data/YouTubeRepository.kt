@@ -465,10 +465,11 @@ object YouTubeRepository {
                     val warmUrl = fast.qualities.firstOrNull { it.height in 360..1080 }?.videoUrl
                     if (!warmUrl.isNullOrBlank()) {
                         try {
+                            val sep = if (warmUrl.contains("?")) "&" else "?"
+                            val target = if (warmUrl.contains("googlevideo.com", true) && !warmUrl.contains("range=", true)) "${warmUrl}${sep}range=0-1023" else warmUrl
                             val req = okhttp3.Request.Builder()
-                                .url(warmUrl)
+                                .url(target)
                                 .header("User-Agent", fast.streamUserAgent)
-                                .header("Range", "bytes=0-1023")
                                 .get()
                                 .build()
                             NetworkClient.streamingHttpClient.newCall(req).execute().close()

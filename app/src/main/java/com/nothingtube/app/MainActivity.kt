@@ -3,8 +3,12 @@ package com.nothingtube.app
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -91,7 +95,12 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -161,6 +170,18 @@ class MainActivity : ComponentActivity() {
     ) { }
 
     private var lastPipParamsKey: String = ""
+    @Volatile
+    private var suppressPipUntilMs: Long = 0L
+
+    fun suppressPipTemporarily(durationMs: Long = 3_500L) {
+        suppressPipUntilMs = SystemClock.elapsedRealtime() + durationMs
+        isEnteringPipFlow.value = false
+    }
+
+    override fun startActivity(intent: Intent, options: Bundle?) {
+        suppressPipTemporarily(3_500L)
+        super.startActivity(intent, options)
+    }
 
     private val pipActionReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
@@ -323,10 +344,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        if (SystemClock.elapsedRealtime() < suppressPipUntilMs) {
+            isEnteringPipFlow.value = false
+            return
+        }
         val pm = getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
         val isScreenOn = pm?.isInteractive != false
         if (isScreenOn &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
             AppSettings.pipEnabled.value &&
             isVideoPlayingForPip &&
             !isInPictureInPictureMode
@@ -336,13 +362,11 @@ class MainActivity : ComponentActivity() {
                 if (!isInPictureInPictureMode) {
                     isEnteringPipFlow.value = false
                 }
-            }, 1_600L)
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-                try {
-                    enterPictureInPictureMode(buildPipParams(isPipPlayingNow || isVideoPlayingForPip, isPipMutedNow, pipCanGoNext, true))
-                } catch (_: Throwable) {
-                    isEnteringPipFlow.value = false
-                }
+            }, 1_200L)
+            try {
+                enterPictureInPictureMode(buildPipParams(isPipPlayingNow || isVideoPlayingForPip, isPipMutedNow, pipCanGoNext, true))
+            } catch (_: Throwable) {
+                isEnteringPipFlow.value = false
             }
         }
     }
@@ -684,6 +708,8 @@ private fun NothingTubeApp() {
     var videoBackStack by remember { mutableStateOf<List<Pair<VideoCardItem, Float>>>(emptyList()) }
     var videoForwardStack by remember { mutableStateOf<List<Pair<VideoCardItem, Float>>>(emptyList()) }
     val incomingYouTubeLink by IncomingLinkHandler.pendingLink.collectAsState()
+    val askBeforeOpeningLinks by AppSettings.askBeforeOpeningLinks.collectAsState()
+    var pendingLinkChoice by remember { mutableStateOf(IncomingLinkHandler.pendingLink.value) }
     var activeChannelUrl by remember { mutableStateOf<String?>(null) }
     var activeChannelName by remember { mutableStateOf<String?>(null) }
     var activeChannelAvatar by remember { mutableStateOf<String?>(null) }
@@ -770,10 +796,9 @@ private fun NothingTubeApp() {
         if (liteModeEnabled || activeVideo != null) return@LaunchedEffect
         val pool = if (extraFeedItems.isEmpty()) feedItems else feedItems + extraFeedItems
         if (pool.isEmpty()) return@LaunchedEffect
-        delay(550L)
+        delay(220L)
         val idx = feedListState.firstVisibleItemIndex.coerceIn(0, (pool.size - 1).coerceAtLeast(0))
         pool.getOrNull(idx)?.url?.let { YouTubeRepository.prefetchStreamAsync(it) }
-        delay(450L)
         pool.getOrNull(idx + 1)?.url?.let { YouTubeRepository.prefetchStreamAsync(it) }
     }
     val searchListState = rememberLazyListState()
@@ -993,32 +1018,45 @@ private fun NothingTubeApp() {
         }
     }
 
+    val openIncomingInNothingTube = {
+        val link = pendingLinkChoice
+        if (link != null) {
+            pendingLinkChoice = null
+            activeChannelUrl = null
+            activeChannelName = null
+            activeChannelAvatar = null
+            activeChannelSourceVideo = null
+            isSearchOpen = false
+            if (link.isShort) {
+                activeVideo = null
+                activeShortsItems = listOf(link.video)
+                activeShortsIndex = 0
+            } else {
+                activeShortsItems = emptyList()
+                activeVideoStartSec = if (link.startSec > 0f) {
+                    link.startSec
+                } else {
+                    WatchHistoryManager.getSavedPositionSec(link.video.url)
+                }
+                videoBackStack = emptyList()
+                videoForwardStack = emptyList()
+                activeVideo = link.video
+                isPlayerMinimized = false
+                if (!link.watchPartyCode.isNullOrBlank()) {
+                    com.nothingtube.app.data.WatchPartyManager.joinRoomAsync(link.watchPartyCode)
+                }
+            }
+        }
+    }
+
     LaunchedEffect(incomingYouTubeLink) {
         val link = incomingYouTubeLink ?: return@LaunchedEffect
         IncomingLinkHandler.consume()
-        activeChannelUrl = null
-        activeChannelName = null
-        activeChannelAvatar = null
-        activeChannelSourceVideo = null
-        isSearchOpen = false
-        if (link.isShort) {
-            activeVideo = null
-            activeShortsItems = listOf(link.video)
-            activeShortsIndex = 0
+        if (!link.watchPartyCode.isNullOrBlank() || !askBeforeOpeningLinks) {
+            pendingLinkChoice = link
+            openIncomingInNothingTube()
         } else {
-            activeShortsItems = emptyList()
-            activeVideoStartSec = if (link.startSec > 0f) {
-                link.startSec
-            } else {
-                WatchHistoryManager.getSavedPositionSec(link.video.url)
-            }
-            videoBackStack = emptyList()
-            videoForwardStack = emptyList()
-            activeVideo = link.video
-            isPlayerMinimized = false
-            if (!link.watchPartyCode.isNullOrBlank()) {
-                com.nothingtube.app.data.WatchPartyManager.joinRoomAsync(link.watchPartyCode)
-            }
+            pendingLinkChoice = link
         }
     }
 
@@ -1226,8 +1264,13 @@ private fun NothingTubeApp() {
                 speed = snowSpeed
             )
         }
-        if (showNotificationsScreen) {
-            Box(modifier = Modifier.fillMaxSize().zIndex(40f)) {
+        AnimatedVisibility(
+            visible = showNotificationsScreen,
+            enter = slideInHorizontally(spring(dampingRatio = 0.88f, stiffness = 400f)) { it / 5 } + fadeIn(tween(190)),
+            exit = slideOutHorizontally(tween(170)) { it / 6 } + fadeOut(tween(140)),
+            modifier = Modifier.fillMaxSize().zIndex(40f)
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
                 NotificationsScreen(
                     items = notificationsList,
                     isLoading = notificationsLoading,
@@ -1433,6 +1476,49 @@ private fun NothingTubeApp() {
         }
         if (updaterState.showDialog && updaterState.availableRelease != null) {
             UpdateDialog(onDismiss = { AppUpdater.dismissDialog() })
+        }
+        if (pendingLinkChoice != null) {
+            val chosen = pendingLinkChoice!!
+            YouTubeLinkChooserDialog(
+                url = chosen.video.url,
+                askEveryTime = askBeforeOpeningLinks,
+                onToggleAsk = { AppSettings.setAskBeforeOpeningLinks(it) },
+                onOpenInNothingTube = { openIncomingInNothingTube() },
+                onOpenInOfficialYouTube = {
+                    val targetUrl = chosen.video.url
+                    pendingLinkChoice = null
+                    try {
+                        val ytIntent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
+                            setPackage("com.google.android.youtube")
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(ytIntent)
+                    } catch (_: Throwable) {
+                        try {
+                            val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            context.startActivity(Intent.createChooser(webIntent, "Открыть ссылку"))
+                        } catch (_: Throwable) {
+                        }
+                    }
+                },
+                onOpenAndroidLinkSettings = {
+                    try {
+                        val action = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS
+                        } else {
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+                        }
+                        val i = Intent(action, Uri.parse("package:${context.packageName}")).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(i)
+                    } catch (_: Throwable) {
+                    }
+                },
+                onDismiss = { pendingLinkChoice = null }
+            )
         }
         if (showWhatsNewDialog && hasCompletedOnboarding && !showLaunchSplash) {
             WhatsNewDialog(
@@ -1990,12 +2076,14 @@ private fun NothingTubeApp() {
                             val fromIdx = navTabOrder.indexOf(initialState).takeIf { it >= 0 } ?: 0
                             val toIdx = navTabOrder.indexOf(targetState).takeIf { it >= 0 } ?: 0
                             val dir = if (toIdx >= fromIdx) 1 else -1
-                            val glide = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-                            (slideInHorizontally(tween(220, easing = glide)) { w -> dir * (w / 14) } +
-                                fadeIn(tween(175, easing = glide)))
+                            val glide = CubicBezierEasing(0.18f, 0.92f, 0.22f, 1f)
+                            (slideInHorizontally(spring(dampingRatio = 0.88f, stiffness = 420f)) { w -> dir * (w / 12) } +
+                                fadeIn(tween(200, easing = glide)) +
+                                scaleIn(initialScale = 0.985f, animationSpec = tween(210, easing = glide)))
                                 .togetherWith(
-                                    slideOutHorizontally(tween(160, easing = glide)) { w -> -dir * (w / 22) } +
-                                        fadeOut(tween(120))
+                                    slideOutHorizontally(tween(170, easing = glide)) { w -> -dir * (w / 20) } +
+                                        fadeOut(tween(130)) +
+                                        scaleOut(targetScale = 0.985f, animationSpec = tween(150))
                                 )
                         }
                     },
@@ -3678,11 +3766,10 @@ private fun WhatsNewDialog(
 ) {
     val items = remember {
         listOf(
-            "Исправлен встроенный апдейтер: теперь корректно видит обновления и хотфиксы с GitHub Releases",
-            "Исправлен разворот видео из мини-плеера и переключение в полноэкранный режим",
-            "Ускорена загрузка видео: 3 потока, обход троттлинга CDN (&range=), прогрев и предзагрузка следующего ролика",
-            "Добавлена очередь скачиваний, кнопка «Скачать все» в плейлистах и тумблер «Только по Wi-Fi»",
-            "Добавлено умное продолжение с другого устройства и поиск по истории в Профиле"
+            "Исправлен баг с чёрным экраном при нажатии «Поделиться» (больше не включает ложный PiP)",
+            "Ускорена загрузка и перемотка видео: встроенный чанковый загрузчик ExoPlayer обходит ограничение скорости CDN YouTube",
+            "Меню выбора при открытии ссылок YouTube (NothingTube / Обычный YouTube), как в AyuGram",
+            "Пружинные плавные анимации для переключения вкладок, меню плеера и уведомлений"
         )
     }
     androidx.compose.ui.window.Dialog(
@@ -3759,6 +3846,122 @@ private fun WhatsNewDialog(
                         letterSpacing = 1.2.sp
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun YouTubeLinkChooserDialog(
+    url: String,
+    askEveryTime: Boolean,
+    onToggleAsk: (Boolean) -> Unit,
+    onOpenInNothingTube: () -> Unit,
+    onOpenInOfficialYouTube: () -> Unit,
+    onOpenAndroidLinkSettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = if (NothingColors.isLightTheme) NothingColors.Surface else Color(0xF5101016),
+            border = BorderStroke(
+                1.dp,
+                androidx.compose.ui.graphics.Brush.verticalGradient(listOf(NothingColors.Red.copy(alpha = 0.7f), NothingColors.Border))
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(20.dp)) {
+                Text(
+                    text = "ГДЕ ОТКРЫТЬ ССЫЛКУ?",
+                    color = NothingColors.Red,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp,
+                    letterSpacing = 1.4.sp
+                )
+                Text(
+                    text = url,
+                    color = NothingColors.TextSecondary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(CircleShape)
+                        .background(NothingColors.Red)
+                        .bounceClickable(scaleDown = 0.96f) { onOpenInNothingTube() }
+                        .padding(vertical = 12.dp)
+                ) {
+                    Text(
+                        text = "ОТКРЫТЬ В NOTHINGTUBE",
+                        color = Color.White,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.5.sp,
+                        letterSpacing = 1.sp
+                    )
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(CircleShape)
+                        .background(NothingColors.SurfaceElevated)
+                        .border(1.dp, NothingColors.Border, CircleShape)
+                        .bounceClickable(scaleDown = 0.96f) { onOpenInOfficialYouTube() }
+                        .padding(vertical = 12.dp)
+                ) {
+                    Text(
+                        text = "ОТКРЫТЬ В ОБЫЧНОМ YOUTUBE",
+                        color = NothingColors.White,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.5.sp,
+                        letterSpacing = 1.sp
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(NothingColors.SurfaceElevated)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = "Спрашивать каждый раз",
+                        color = NothingColors.White,
+                        fontSize = 12.5.sp
+                    )
+                    Switch(
+                        checked = askEveryTime,
+                        onCheckedChange = onToggleAsk,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = NothingColors.Red
+                        )
+                    )
+                }
+                Text(
+                    text = "Настроить ссылки по умолчанию в Android →",
+                    color = NothingColors.TextMuted,
+                    fontSize = 11.5.sp,
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .clickable(onClick = onOpenAndroidLinkSettings)
+                        .padding(vertical = 4.dp)
+                )
             }
         }
     }

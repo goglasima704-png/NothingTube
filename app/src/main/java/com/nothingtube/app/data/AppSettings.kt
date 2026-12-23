@@ -101,6 +101,7 @@ object AppSettings {
     private const val KEY_SNOW_SPEED = "ui_snow_speed"
     private const val KEY_SNOW_OVER_CONTENT = "ui_snow_over_content"
     private const val KEY_DOWNLOAD_WIFI_ONLY = "dl_wifi_only"
+    private const val KEY_ASK_LINK_OPEN = "sys_ask_link_open"
 
     val defaultNavTabOrder = listOf("feed", "chats", "shorts", "downloads", "profile", "system")
     val defaultSbCategories = setOf("sponsor", "selfpromo")
@@ -379,6 +380,9 @@ object AppSettings {
     private val _downloadWifiOnly = MutableStateFlow(false)
     val downloadWifiOnly: StateFlow<Boolean> = _downloadWifiOnly.asStateFlow()
 
+    private val _askBeforeOpeningLinks = MutableStateFlow(true)
+    val askBeforeOpeningLinks: StateFlow<Boolean> = _askBeforeOpeningLinks.asStateFlow()
+
     fun init(context: Context) {
         if (prefs == null) {
             val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -510,7 +514,13 @@ object AppSettings {
             _snowSpeed.value = sp.getFloat(KEY_SNOW_SPEED, 1.0f).coerceIn(0.35f, 2.0f)
             _snowOverContent.value = sp.getBoolean(KEY_SNOW_OVER_CONTENT, false)
             _downloadWifiOnly.value = sp.getBoolean(KEY_DOWNLOAD_WIFI_ONLY, false)
+            _askBeforeOpeningLinks.value = sp.getBoolean(KEY_ASK_LINK_OPEN, true)
         }
+    }
+
+    fun setAskBeforeOpeningLinks(enabled: Boolean) {
+        _askBeforeOpeningLinks.value = enabled
+        prefs?.edit()?.putBoolean(KEY_ASK_LINK_OPEN, enabled)?.apply()
     }
 
     fun setDownloadWifiOnly(enabled: Boolean) {
@@ -1204,6 +1214,7 @@ object AppSettings {
             put(KEY_SNOW_SPEED, _snowSpeed.value.toDouble())
             put(KEY_SNOW_OVER_CONTENT, _snowOverContent.value)
             put(KEY_DOWNLOAD_WIFI_ONLY, _downloadWifiOnly.value)
+            put(KEY_ASK_LINK_OPEN, _askBeforeOpeningLinks.value)
         }
         val root = JSONObject().apply {
             put("app", "NothingTube")
@@ -1339,6 +1350,7 @@ object AppSettings {
             if (s.has(KEY_SNOW_SPEED)) { setSnowSpeed(s.optDouble(KEY_SNOW_SPEED, 1.0).toFloat()); count++ }
             if (s.has(KEY_SNOW_OVER_CONTENT)) { setSnowOverContent(s.optBoolean(KEY_SNOW_OVER_CONTENT, false)); count++ }
             if (s.has(KEY_DOWNLOAD_WIFI_ONLY)) { setDownloadWifiOnly(s.optBoolean(KEY_DOWNLOAD_WIFI_ONLY, false)); count++ }
+            if (s.has(KEY_ASK_LINK_OPEN)) { setAskBeforeOpeningLinks(s.optBoolean(KEY_ASK_LINK_OPEN, true)); count++ }
 
             if (includeLibrary) {
                 val lib = root.optJSONObject("library")

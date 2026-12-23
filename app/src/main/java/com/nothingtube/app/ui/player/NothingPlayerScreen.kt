@@ -18,6 +18,7 @@ import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -174,6 +175,9 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
@@ -232,6 +236,150 @@ import org.schabi.newpipe.extractor.Page
 import java.io.File
 
 private val SponsorGreen = Color(0xFF30D158)
+
+@OptIn(UnstableApi::class)
+private class YouTubeChunkedDataSource(
+    private val upstream: DataSource
+) : DataSource {
+    private var activeUri: Uri? = null
+    private var baseUrl: String = ""
+    private var chunked: Boolean = false
+    private var upstreamOpen: Boolean = false
+    private var currentPos: Long = 0L
+    private var endPos: Long = 0L
+    private var chunkOpen: Boolean = false
+    private var chunkBytesRead: Long = 0L
+    private var chunkIndex: Int = 0
+
+    override fun addTransferListener(transferListener: TransferListener) {
+        upstream.addTransferListener(transferListener)
+    }
+
+    override fun open(dataSpec: DataSpec): Long {
+        closeInternal()
+        val uri = dataSpec.uri
+        activeUri = uri
+        val rawUrl = uri.toString()
+        val clen = extractClen(rawUrl)
+        val shouldChunk = clen > 0L &&
+            rawUrl.contains("googlevideo.com", ignoreCase = true) &&
+            !rawUrl.contains(".m3u8", ignoreCase = true) &&
+            !rawUrl.contains("&range=", ignoreCase = true) &&
+            !rawUrl.contains("?range=", ignoreCase = true)
+
+        if (!shouldChunk) {
+            chunked = false
+            val res = upstream.open(dataSpec)
+            upstreamOpen = true
+            return res
+        }
+
+        val start = dataSpec.position.coerceAtLeast(0L)
+        if (start >= clen) {
+            chunked = true
+            currentPos = clen
+            endPos = clen
+            return 0L
+        }
+        val targetEnd = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
+            minOf(start + dataSpec.length, clen)
+        } else {
+            clen
+        }
+        baseUrl = rawUrl
+        currentPos = start
+        endPos = targetEnd
+        chunkIndex = 0
+        chunked = true
+
+        return try {
+            openNextChunk()
+            endPos - start
+        } catch (_: Throwable) {
+            closeInternal()
+            chunked = false
+            val res = upstream.open(dataSpec)
+            upstreamOpen = true
+            res
+        }
+    }
+
+    private fun openNextChunk(): Boolean {
+        closeChunk()
+        if (currentPos >= endPos) return false
+        val step = if (chunkIndex == 0) 512L * 1024L else 2L * 1024L * 1024L
+        val chunkEnd = minOf(currentPos + step - 1L, endPos - 1L)
+        if (chunkEnd < currentPos) return false
+        val sep = if (baseUrl.contains("?")) "&" else "?"
+        val chunkUri = Uri.parse("${baseUrl}${sep}range=$currentPos-$chunkEnd")
+        val spec = DataSpec.Builder().setUri(chunkUri).build()
+        upstream.open(spec)
+        chunkOpen = true
+        chunkBytesRead = 0L
+        chunkIndex++
+        return true
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (length == 0) return 0
+        if (!chunked) return upstream.read(buffer, offset, length)
+        while (true) {
+            val rem = endPos - currentPos
+            if (rem <= 0L) return C.RESULT_END_OF_INPUT
+            if (!chunkOpen && !openNextChunk()) return C.RESULT_END_OF_INPUT
+            val toRead = minOf(length.toLong(), rem).toInt()
+            val n = upstream.read(buffer, offset, toRead)
+            if (n == C.RESULT_END_OF_INPUT) {
+                val hadBytes = chunkBytesRead > 0L
+                closeChunk()
+                if (!hadBytes) return C.RESULT_END_OF_INPUT
+            } else if (n > 0) {
+                currentPos += n
+                chunkBytesRead += n
+                return n
+            } else {
+                return 0
+            }
+        }
+    }
+
+    override fun getUri(): Uri? = activeUri ?: upstream.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> = upstream.responseHeaders
+
+    override fun close() {
+        closeInternal()
+        activeUri = null
+    }
+
+    private fun closeChunk() {
+        if (chunkOpen) {
+            chunkOpen = false
+            try { upstream.close() } catch (_: Throwable) {}
+        }
+    }
+
+    private fun closeInternal() {
+        if (chunked) {
+            closeChunk()
+        } else if (upstreamOpen) {
+            upstreamOpen = false
+            try { upstream.close() } catch (_: Throwable) {}
+        }
+        chunked = false
+        chunkBytesRead = 0L
+    }
+
+    private fun extractClen(url: String): Long {
+        val idx = url.indexOf("clen=")
+        if (idx < 0) return -1L
+        val start = idx + 5
+        var end = start
+        while (end < url.length && url[end].isDigit()) end++
+        if (end <= start) return -1L
+        return url.substring(start, end).toLongOrNull() ?: -1L
+    }
+}
 
 private data class SettingsQualityEntry(
     val id: String,
@@ -1274,8 +1422,9 @@ fun NothingPlayerScreen(
         } else {
             mp4QualityKey?.userAgent ?: currentDetails.streamUserAgent
         }
-        val dataSourceFactory = OkHttpDataSource.Factory(NetworkClient.streamingHttpClient)
+        val httpFactory = OkHttpDataSource.Factory(NetworkClient.streamingHttpClient)
             .setUserAgent(ua)
+        val dataSourceFactory = DataSource.Factory { YouTubeChunkedDataSource(httpFactory.createDataSource()) }
 
         if (!hlsMaster.isNullOrBlank()) {
             sources.add(
@@ -2593,6 +2742,7 @@ fun NothingPlayerScreen(
                     },
                     onShare = {
                         hudTouchNonce++
+                        (activity as? MainActivity)?.suppressPipTemporarily()
                         try {
                             val shareUrl = videoId?.let { "https://youtu.be/$it" } ?: initialVideo.url
                             val shareIntent = Intent(Intent.ACTION_SEND).apply {
@@ -3118,8 +3268,8 @@ fun NothingPlayerScreen(
 
         androidx.compose.animation.AnimatedVisibility(
             visible = showDownloadDialog && !compactMini && !inPip,
-            enter = scaleIn(initialScale = 0.93f, animationSpec = tween(220)) + fadeIn(tween(200)),
-            exit = scaleOut(targetScale = 0.94f, animationSpec = tween(180)) + fadeOut(tween(180)),
+            enter = scaleIn(initialScale = 0.92f, animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f)) + fadeIn(tween(180)),
+            exit = scaleOut(targetScale = 0.94f, animationSpec = tween(160)) + fadeOut(tween(150)),
             modifier = Modifier.fillMaxSize()
         ) {
             DownloadQualityOverlay(
@@ -3161,8 +3311,8 @@ fun NothingPlayerScreen(
 
         androidx.compose.animation.AnimatedVisibility(
             visible = showSettingsSheet && !compactMini && !inPip,
-            enter = slideInVertically(initialOffsetY = { it / 3 }, animationSpec = tween(250)) + fadeIn(tween(200)),
-            exit = slideOutVertically(targetOffsetY = { it / 3 }, animationSpec = tween(200)) + fadeOut(tween(180)),
+            enter = slideInVertically(initialOffsetY = { it / 2 }, animationSpec = spring(dampingRatio = 0.86f, stiffness = 400f)) + fadeIn(tween(180)),
+            exit = slideOutVertically(targetOffsetY = { it / 3 }, animationSpec = tween(180, easing = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f))) + fadeOut(tween(150)),
             modifier = Modifier.fillMaxSize()
         ) {
             val exactQualityOptions = remember(
@@ -3421,8 +3571,8 @@ fun NothingPlayerScreen(
 
         androidx.compose.animation.AnimatedVisibility(
             visible = showMoreMenuSheet && !compactMini && !inPip,
-            enter = slideInVertically(initialOffsetY = { it / 3 }, animationSpec = tween(220)) + fadeIn(tween(180)),
-            exit = slideOutVertically(targetOffsetY = { it / 3 }, animationSpec = tween(180)) + fadeOut(tween(150)),
+            enter = slideInVertically(initialOffsetY = { it / 2 }, animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f)) + fadeIn(tween(170)),
+            exit = slideOutVertically(targetOffsetY = { it / 3 }, animationSpec = tween(170)) + fadeOut(tween(140)),
             modifier = Modifier.fillMaxSize()
         ) {
             PlayerQuickMoreSheet(
