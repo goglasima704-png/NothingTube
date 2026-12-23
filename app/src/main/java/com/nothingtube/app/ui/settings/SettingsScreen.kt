@@ -89,6 +89,7 @@ import com.nothingtube.app.data.NothingHaptics
 import com.nothingtube.app.data.SponsorBlockApi
 import com.nothingtube.app.data.YouTubeRepository
 import com.nothingtube.app.ui.components.FullColorPalettePicker
+import com.nothingtube.app.ui.components.LiveAppearancePreviewCard
 import com.nothingtube.app.ui.components.NothingImageLoader
 import com.nothingtube.app.ui.components.NothingPillTag
 import com.nothingtube.app.ui.components.SmoothSegmentedControl
@@ -123,6 +124,8 @@ fun SettingsScreen(
     val liveAccent = rememberLiquidGlassAccentColor()
 
     var page by remember { mutableStateOf("main") }
+    var previewMode by remember { mutableStateOf("feed") }
+    var previewExpanded by remember { mutableStateOf(true) }
     var statusNote by remember { mutableStateOf<String?>(null) }
     var confirmLogout by remember { mutableStateOf(false) }
     var cacheMb by remember { mutableStateOf(NothingImageLoader.getDiskCacheSizeBytes(context) / (1024.0 * 1024.0)) }
@@ -141,6 +144,7 @@ fun SettingsScreen(
             val saved = withContext(Dispatchers.IO) { saveDownscaledWallpaper(context, uri) }
             if (saved != null) {
                 AppSettings.setWallpaperPath(saved.absolutePath)
+                previewMode = "feed"
                 NothingHaptics.confirm()
                 statusNote = "Обои установлены"
             } else {
@@ -155,14 +159,14 @@ fun SettingsScreen(
             if (liteMode) {
                 EnterTransition.None togetherWith ExitTransition.None
             } else {
-                val glide = CubicBezierEasing(0.18f, 1f, 0.3f, 1f)
+                val glide = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
                 val forward = initialState == "main" && targetState != "main"
                 if (forward) {
-                    (slideInHorizontally(tween(240, easing = glide)) { it / 4 } + fadeIn(tween(180)))
-                        .togetherWith(slideOutHorizontally(tween(200, easing = glide)) { -it / 8 } + fadeOut(tween(140)))
+                    (slideInHorizontally(tween(220, easing = glide)) { it / 5 } + fadeIn(tween(170)))
+                        .togetherWith(slideOutHorizontally(tween(170, easing = glide)) { -it / 10 } + fadeOut(tween(120)))
                 } else {
-                    (slideInHorizontally(tween(240, easing = glide)) { -it / 4 } + fadeIn(tween(180)))
-                        .togetherWith(slideOutHorizontally(tween(200, easing = glide)) { it / 8 } + fadeOut(tween(140)))
+                    (slideInHorizontally(tween(220, easing = glide)) { -it / 5 } + fadeIn(tween(170)))
+                        .togetherWith(slideOutHorizontally(tween(170, easing = glide)) { it / 10 } + fadeOut(tween(120)))
                 }
             }
         },
@@ -215,7 +219,25 @@ fun SettingsScreen(
 
                 SettingsSubPageScaffold(
                     title = "Оформление",
-                    onBack = { page = "main" }
+                    onBack = { page = "main" },
+                    pinnedHeader = {
+                        LiveAppearancePreviewCard(
+                            previewMode = previewMode,
+                            onChangeMode = { previewMode = it },
+                            expanded = previewExpanded,
+                            onToggleExpanded = { previewExpanded = !previewExpanded },
+                            liveAccent = liveAccent,
+                            isLight = NothingColors.isLightTheme,
+                            wallpaperPath = wallpaperPath,
+                            wallpaperDim = wallpaperDim,
+                            compactCards = compactCards,
+                            miniStyle = miniStyle,
+                            navStyle = navStyle,
+                            ambEnabled = ambEnabled,
+                            ambIntensity = ambIntensity,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                        )
+                    }
                 ) {
                     item {
                         CleanSectionHeader("Акцентный цвет")
@@ -239,19 +261,28 @@ fun SettingsScreen(
                                 SmoothSegmentedControl(
                                     options = listOf("system" to "Авто", "dark" to "Тёмная", "light" to "Светлая"),
                                     selectedId = themeMode,
-                                    onSelect = { AppSettings.setThemeMode(it) }
+                                    onSelect = {
+                                        previewMode = "feed"
+                                        AppSettings.setThemeMode(it)
+                                    }
                                 )
                                 Text("Мини-плеер", color = NothingColors.TextSecondary, fontSize = 12.sp)
                                 SmoothSegmentedControl(
                                     options = listOf("docked" to "Полоса снизу", "floating" to "Плавающее окно"),
                                     selectedId = miniStyle,
-                                    onSelect = { AppSettings.setMiniPlayerStyle(it) }
+                                    onSelect = {
+                                        previewMode = "feed"
+                                        AppSettings.setMiniPlayerStyle(it)
+                                    }
                                 )
                                 Text("Нижняя панель", color = NothingColors.TextSecondary, fontSize = 12.sp)
                                 SmoothSegmentedControl(
                                     options = listOf("liquid" to "Стекло", "dock" to "Док", "compact" to "Компакт"),
                                     selectedId = navStyle,
-                                    onSelect = { AppSettings.setNavBarStyle(it) }
+                                    onSelect = {
+                                        previewMode = "feed"
+                                        AppSettings.setNavBarStyle(it)
+                                    }
                                 )
                             }
                             CleanDivider()
@@ -259,7 +290,10 @@ fun SettingsScreen(
                                 title = "Компактные карточки ленты",
                                 subtitle = "Больше видео помещается на экране",
                                 checked = compactCards,
-                                onCheckedChange = { AppSettings.setCompactFeedCards(it) }
+                                onCheckedChange = {
+                                    previewMode = "feed"
+                                    AppSettings.setCompactFeedCards(it)
+                                }
                             )
                         }
                     }
@@ -271,7 +305,10 @@ fun SettingsScreen(
                                 title = "Подсветка вокруг видео",
                                 subtitle = "Мягкое свечение в цвет ролика",
                                 checked = ambEnabled,
-                                onCheckedChange = { AppSettings.setAmbilightEnabled(it) }
+                                onCheckedChange = {
+                                    previewMode = "player"
+                                    AppSettings.setAmbilightEnabled(it)
+                                }
                             )
                             AnimatedVisibility(visible = ambEnabled, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                                 Column {
@@ -280,7 +317,10 @@ fun SettingsScreen(
                                         title = "Живое переливание по кадрам",
                                         subtitle = "Выключи для экономии заряда (цвет только с обложки)",
                                         checked = ambLive,
-                                        onCheckedChange = { AppSettings.setAmbilightLiveMode(it) }
+                                        onCheckedChange = {
+                                            previewMode = "player"
+                                            AppSettings.setAmbilightLiveMode(it)
+                                        }
                                     )
                                     CleanDivider()
                                     Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
@@ -290,7 +330,10 @@ fun SettingsScreen(
                                         }
                                         Slider(
                                             value = ambIntensity,
-                                            onValueChange = { AppSettings.setAmbilightIntensity(it) },
+                                            onValueChange = {
+                                                previewMode = "player"
+                                                AppSettings.setAmbilightIntensity(it)
+                                            },
                                             valueRange = 0.15f..1.0f,
                                             colors = SliderDefaults.colors(
                                                 thumbColor = Color.White,
@@ -308,32 +351,6 @@ fun SettingsScreen(
                         CleanSectionHeader("Фоновые обои")
                         CleanGroupedCard {
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(14.dp)) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(128.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(NothingColors.SurfaceElevated)
-                                        .border(0.8.dp, NothingColors.Border, RoundedCornerShape(14.dp))
-                                ) {
-                                    if (hasWall) {
-                                        AsyncImage(
-                                            model = File(wallpaperPath),
-                                            contentDescription = "Обои",
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                        Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = wallpaperDim)))
-                                        Text("Предпросмотр фона", color = Color.White, fontWeight = FontWeight.Medium, fontSize = 12.sp)
-                                    } else {
-                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Icon(Icons.Rounded.Image, contentDescription = null, tint = NothingColors.TextMuted, modifier = Modifier.size(28.dp))
-                                            Spacer(modifier = Modifier.height(4.dp))
-                                            Text("Стандартный фон", color = NothingColors.TextSecondary, fontSize = 12.sp)
-                                        }
-                                    }
-                                }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                     Box(
                                         contentAlignment = Alignment.Center,
@@ -357,6 +374,7 @@ fun SettingsScreen(
                                                 .bounceClickable(scaleDown = 0.92f) {
                                                     try { File(wallpaperPath).delete() } catch (_: Throwable) {}
                                                     AppSettings.setWallpaperPath("")
+                                                    previewMode = "feed"
                                                     statusNote = "Обои сброшены"
                                                 }
                                         ) {
@@ -367,12 +385,15 @@ fun SettingsScreen(
                                 if (hasWall) {
                                     Column {
                                         Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                                            Text("Затемнение", color = NothingColors.TextSecondary, fontSize = 12.sp)
+                                            Text("Затемнение обоев", color = NothingColors.TextSecondary, fontSize = 12.sp)
                                             Text("${(wallpaperDim * 100f).roundToInt()}%", color = NothingColors.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                                         }
                                         Slider(
                                             value = wallpaperDim,
-                                            onValueChange = { AppSettings.setWallpaperDim(it) },
+                                            onValueChange = {
+                                                previewMode = "feed"
+                                                AppSettings.setWallpaperDim(it)
+                                            },
                                             valueRange = 0.25f..0.92f,
                                             colors = SliderDefaults.colors(
                                                 thumbColor = Color.White,
@@ -380,6 +401,11 @@ fun SettingsScreen(
                                                 inactiveTrackColor = NothingColors.Border
                                             )
                                         )
+                                    }
+                                } else {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Icon(Icons.Rounded.Image, contentDescription = null, tint = NothingColors.TextMuted, modifier = Modifier.size(18.dp))
+                                        Text("Можно поставить любую картинку на фон — превью обновится сразу", color = NothingColors.TextSecondary, fontSize = 11.5.sp)
                                     }
                                 }
                             }
@@ -755,6 +781,7 @@ private fun SettingsMainPage(
 private fun SettingsSubPageScaffold(
     title: String,
     onBack: () -> Unit,
+    pinnedHeader: (@Composable () -> Unit)? = null,
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
@@ -785,10 +812,13 @@ private fun SettingsSubPageScaffold(
                 overflow = TextOverflow.Ellipsis
             )
         }
+        if (pinnedHeader != null) {
+            pinnedHeader()
+        }
         LazyColumn(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 180.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.weight(1f).fillMaxWidth(),
             content = content
         )
     }

@@ -58,7 +58,18 @@ import com.nothingtube.app.data.AppSettings
 import com.nothingtube.app.data.DeArrowManager
 import com.nothingtube.app.data.NothingHaptics
 import com.nothingtube.app.data.UserLibraryManager
+import com.nothingtube.app.data.WatchHistoryManager
 import com.nothingtube.app.ui.theme.NothingColors
+
+private val FullCardShape = RoundedCornerShape(22.dp)
+private val CompactCardShape = RoundedCornerShape(18.dp)
+private val InnerThumbShape = RoundedCornerShape(16.dp)
+private val CompactThumbShape = RoundedCornerShape(12.dp)
+private val DurationBadgeShape = RoundedCornerShape(8.dp)
+private val CompactBadgeShape = RoundedCornerShape(7.dp)
+private val VignetteBrush = Brush.verticalGradient(listOf(Color.Transparent, Color(0x8E000000)))
+private val DarkCardBorder = BorderStroke(0.75.dp, Brush.verticalGradient(listOf(Color(0x28FFFFFF), Color(0x0AFFFFFF))))
+private val LightCardBorder = BorderStroke(0.75.dp, Brush.verticalGradient(listOf(Color(0xFFDADAE5), Color(0xFFEAEAF2))))
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -124,44 +135,50 @@ fun NothingWatchedVideoCard(
             .data(effectiveThumbUrl)
             .size(if (compactCards) 320 else if (liteMode) 480 else 720, if (compactCards) 180 else if (liteMode) 270 else 405)
             .precision(coil.size.Precision.INEXACT)
-            .crossfade(if (fastMode) 0 else 90)
+            .crossfade(if (fastMode) 0 else 60)
             .allowHardware(true)
             .build()
     }
-    val cornerRadius = if (compactCards) 18.dp else 22.dp
-    val cardShape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
-    val innerThumbShape = remember { RoundedCornerShape(16.dp) }
+    val cardShape = if (compactCards) CompactCardShape else FullCardShape
     val cardFill = if (isLight) NothingColors.Surface else Color(0xE8101015)
-    val cardBorderBrush = remember(isLight) {
-        Brush.verticalGradient(
-            if (isLight) listOf(Color(0xFFDADAE5), Color(0xFFEAEAF2))
-            else listOf(Color(0x28FFFFFF), Color(0x0AFFFFFF))
-        )
-    }
+    val cardBorder = if (isLight) LightCardBorder else DarkCardBorder
     val resolvedQuickUrl = remember(videoUrl, thumbnailUrl) {
         videoUrl?.takeIf { it.isNotBlank() && !it.startsWith("file://") }
             ?: DeArrowManager.extractVideoId(videoUrl, thumbnailUrl)?.let { "https://www.youtube.com/watch?v=$it" }
     }
     val resolvedKey = remember(resolvedQuickUrl) {
-        resolvedQuickUrl?.let { com.nothingtube.app.data.WatchHistoryManager.canonicalKey(it) }
+        resolvedQuickUrl?.let { WatchHistoryManager.canonicalKey(it) }
     }
     val isSavedLater = resolvedKey != null && resolvedKey in watchLaterKeys
     var showQuickMenu by remember(resolvedQuickUrl) { mutableStateOf(false) }
     val cardInteraction = remember { MutableInteractionSource() }
     val isPressed by cardInteraction.collectIsPressedAsState()
     val thumbZoom by animateFloatAsState(
-        targetValue = if (isPressed && !liteMode) 1.03f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+        targetValue = if (isPressed && !fastMode) 1.028f else 1f,
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = 460f),
         label = "thumbZoom"
     )
+    val cardScale by animateFloatAsState(
+        targetValue = if (isPressed && !fastMode) 0.982f else 1f,
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = 500f),
+        label = "cardScale"
+    )
+    val subtitleLine = remember(channel, meta) {
+        if (meta.isNotBlank()) "$channel  •  $meta" else channel
+    }
 
     Surface(
         shape = cardShape,
         color = cardFill,
-        border = BorderStroke(0.75.dp, cardBorderBrush),
+        border = cardBorder,
         modifier = modifier
             .fillMaxWidth()
-            .pressScale(cardInteraction, 0.98f)
+            .graphicsLayer {
+                if (!fastMode) {
+                    scaleX = cardScale
+                    scaleY = cardScale
+                }
+            }
             .clip(cardShape)
             .combinedClickable(
                 interactionSource = cardInteraction,
@@ -187,9 +204,9 @@ fun NothingWatchedVideoCard(
                     modifier = Modifier
                         .width(146.dp)
                         .aspectRatio(16f / 9f)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(CompactThumbShape)
                         .background(NothingColors.SurfaceElevated)
-                        .border(0.75.dp, Color(0x1EFFFFFF), RoundedCornerShape(12.dp))
+                        .border(0.75.dp, Color(0x1EFFFFFF), CompactThumbShape)
                 ) {
                     if (thumbRequest != null) {
                         AsyncImage(
@@ -201,7 +218,12 @@ fun NothingWatchedVideoCard(
                                     thumbFallback = true
                                 }
                             },
-                            modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = thumbZoom; scaleY = thumbZoom }
+                            modifier = Modifier.fillMaxSize().graphicsLayer {
+                                if (!fastMode) {
+                                    scaleX = thumbZoom
+                                    scaleY = thumbZoom
+                                }
+                            }
                         )
                     }
                     Box(
@@ -209,7 +231,7 @@ fun NothingWatchedVideoCard(
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
                             .height(28.dp)
-                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x88000000))))
+                            .background(VignetteBrush)
                     )
                     if (isSavedLater) {
                         Box(
@@ -230,9 +252,9 @@ fun NothingWatchedVideoCard(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .padding(end = 5.dp, bottom = if (hasProgress) 7.dp else 5.dp)
-                                .clip(RoundedCornerShape(7.dp))
+                                .clip(CompactBadgeShape)
                                 .background(if (isLive) NothingColors.Red else Color(0xC808080C))
-                                .border(0.75.dp, if (isLive) NothingColors.Red else Color(0x2EFFFFFF), RoundedCornerShape(7.dp))
+                                .border(0.75.dp, if (isLive) NothingColors.Red else Color(0x2EFFFFFF), CompactBadgeShape)
                                 .padding(horizontal = 5.dp, vertical = 2.dp)
                         ) {
                             Text(
@@ -328,9 +350,9 @@ fun NothingWatchedVideoCard(
                         .fillMaxWidth()
                         .padding(start = 6.dp, end = 6.dp, top = 6.dp)
                         .aspectRatio(16f / 9f)
-                        .clip(innerThumbShape)
+                        .clip(InnerThumbShape)
                         .background(NothingColors.SurfaceElevated)
-                        .border(0.75.dp, if (isLight) Color(0x16000000) else Color(0x20FFFFFF), innerThumbShape)
+                        .border(0.75.dp, if (isLight) Color(0x16000000) else Color(0x20FFFFFF), InnerThumbShape)
                 ) {
                     if (thumbRequest != null) {
                         AsyncImage(
@@ -342,7 +364,12 @@ fun NothingWatchedVideoCard(
                                     thumbFallback = true
                                 }
                             },
-                            modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = thumbZoom; scaleY = thumbZoom }
+                            modifier = Modifier.fillMaxSize().graphicsLayer {
+                                if (!fastMode) {
+                                    scaleX = thumbZoom
+                                    scaleY = thumbZoom
+                                }
+                            }
                         )
                     }
                     Box(
@@ -350,7 +377,7 @@ fun NothingWatchedVideoCard(
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
                             .height(48.dp)
-                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x8E000000))))
+                            .background(VignetteBrush)
                     )
                     if (isSavedLater) {
                         Box(
@@ -373,12 +400,12 @@ fun NothingWatchedVideoCard(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .padding(end = 9.dp, bottom = if (hasProgress) 11.dp else 9.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(DurationBadgeShape)
                                 .background(if (isLive) NothingColors.Red else Color(0xC808080C))
                                 .border(
                                     0.75.dp,
                                     if (isLive) NothingColors.Red else Color(0x30FFFFFF),
-                                    RoundedCornerShape(8.dp)
+                                    DurationBadgeShape
                                 )
                                 .padding(horizontal = 7.dp, vertical = 3.dp)
                         ) {
@@ -450,7 +477,7 @@ fun NothingWatchedVideoCard(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = if (meta.isNotBlank()) "$channel  •  $meta" else channel,
+                            text = subtitleLine,
                             color = NothingColors.TextSecondary,
                             fontSize = 11.5.sp,
                             maxLines = 1,

@@ -281,45 +281,46 @@ fun NothingVideoCard(
 @Composable
 fun NothingSkeletonCard() {
     val transition = rememberInfiniteTransition(label = "nothing_pulse")
-    val alpha by transition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 0.65f,
+    val pulseAlpha by transition.animateFloat(
+        initialValue = 0.28f,
+        targetValue = 0.68f,
         animationSpec = infiniteRepeatable(
-            animation = tween(900, easing = LinearEasing),
+            animation = tween(850, easing = LinearEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "pulse_alpha"
     )
-    val blockColor = Color(0xFF1B1B20).copy(alpha = alpha)
+    val baseBlock = if (NothingColors.isLightTheme) Color(0xFFDADAE4) else Color(0xFF22222A)
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = NothingColors.Surface,
-        border = BorderStroke(1.dp, NothingColors.Border),
+        border = BorderStroke(0.75.dp, NothingColors.Border),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column {
+        Column(modifier = Modifier.androidx.compose.ui.graphics.graphicsLayer { alpha = pulseAlpha }) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(start = 6.dp, end = 6.dp, top = 6.dp)
                     .aspectRatio(16f / 9f)
-                    .background(blockColor)
-                    .nothingDotGrid(spacing = 14.dp, dotRadius = 1.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(baseBlock)
             )
             Column(modifier = Modifier.padding(14.dp)) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(0.85f)
-                        .height(14.dp)
+                        .fillMaxWidth(0.82f)
+                        .height(13.dp)
                         .clip(CircleShape)
-                        .background(blockColor)
+                        .background(baseBlock)
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(0.45f)
+                        .fillMaxWidth(0.44f)
                         .height(10.dp)
                         .clip(CircleShape)
-                        .background(blockColor)
+                        .background(baseBlock)
                 )
             }
         }

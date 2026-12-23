@@ -290,9 +290,9 @@ fun LiquidGlassFloatingNavBar(
         animationSpec = if (liteMode) {
             tween(0)
         } else if (isHoldingDrag) {
-            spring(dampingRatio = 0.90f, stiffness = 750f)
+            spring(dampingRatio = 0.94f, stiffness = 980f)
         } else {
-            spring(dampingRatio = 0.76f, stiffness = 360f)
+            spring(dampingRatio = 0.80f, stiffness = 340f)
         },
         label = "glassPillOffset"
     )

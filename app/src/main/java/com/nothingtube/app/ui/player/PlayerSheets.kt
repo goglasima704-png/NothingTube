@@ -523,6 +523,14 @@ internal fun YouTubePlayerSettingsSheet(
                                     showArrow = false,
                                     onClick = { AppSettings.setNightAudioEnabled(!nightAudioOn) }
                                 )
+                                YtMenuRow(
+                                    icon = Icons.Rounded.Headphones,
+                                    title = "В дороге",
+                                    subtitle = "Фоновый звук с выкл. экраном",
+                                    value = "",
+                                    showArrow = false,
+                                    onClick = onOpenRoadMode
+                                )
                                 if (!isLocalFile) {
                                     YtMenuRow(Icons.Rounded.Settings, "Ещё", null, "", true) { onSubPageChange("more") }
                                 }

@@ -370,6 +370,13 @@ class MainActivity : ComponentActivity() {
         com.nothingtube.app.data.SocialFriendsManager.onAppForeground()
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && !isInPictureInPictureMode) {
+            DisplayRefreshManager.applyToActivity(this, AppSettings.targetFps.value)
+        }
+    }
+
     override fun onPause() {
         com.nothingtube.app.data.UsageStatsManager.onAppBackground()
         com.nothingtube.app.data.SocialFriendsManager.onAppBackground()
@@ -1925,13 +1932,12 @@ private fun NothingTubeApp() {
                             val fromIdx = navTabOrder.indexOf(initialState).takeIf { it >= 0 } ?: 0
                             val toIdx = navTabOrder.indexOf(targetState).takeIf { it >= 0 } ?: 0
                             val dir = if (toIdx >= fromIdx) 1 else -1
-                            val glide = CubicBezierEasing(0.20f, 1f, 0.32f, 1f)
-                            (slideInHorizontally(tween(250, easing = glide)) { w -> dir * (w / 10) } +
-                                androidx.compose.animation.scaleIn(initialScale = 0.985f, animationSpec = tween(250, easing = glide)) +
-                                fadeIn(tween(210, easing = glide)))
+                            val glide = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+                            (slideInHorizontally(tween(220, easing = glide)) { w -> dir * (w / 14) } +
+                                fadeIn(tween(175, easing = glide)))
                                 .togetherWith(
-                                    slideOutHorizontally(tween(190, easing = glide)) { w -> -dir * (w / 18) } +
-                                        fadeOut(tween(140))
+                                    slideOutHorizontally(tween(160, easing = glide)) { w -> -dir * (w / 22) } +
+                                        fadeOut(tween(120))
                                 )
                         }
                     },

@@ -1932,18 +1932,18 @@ fun NothingPlayerScreen(
     var screenEntered by remember(initialVideo.url) { mutableStateOf(false) }
     LaunchedEffect(initialVideo.url) { screenEntered = true }
     val enterOffsetY by animateFloatAsState(
-        targetValue = if (screenEntered) 0f else 64f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        targetValue = if (screenEntered) 0f else 48f,
+        animationSpec = spring(dampingRatio = 0.84f, stiffness = 380f),
         label = "playerEnterY"
     )
     val enterAlpha by animateFloatAsState(
         targetValue = if (screenEntered) 1f else 0f,
-        animationSpec = tween(220),
+        animationSpec = tween(190),
         label = "playerEnterAlpha"
     )
     val animatedDragY by animateFloatAsState(
         targetValue = dismissDragPx.coerceIn(0f, 260f),
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 460f),
         label = "dismissDragY"
     )
     val dragScale = (1f - (animatedDragY / 1600f)).coerceIn(0.92f, 1f)
