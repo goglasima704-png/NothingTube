@@ -569,7 +569,12 @@ object AppUpdater {
             val cv = cParts.getOrElse(i) { 0 }
             if (rv != cv) return rv.compareTo(cv)
         }
-        return 0
+        val rSuffix = extractVersionSuffix(remoteTag)
+        val cSuffix = extractVersionSuffix(currentVersion)
+        if (rSuffix == cSuffix) return 0
+        if (rSuffix.isEmpty()) return -1
+        if (cSuffix.isEmpty()) return 1
+        return rSuffix.compareTo(cSuffix, ignoreCase = true)
     }
 
     private fun parseVersionParts(raw: String): List<Int> {
@@ -577,6 +582,12 @@ object AppUpdater {
         return clean.split(".").mapNotNull { seg ->
             seg.takeWhile { it.isDigit() }.toIntOrNull()
         }
+    }
+
+    private fun extractVersionSuffix(raw: String): String {
+        val clean = raw.trim().removePrefix("v").removePrefix("V").substringBefore("-")
+        val last = clean.substringAfterLast('.')
+        return last.dropWhile { it.isDigit() }.lowercase(Locale.US)
     }
 
     suspend fun fetchAudienceStats(): Result<ClientAudienceStats> = withContext(Dispatchers.IO) {

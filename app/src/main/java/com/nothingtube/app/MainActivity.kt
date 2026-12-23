@@ -525,9 +525,18 @@ private fun NothingTubeApp() {
     val scope = rememberCoroutineScope()
     val appVersion = remember {
         try {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "2.1.0"
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "2.1.1"
         } catch (_: Throwable) {
-            "2.1.0"
+            "2.1.1"
+        }
+    }
+    val appVersionKey = remember {
+        try {
+            val pi = context.packageManager.getPackageInfo(context.packageName, 0)
+            val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) pi.longVersionCode else @Suppress("DEPRECATION") pi.versionCode.toLong()
+            "${pi.versionName}_$code"
+        } catch (_: Throwable) {
+            "2.1.1_111"
         }
     }
     val autoSkipAds = AppSettings.autoSkipAds.value
@@ -566,7 +575,7 @@ private fun NothingTubeApp() {
     val antiClickbaitThumbs = AppSettings.antiClickbaitThumbs.value
     val antiClickbaitApi = AppSettings.antiClickbaitDeArrowApi.value
     val nightAudioEnabled = AppSettings.nightAudioEnabled.value
-    var showWhatsNewDialog by remember { mutableStateOf(AppSessionCache.shouldShowWhatsNew(context, appVersion)) }
+    var showWhatsNewDialog by remember { mutableStateOf(AppSessionCache.shouldShowWhatsNew(context, appVersionKey)) }
     val topGlowEnabled by AppSettings.topGlowEnabled.collectAsState()
     val wallpaperPath by AppSettings.wallpaperPath.collectAsState()
     val wallpaperDim by AppSettings.wallpaperDim.collectAsState()
@@ -1429,7 +1438,7 @@ private fun NothingTubeApp() {
             WhatsNewDialog(
                 appVersion = appVersion,
                 onDismiss = {
-                    AppSessionCache.markWhatsNewSeen(context, appVersion)
+                    AppSessionCache.markWhatsNewSeen(context, appVersionKey)
                     showWhatsNewDialog = false
                 }
             )
@@ -3669,11 +3678,11 @@ private fun WhatsNewDialog(
 ) {
     val items = remember {
         listOf(
-            "Мини-плеер: исправлено позиционирование — свёрнутая полоса всегда строго внизу над навигацией",
-            "Быстрая загрузка: 3 параллельных потока, обход троттлинга CDN (&range=), прогрев видео и предзагрузка следующего ролика",
-            "Очередь скачиваний и плейлисты: кнопка «Скачать все» в плейлистах и тумблер «Только по Wi-Fi» во вкладке Файлы",
-            "Умное продолжение: перенос просмотра с другого устройства по коду в Профиле + поиск по истории",
-            "Финальная оптимизация: убраны лишние перерисовки интерфейса, ускорен кэш обложек и исправлена ориентация"
+            "Исправлен встроенный апдейтер: теперь корректно видит обновления и хотфиксы с GitHub Releases",
+            "Исправлен разворот видео из мини-плеера и переключение в полноэкранный режим",
+            "Ускорена загрузка видео: 3 потока, обход троттлинга CDN (&range=), прогрев и предзагрузка следующего ролика",
+            "Добавлена очередь скачиваний, кнопка «Скачать все» в плейлистах и тумблер «Только по Wi-Fi»",
+            "Добавлено умное продолжение с другого устройства и поиск по истории в Профиле"
         )
     }
     androidx.compose.ui.window.Dialog(

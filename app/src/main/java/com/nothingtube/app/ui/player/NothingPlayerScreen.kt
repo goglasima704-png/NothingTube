@@ -2732,7 +2732,7 @@ fun NothingPlayerScreen(
                     },
                     onToggleFullscreen = {
                         hudTouchNonce++
-                        if (isFullscreen || screenOrientation == Configuration.ORIENTATION_LANDSCAPE) {
+                        if (isFullscreen) {
                             exitFullscreen()
                         } else {
                             isFullscreen = true
@@ -2876,6 +2876,16 @@ fun NothingPlayerScreen(
                                 .background(NothingColors.Red)
                         )
                     }
+                }
+                if (isDockedMini) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable {
+                                NothingHaptics.tick()
+                                onExpand()
+                            }
+                    )
                 }
                 if (compactMini && !isDockedMini) {
                     CompactMiniPlayerOverlay(
