@@ -439,32 +439,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val crashFile = java.io.File(filesDir, "last_crash.txt")
-        if (crashFile.exists()) {
-            val crashLog = try { crashFile.readText() } catch (_: Throwable) { "" }
-            crashFile.delete()
-            if (crashLog.isNotBlank()) {
-                android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                    .setTitle("Отчёт о вылете NothingTube")
-                    .setMessage(crashLog.take(3500))
-                    .setPositiveButton("Копировать") { _, _ ->
-                        val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                        cm.setPrimaryClip(android.content.ClipData.newPlainText("NothingTube Crash", crashLog))
-                    }
-                    .setNegativeButton("Закрыть", null)
-                    .show()
-            }
-        }
-        val prevCrashHandler = Thread.getDefaultUncaughtExceptionHandler()
-        if (prevCrashHandler?.javaClass?.name?.startsWith("com.nothingtube.app") != true) {
-            Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-                try {
-                    val trace = "Thread: " + thread.name + System.lineSeparator() + android.util.Log.getStackTraceString(throwable)
-                    crashFile.writeText(trace)
-                } catch (_: Throwable) {
+        val pendingCrashLog = com.nothingtube.app.data.CrashBugTracker.init(applicationContext)
+        if (!pendingCrashLog.isNullOrBlank()) {
+            android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Отчёт о вылете NothingTube")
+                .setMessage(pendingCrashLog.take(3500))
+                .setPositiveButton("Копировать") { _, _ ->
+                    val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("NothingTube Crash", pendingCrashLog))
                 }
-                prevCrashHandler?.uncaughtException(thread, throwable)
-            }
+                .setNegativeButton("Закрыть", null)
+                .show()
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
@@ -651,6 +636,7 @@ private fun NothingTubeApp() {
     var selectedCategory by remember { mutableStateOf(AppSessionCache.selectedCategory) }
     LaunchedEffect(selectedTab, selectedCategory) {
         AppSessionCache.saveNavState(context, selectedTab, selectedCategory)
+        com.nothingtube.app.data.CrashBugTracker.breadcrumb("Вкладка: $selectedTab / $selectedCategory")
     }
     val restoredSession = remember { AppSessionCache.consumeRestoredActiveVideo() }
     var activeVideo by remember { mutableStateOf<VideoCardItem?>(restoredSession?.video) }
@@ -731,6 +717,7 @@ private fun NothingTubeApp() {
 
     val downloadTasks by VideoDownloadManager.tasks.collectAsState()
     val savedFiles by VideoDownloadManager.savedFiles.collectAsState()
+    val offlineProgressMap by VideoDownloadManager.offlineProgress.collectAsState()
     var downloadsFilter by remember { mutableStateOf("all") }
     var galleryToast by remember { mutableStateOf<String?>(null) }
     var diagResults by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -1166,7 +1153,7 @@ private fun NothingTubeApp() {
                     activeChannelSourceVideo = null
                     activeShortsItems = emptyList()
                     selectedTab = tab
-                    if (miniPlayerEnabled && tab != "shorts" && !currentVid.url.startsWith("file://")) {
+                    if (miniPlayerEnabled && tab != "shorts") {
                         isPlayerMinimized = true
                     } else {
                         activeVideo = null
@@ -1198,7 +1185,12 @@ private fun NothingTubeApp() {
                 onSelectVideo = { nextItem, currentSec ->
                     videoBackStack = (videoBackStack + (currentVid to currentSec)).takeLast(30)
                     videoForwardStack = emptyList()
-                    activeVideoStartSec = WatchHistoryManager.getSavedPositionSec(nextItem.url)
+                    activeVideoStartSec = if (nextItem.url.startsWith("file://")) {
+                        val lp = android.net.Uri.parse(nextItem.url).path ?: nextItem.url.removePrefix("file://")
+                        VideoDownloadManager.getOfflinePositionSec(lp)
+                    } else {
+                        WatchHistoryManager.getSavedPositionSec(nextItem.url)
+                    }
                     activeVideo = nextItem
                     isPlayerMinimized = false
                 }
@@ -2534,30 +2526,54 @@ private fun NothingTubeApp() {
                                                     )
                                                 }
                                             }
+                                            val offPair = offlineProgressMap[file.path]
+                                            val offPos = offPair?.first ?: VideoDownloadManager.getOfflinePositionSec(file.path)
+                                            val offDur = offPair?.second ?: 0f
+                                            val offFrac = if (offDur > 1f) (offPos / offDur).coerceIn(0f, 1f) else 0f
+                                            val offMeta = VideoDownloadManager.getOfflineMeta(file.path)
                                             Spacer(modifier = Modifier.height(4.dp))
                                             Text(
-                                                text = "${file.sizeText}  •  ${file.dateText}",
+                                                text = buildString {
+                                                    append("${file.sizeText}  •  ${file.dateText}")
+                                                    if (offPos >= 2f) {
+                                                        append("  •  с ${YouTubeRepository.formatDuration(offPos.toLong())}")
+                                                    }
+                                                },
                                                 color = NothingColors.TextSecondary,
                                                 fontFamily = FontFamily.Monospace,
                                                 fontSize = 10.sp
                                             )
+                                            if (offFrac > 0.01f) {
+                                                Spacer(modifier = Modifier.height(7.dp))
+                                                LinearProgressIndicator(
+                                                    progress = { offFrac },
+                                                    color = NothingColors.Red,
+                                                    trackColor = NothingColors.SurfaceElevated,
+                                                    modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape)
+                                                )
+                                            }
                                             Spacer(modifier = Modifier.height(10.dp))
                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 NothingPillTag(
-                                                    text = "СМОТРЕТЬ",
+                                                    text = if (offPos >= 2f) "ПРОДОЛЖИТЬ" else "СМОТРЕТЬ",
                                                     accent = true,
                                                     onClick = {
+                                                        activeVideoStartSec = VideoDownloadManager.getOfflinePositionSec(file.path)
+                                                        videoBackStack = emptyList()
+                                                        videoForwardStack = emptyList()
                                                         activeVideo = VideoCardItem(
                                                             id = file.path,
                                                             url = "file://${file.path}",
-                                                            title = file.name,
-                                                            channel = "ОФЛАЙН-ХРАНИЛИЩЕ",
-                                                            avatarUrl = null,
-                                                            thumbnailUrl = null,
+                                                            title = offMeta?.title?.takeIf { it.isNotBlank() } ?: file.name,
+                                                            channel = offMeta?.channel?.takeIf { it.isNotBlank() } ?: "Офлайн-хранилище",
+                                                            avatarUrl = offMeta?.avatarUrl,
+                                                            thumbnailUrl = offMeta?.thumbnailUrl,
                                                             durationText = file.sizeText,
                                                             metaText = file.dateText,
-                                                            isLive = false
+                                                            isLive = false,
+                                                            channelUrl = offMeta?.channelUrl
                                                         )
+                                                        isPlayerMinimized = false
                                                     }
                                                 )
                                                 NothingPillTag(
@@ -3527,9 +3543,14 @@ private fun NothingTubeApp() {
         }
 
         if (newYearModeEnabled && selectedTab != "shorts" && !isSearchOpen) {
+            com.nothingtube.app.ui.components.NewYearForegroundSnowOverlay(
+                liteMode = liteModeEnabled,
+                intensity = 0.80f,
+                modifier = Modifier.fillMaxSize().zIndex(35f)
+            )
             com.nothingtube.app.ui.components.NewYearSnowDriftsOverlay(
                 liteMode = liteModeEnabled,
-                modifier = Modifier.align(Alignment.BottomCenter)
+                modifier = Modifier.align(Alignment.BottomCenter).zIndex(36f)
             )
         }
         if (!isSearchOpen && navBarPosition == "bottom") {

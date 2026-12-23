@@ -584,7 +584,16 @@ internal fun YouTubePlayerSettingsSheet(
                                     showArrow = false,
                                     onClick = onOpenRoadMode
                                 )
-                                if (!isLocalFile) {
+                                if (isLocalFile) {
+                                    YtMenuRow(
+                                        icon = Icons.Rounded.Lock,
+                                        title = "Блокировка экрана",
+                                        subtitle = "Защита от случайных касаний",
+                                        value = "",
+                                        showArrow = false,
+                                        onClick = onLockScreen
+                                    )
+                                } else {
                                     YtMenuRow(Icons.Rounded.Settings, "Ещё", null, "", true) { onSubPageChange("more") }
                                 }
                             }

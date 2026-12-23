@@ -2,6 +2,7 @@ package com.nothingtube.app.data
 
 import android.content.ContentValues
 import android.content.Context
+import android.content.SharedPreferences
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -28,6 +29,7 @@ import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
+import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -58,6 +60,17 @@ data class SavedVideoFile(
     val lastModified: Long
 )
 
+data class OfflineFileMeta(
+    val videoId: String = "",
+    val title: String = "",
+    val channel: String = "",
+    val avatarUrl: String? = null,
+    val thumbnailUrl: String? = null,
+    val channelUrl: String? = null,
+    val positionSec: Float = 0f,
+    val durationSec: Float = 0f
+)
+
 object VideoDownloadManager {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val dateFmt = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.US)
@@ -68,27 +81,72 @@ object VideoDownloadManager {
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15"
 
     private const val OFFLINE_INDEX_PREFS = "nothingtube_offline_index_v1"
-    @Volatile private var offlinePrefs: android.content.SharedPreferences? = null
+    private const val OFFLINE_META_PREFS = "nothingtube_offline_meta_v1"
+    @Volatile private var offlinePrefs: SharedPreferences? = null
+    @Volatile private var metaPrefs: SharedPreferences? = null
     @Volatile private var appVaultDir: File? = null
     private val offlineByVideoId = ConcurrentHashMap<String, String>()
+    private val offlineMetaByPath = ConcurrentHashMap<String, OfflineFileMeta>()
     private val activeJobs = ConcurrentHashMap<String, Job>()
     private val taskCalls = ConcurrentHashMap<String, MutableList<Call>>()
     private val cancelledIds = Collections.synchronizedSet(HashSet<String>())
     private val cyrillicRegex = Regex("[А-Яа-яЁё]")
 
+    private val downloadClient: OkHttpClient by lazy {
+        val dlDisp = Dispatcher().apply {
+            maxRequests = 24
+            maxRequestsPerHost = 10
+        }
+        NetworkClient.okHttpClient.newBuilder()
+            .dispatcher(dlDisp)
+            .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .retryOnConnectionFailure(true)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
+            .callTimeout(0, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val _tasks = MutableStateFlow<List<ActiveDownloadTask>>(emptyList())
+    val tasks: StateFlow<List<ActiveDownloadTask>> = _tasks.asStateFlow()
+
+    private val _savedFiles = MutableStateFlow<List<SavedVideoFile>>(emptyList())
+    val savedFiles: StateFlow<List<SavedVideoFile>> = _savedFiles.asStateFlow()
+
+    private val _offlineProgress = MutableStateFlow>>(emptyMap())
+    val offlineProgress: StateFlow>> = _offlineProgress.asStateFlow()
+
     fun init(context: Context) {
         val appCtx = context.applicationContext
         if (appVaultDir == null) appVaultDir = getVaultDir(appCtx)
-        if (offlinePrefs != null) return
+        if (offlinePrefs != null && metaPrefs != null) return
         synchronized(this) {
-            if (offlinePrefs != null) return
-            val sp = appCtx.getSharedPreferences(OFFLINE_INDEX_PREFS, Context.MODE_PRIVATE)
-            offlinePrefs = sp
-            for ((k, v) in sp.all) {
-                val path = v as? String ?: continue
-                if (k.length == 11 && File(path).exists()) {
-                    offlineByVideoId[k] = path
+            if (offlinePrefs == null) {
+                val sp = appCtx.getSharedPreferences(OFFLINE_INDEX_PREFS, Context.MODE_PRIVATE)
+                offlinePrefs = sp
+                for ((k, v) in sp.all) {
+                    val path = v as? String ?: continue
+                    if (k.length == 11 && File(path).exists()) {
+                        offlineByVideoId[k] = path
+                    }
                 }
+            }
+            if (metaPrefs == null) {
+                val mp = appCtx.getSharedPreferences(OFFLINE_META_PREFS, Context.MODE_PRIVATE)
+                metaPrefs = mp
+                val progMap = HashMap<String, Pair<Float, Float>>()
+                for ((path, raw) in mp.all) {
+                    val str = raw as? String ?: continue
+                    val meta = decodeMeta(str) ?: continue
+                    if (File(path).exists()) {
+                        offlineMetaByPath[path] = meta
+                        if (meta.positionSec >= 2f) {
+                            progMap[path] = meta.positionSec to meta.durationSec
+                        }
+                    }
+                }
+                _offlineProgress.value = progMap
             }
         }
     }
@@ -100,12 +158,88 @@ object VideoDownloadManager {
             .take(48)
     }
 
-    private fun registerOfflineVideo(context: Context, videoId: String?, file: File) {
-        if (videoId.isNullOrBlank() || videoId.length != 11) return
-        if (!file.exists() || file.name.endsWith(".m4a", ignoreCase = true)) return
+    private fun encodeMeta(m: OfflineFileMeta): String = JSONObject().apply {
+        put("vid", m.videoId)
+        put("title", m.title)
+        put("channel", m.channel)
+        put("avatar", m.avatarUrl ?: "")
+        put("thumb", m.thumbnailUrl ?: "")
+        put("chUrl", m.channelUrl ?: "")
+        put("pos", m.positionSec.toDouble())
+        put("dur", m.durationSec.toDouble())
+    }.toString()
+
+    private fun decodeMeta(raw: String): OfflineFileMeta? = try {
+        val o = JSONObject(raw)
+        OfflineFileMeta(
+            videoId = o.optString("vid", ""),
+            title = o.optString("title", ""),
+            channel = o.optString("channel", ""),
+            avatarUrl = o.optString("avatar", "").takeIf { it.isNotBlank() },
+            thumbnailUrl = o.optString("thumb", "").takeIf { it.isNotBlank() },
+            channelUrl = o.optString("chUrl", "").takeIf { it.isNotBlank() },
+            positionSec = o.optDouble("pos", 0.0).toFloat().coerceAtLeast(0f),
+            durationSec = o.optDouble("dur", 0.0).toFloat().coerceAtLeast(0f)
+        )
+    } catch (_: Throwable) {
+        null
+    }
+
+    fun getOfflineMeta(path: String): OfflineFileMeta? = offlineMetaByPath[path]
+
+    fun getOfflinePositionSec(path: String): Float {
+        val m = offlineMetaByPath[path] ?: return 0f
+        if (m.durationSec > 10f && m.positionSec >= m.durationSec - 4f) return 0f
+        return m.positionSec.coerceAtLeast(0f)
+    }
+
+    fun saveOfflineProgress(context: Context, path: String, posSec: Float, durSec: Float) {
+        if (path.isBlank() || posSec < 1f) return
         init(context)
-        offlineByVideoId[videoId] = file.absolutePath
-        offlinePrefs?.edit()?.putString(videoId, file.absolutePath)?.apply()
+        val safePos = if (durSec > 10f && posSec >= durSec - 4f) 0f else posSec.coerceAtLeast(0f)
+        val prev = offlineMetaByPath[path] ?: OfflineFileMeta()
+        val updated = prev.copy(
+            positionSec = safePos,
+            durationSec = if (durSec > 1f) durSec else prev.durationSec
+        )
+        offlineMetaByPath[path] = updated
+        metaPrefs?.edit()?.putString(path, encodeMeta(updated))?.apply()
+        val nextMap = _offlineProgress.value.toMutableMap()
+        if (safePos >= 2f) nextMap[path] = safePos to updated.durationSec else nextMap.remove(path)
+        _offlineProgress.value = nextMap
+    }
+
+    private fun registerOfflineVideo(
+        context: Context,
+        videoId: String?,
+        file: File,
+        title: String,
+        channel: String,
+        avatarUrl: String?,
+        thumbnailUrl: String?,
+        channelUrl: String?,
+        durationSec: Float
+    ) {
+        if (!file.exists()) return
+        init(context)
+        val path = file.absolutePath
+        val prev = offlineMetaByPath[path]
+        val meta = OfflineFileMeta(
+            videoId = videoId.orEmpty(),
+            title = title,
+            channel = channel,
+            avatarUrl = avatarUrl,
+            thumbnailUrl = thumbnailUrl,
+            channelUrl = channelUrl,
+            positionSec = prev?.positionSec ?: 0f,
+            durationSec = if (durationSec > 1f) durationSec else (prev?.durationSec ?: 0f)
+        )
+        offlineMetaByPath[path] = meta
+        metaPrefs?.edit()?.putString(path, encodeMeta(meta))?.apply()
+        if (!videoId.isNullOrBlank() && videoId.length == 11 && !file.name.endsWith(".m4a", ignoreCase = true)) {
+            offlineByVideoId[videoId] = path
+            offlinePrefs?.edit()?.putString(videoId, path)?.apply()
+        }
     }
 
     fun findOfflineVideoFile(videoUrl: String?, title: String? = null): File? {
@@ -145,28 +279,6 @@ object VideoDownloadManager {
         }
         return null
     }
-
-    private val downloadClient: OkHttpClient by lazy {
-        val dlDisp = Dispatcher().apply {
-            maxRequests = 24
-            maxRequestsPerHost = 10
-        }
-        NetworkClient.okHttpClient.newBuilder()
-            .dispatcher(dlDisp)
-            .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
-            .protocols(listOf(Protocol.HTTP_1_1))
-            .retryOnConnectionFailure(true)
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(45, TimeUnit.SECONDS)
-            .callTimeout(0, TimeUnit.SECONDS)
-            .build()
-    }
-
-    private val _tasks = MutableStateFlow<List<ActiveDownloadTask>>(emptyList())
-    val tasks: StateFlow<List<ActiveDownloadTask>> = _tasks.asStateFlow()
-
-    private val _savedFiles = MutableStateFlow<List<SavedVideoFile>>(emptyList())
-    val savedFiles: StateFlow<List<SavedVideoFile>> = _savedFiles.asStateFlow()
 
     private fun checkCancelled(taskId: String) {
         if (cancelledIds.contains(taskId)) throw CancellationException("Отменено пользователем")
@@ -238,6 +350,9 @@ object VideoDownloadManager {
         scope.launch {
             try {
                 File(path).delete()
+                offlineMetaByPath.remove(path)
+                metaPrefs?.edit()?.remove(path)?.apply()
+                _offlineProgress.value = _offlineProgress.value - path
                 val toRemove = offlineByVideoId.entries.filter { it.value == path }.map { it.key }
                 toRemove.forEach { k ->
                     offlineByVideoId.remove(k)
@@ -300,15 +415,15 @@ object VideoDownloadManager {
         userAgent: String,
         videoId: String? = null,
         preferRussianDub: Boolean = true,
-        durationSec: Float = 0f
+        durationSec: Float = 0f,
+        channel: String = "",
+        avatarUrl: String? = null,
+        thumbnailUrl: String? = null,
+        channelUrl: String? = null
     ) {
         val appCtx = context.applicationContext
         val taskId = "${System.currentTimeMillis()}_${quality.label}"
-        val cleanTitle = title.replace(Regex("[^\\p{L}\\p{N}\\s._-]"), "")
-            .trim()
-            .replace(Regex("\\s+"), " ")
-            .take(48)
-            .ifBlank { "NothingTube_Video" }
+        val cleanTitle = sanitizeFileTitle(title).ifBlank { "NothingTube_Video" }
         val startedAtMs = System.currentTimeMillis()
 
         updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 0, "Подготовка..."))
@@ -549,7 +664,6 @@ object VideoDownloadManager {
                     var lastErr: Throwable = firstErr
                     var freshDetails: StreamDetails? = null
 
-                    // Шаг 1: запрашиваем свежие ссылки потока (обходит устаревшие/403 URL)
                     try {
                         cleanTemps()
                         updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 2, "Обновление ссылки потока..."))
@@ -573,7 +687,6 @@ object VideoDownloadManager {
                         lastErr = e
                     }
 
-                    // Шаг 2: если прямой MP4 всё ещё 403 — качаем через HLS (IOS поток не режется SABR 403)
                     if (!recovered && !isAudioOnly) {
                         val hlsUrl = freshDetails?.hlsUrl?.takeIf { it.isNotBlank() }
                         if (!hlsUrl.isNullOrBlank()) {
@@ -600,7 +713,6 @@ object VideoDownloadManager {
                         }
                     }
 
-                    // Шаг 3: резервный прокси Invidious
                     if (!recovered) {
                         cleanTemps()
                         usedRuDub = false
@@ -618,8 +730,18 @@ object VideoDownloadManager {
                     else if (usedRuDub) add("RU (YouTube)")
                     if (hasCuts && !isAudioOnly) add("Без рекламы")
                 }.joinToString(" • ")
-                if (!isAudioOnly && outFile.exists()) {
-                    registerOfflineVideo(appCtx, videoId, outFile)
+                if (outFile.exists()) {
+                    registerOfflineVideo(
+                        context = appCtx,
+                        videoId = videoId,
+                        file = outFile,
+                        title = title.ifBlank { cleanTitle },
+                        channel = channel,
+                        avatarUrl = avatarUrl,
+                        thumbnailUrl = thumbnailUrl,
+                        channelUrl = channelUrl,
+                        durationSec = durationSec
+                    )
                 }
                 updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 100, doneStatus))
                 NetworkClient.log("Скачано: $cleanTitle [${quality.label}] ($doneStatus)")
@@ -634,6 +756,7 @@ object VideoDownloadManager {
                 } else {
                     val msg = t.message ?: t.javaClass.simpleName
                     NetworkClient.log("Ошибка загрузки: $msg")
+                    CrashBugTracker.recordIssue("Download", "$cleanTitle [${quality.label}]: $msg", "ERROR")
                     updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 0, "Ошибка: $msg", isError = true))
                 }
             } finally {

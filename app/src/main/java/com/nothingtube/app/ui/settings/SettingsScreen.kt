@@ -43,6 +43,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
@@ -698,6 +699,11 @@ private fun SettingsMainPage(
     val dpiMode by AppSettings.dpiBypassMode.collectAsState()
     val vpnActive by NothingDpiProxy.isVpnActive.collectAsState()
     val updaterState by AppUpdater.state.collectAsState()
+    val bugReports by com.nothingtube.app.data.CrashBugTracker.reports.collectAsState()
+    var showCrashTracker by remember { mutableStateOf(false) }
+    if (showCrashTracker) {
+        com.nothingtube.app.ui.components.CrashTrackerDialog(onDismiss = { showCrashTracker = false })
+    }
 
     val themeText = when (themeMode) {
         "dark" -> "Тёмная"
@@ -781,6 +787,15 @@ private fun SettingsMainPage(
                     },
                     accentValue = confirmLogout || !isLoggedIn,
                     onClick = onAccountClick
+                )
+                CleanDivider()
+                CleanNavRow(
+                    icon = Icons.Rounded.BugReport,
+                    title = "Отчёты об ошибках",
+                    subtitle = "Встроенный трекер багов + Firebase",
+                    value = if (bugReports.isNotEmpty()) "${bugReports.size}" else "Чисто",
+                    accentValue = bugReports.any { it.level == "CRASH" },
+                    onClick = { showCrashTracker = true }
                 )
                 CleanDivider()
                 CleanNavRow(

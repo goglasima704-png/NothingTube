@@ -34,6 +34,7 @@ class BackgroundAudioService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var mediaSession: MediaSession? = null
+    private var isForegroundNow: Boolean = false
 
     private var curTitle: String = "NothingTube • В дороге"
     private var curChannel: String = "Фоновое воспроизведение"
@@ -47,9 +48,17 @@ class BackgroundAudioService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        isServiceAlive = true
+        pendingStart = false
         ensureChannel()
         acquireLocks()
         initMediaSession()
+        try {
+            startForegroundCompat(buildNotification())
+            isForegroundNow = true
+        } catch (t: Throwable) {
+            CrashBugTracker.recordNonFatal("BackgroundAudioService.onCreate", t)
+        }
     }
 
     private fun initMediaSession() {
@@ -90,6 +99,23 @@ class BackgroundAudioService : Service() {
         ensureChannel()
         acquireLocks()
         initMediaSession()
+        if (!isForegroundNow) {
+            try {
+                startForegroundCompat(buildNotification())
+                isForegroundNow = true
+            } catch (t: Throwable) {
+                CrashBugTracker.recordNonFatal("BackgroundAudioService.startFg", t)
+            }
+        }
+        if (stopWhenStarted || intent?.action == ACTION_STOP) {
+            stopWhenStarted = false
+            if (intent?.action == ACTION_STOP) {
+                mainHandler.post { onStopCallback?.invoke() }
+            }
+            stopForegroundCompat()
+            stopSelf()
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             ACTION_TOGGLE -> {
                 curPlaying = !curPlaying
@@ -104,12 +130,6 @@ class BackgroundAudioService : Service() {
             ACTION_FORWARD -> {
                 mainHandler.post { onSeekByCallback?.invoke(15f) }
                 return START_STICKY
-            }
-            ACTION_STOP -> {
-                mainHandler.post { onStopCallback?.invoke() }
-                stopForegroundCompat()
-                stopSelf()
-                return START_NOT_STICKY
             }
             else -> {
                 intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() }?.let { curTitle = it }
@@ -129,8 +149,7 @@ class BackgroundAudioService : Service() {
                     curThumbBitmap = null
                     loadCoverAsync(newThumb)
                 }
-                updateMediaSessionState()
-                startForegroundCompat(buildNotification())
+                syncSessionAndNotification()
             }
         }
         return START_STICKY
@@ -155,6 +174,10 @@ class BackgroundAudioService : Service() {
     }
 
     override fun onDestroy() {
+        isServiceAlive = false
+        pendingStart = false
+        stopWhenStarted = false
+        isForegroundNow = false
         serviceScope.cancel()
         try {
             mediaSession?.isActive = false
@@ -223,6 +246,7 @@ class BackgroundAudioService : Service() {
     }
 
     private fun stopForegroundCompat() {
+        isForegroundNow = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } else {
@@ -236,7 +260,7 @@ class BackgroundAudioService : Service() {
         val metaBuilder = MediaMetadata.Builder()
             .putString(MediaMetadata.METADATA_KEY_TITLE, curTitle)
             .putString(MediaMetadata.METADATA_KEY_ARTIST, curChannel)
-            .putString(MediaMetadata.METADATA_KEY_ALBUM, "NothingTube • В дороге")
+            .putString(MediaMetadata.METADATA_KEY_ALBUM, "NothingTube")
         if (curDurationMs > 0L) {
             metaBuilder.putLong(MediaMetadata.METADATA_KEY_DURATION, curDurationMs)
         }
@@ -263,8 +287,11 @@ class BackgroundAudioService : Service() {
 
     private fun syncSessionAndNotification() {
         updateMediaSessionState()
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(NOTIF_ID, buildNotification())
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(NOTIF_ID, buildNotification())
+        } catch (_: Throwable) {
+        }
     }
 
     private fun serviceActionIntent(action: String, reqCode: Int): PendingIntent {
@@ -308,7 +335,7 @@ class BackgroundAudioService : Service() {
             .setSmallIcon(android.R.drawable.ic_lock_silent_mode_off)
             .setContentTitle(curTitle)
             .setContentText(curChannel)
-            .setSubText("В дороге")
+            .setSubText("Фоновый звук")
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
@@ -356,7 +383,7 @@ class BackgroundAudioService : Service() {
             if (nm.getNotificationChannel(CHANNEL_ID) == null) {
                 val ch = NotificationChannel(
                     CHANNEL_ID,
-                    "Плеер «В дороге»",
+                    "Фоновое воспроизведение",
                     NotificationManager.IMPORTANCE_LOW
                 ).apply {
                     description = "Медиаплеер фонового воспроизведения с обложкой"
@@ -385,6 +412,9 @@ class BackgroundAudioService : Service() {
 
         private val mainHandler = Handler(Looper.getMainLooper())
 
+        @Volatile private var isServiceAlive: Boolean = false
+        @Volatile private var pendingStart: Boolean = false
+        @Volatile private var stopWhenStarted: Boolean = false
         @Volatile private var onTogglePlayCallback: (() -> Unit)? = null
         @Volatile private var onSeekByCallback: ((Float) -> Unit)? = null
         @Volatile private var onStopCallback: (() -> Unit)? = null
@@ -414,8 +444,10 @@ class BackgroundAudioService : Service() {
             positionMs: Long = 0L,
             durationMs: Long = 0L
         ) {
+            val appCtx = context.applicationContext
+            stopWhenStarted = false
             try {
-                val i = Intent(context.applicationContext, BackgroundAudioService::class.java).apply {
+                val i = Intent(appCtx, BackgroundAudioService::class.java).apply {
                     putExtra(EXTRA_TITLE, title)
                     putExtra(EXTRA_CHANNEL, channel)
                     putExtra(EXTRA_PLAYING, isPlaying)
@@ -423,19 +455,37 @@ class BackgroundAudioService : Service() {
                     putExtra(EXTRA_POSITION_MS, positionMs)
                     putExtra(EXTRA_DURATION_MS, durationMs)
                 }
-                ContextCompat.startForegroundService(context.applicationContext, i)
+                if (isServiceAlive) {
+                    appCtx.startService(i)
+                } else if (!pendingStart) {
+                    pendingStart = true
+                    ContextCompat.startForegroundService(appCtx, i)
+                }
             } catch (t: Throwable) {
-                NetworkClient.log("Режим В дороге: ${t.javaClass.simpleName}")
+                pendingStart = false
+                NetworkClient.log("Фоновый звук: ${t.javaClass.simpleName}")
+                CrashBugTracker.recordNonFatal("BackgroundAudioService.start", t)
             }
         }
 
         fun stop(context: Context) {
             clearControls()
+            if (pendingStart && !isServiceAlive) {
+                stopWhenStarted = true
+                return
+            }
+            if (!isServiceAlive) return
+            val appCtx = context.applicationContext
             try {
-                context.applicationContext.stopService(
-                    Intent(context.applicationContext, BackgroundAudioService::class.java)
-                )
+                val stopIntent = Intent(appCtx, BackgroundAudioService::class.java).apply {
+                    action = ACTION_STOP
+                }
+                appCtx.startService(stopIntent)
             } catch (_: Throwable) {
+                try {
+                    appCtx.stopService(Intent(appCtx, BackgroundAudioService::class.java))
+                } catch (_: Throwable) {
+                }
             }
         }
     }

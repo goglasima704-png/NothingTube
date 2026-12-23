@@ -834,7 +834,7 @@ fun NothingPlayerScreen(
     var gestureFraction by remember(initialVideo.url) { mutableStateOf(0f) }
     var gestureIsBrightness by remember(initialVideo.url) { mutableStateOf(true) }
     val handleCollapse: () -> Unit = {
-        if (appCfg.miniPlayerEnabled && !isLocalFile) {
+        if (appCfg.miniPlayerEnabled) {
             onMinimize()
         } else {
             onClose()
@@ -1064,6 +1064,7 @@ fun NothingPlayerScreen(
 
             override fun onPlayerError(error: PlaybackException) {
                 NetworkClient.log("EXO ERR: ${error.errorCodeName}")
+                com.nothingtube.app.data.CrashBugTracker.recordNonFatal("ExoPlayer", error, initialVideo.title)
                 if (!isLocalFile) {
                     val vids = directDetails?.qualities?.filter { it.height >= 144 && !it.isHls }.orEmpty()
                     val curIdx = vids.indexOfFirst { it.label == selectedDirectQuality?.label }
@@ -1452,11 +1453,33 @@ fun NothingPlayerScreen(
         list.sortedByDescending { it.height }
     }
 
-    val nextCandidate = remember(relatedItems, fallbackVideos, initialVideo.url) {
-        relatedItems.firstOrNull { it.url != initialVideo.url }
-            ?: fallbackVideos.firstOrNull { it.url != initialVideo.url }
+    val offlinePlaylist = remember(isLocalFile, savedOfflineFiles, initialVideo.url) {
+        if (!isLocalFile) emptyList()
+        else savedOfflineFiles.map { f ->
+            val meta = VideoDownloadManager.getOfflineMeta(f.path)
+            VideoCardItem(
+                id = f.path,
+                url = "file://${f.path}",
+                title = meta?.title?.takeIf { it.isNotBlank() } ?: f.name,
+                channel = meta?.channel?.takeIf { it.isNotBlank() } ?: "Офлайн-хранилище",
+                avatarUrl = meta?.avatarUrl,
+                thumbnailUrl = meta?.thumbnailUrl,
+                durationText = f.sizeText,
+                metaText = f.dateText,
+                isLive = false,
+                channelUrl = meta?.channelUrl
+            )
+        }.filter { it.url != initialVideo.url }
     }
-    val canGoNext = !isLocalFile && (hasForwardHistory || nextCandidate != null)
+    val nextCandidate = remember(isLocalFile, offlinePlaylist, relatedItems, fallbackVideos, initialVideo.url) {
+        if (isLocalFile) {
+            offlinePlaylist.firstOrNull()
+        } else {
+            relatedItems.firstOrNull { it.url != initialVideo.url }
+                ?: fallbackVideos.firstOrNull { it.url != initialVideo.url }
+        }
+    }
+    val canGoNext = hasForwardHistory || nextCandidate != null
 
     val resolvedTitle = metaState.ruMeta?.title?.takeIf { it.isNotBlank() }
         ?: directDetails?.title?.takeIf { it.isNotBlank() && it != "Без названия" }
@@ -1508,8 +1531,14 @@ fun NothingPlayerScreen(
                     com.nothingtube.app.data.UsageStatsManager.addWatchSeconds(kotlin.math.round(delta).toLong())
                 }
                 lastTickSec = cur
-                if (!isLocalFile && cur >= 2f) {
-                    WatchHistoryManager.saveProgress(latestHistoryVideo, cur, latestDurSec)
+                if (cur >= 2f) {
+                    if (isLocalFile) {
+                        val lp = Uri.parse(initialVideo.url).path ?: initialVideo.url.removePrefix("file://")
+                        VideoDownloadManager.saveOfflineProgress(context, lp, cur, latestDurSec)
+                    } else {
+                        WatchHistoryManager.saveProgress(latestHistoryVideo, cur, latestDurSec)
+                        offlineLocalFile?.let { VideoDownloadManager.saveOfflineProgress(context, it.absolutePath, cur, latestDurSec) }
+                    }
                 }
                 com.nothingtube.app.data.AppSessionCache.saveActiveVideo(
                     context,
@@ -1523,8 +1552,14 @@ fun NothingPlayerScreen(
 
     DisposableEffect(initialVideo.url) {
         onDispose {
-            if (!isLocalFile && latestReady && latestCurSec >= 2f) {
-                WatchHistoryManager.saveProgress(latestHistoryVideo, latestCurSec, latestDurSec)
+            if (latestReady && latestCurSec >= 2f) {
+                if (isLocalFile) {
+                    val lp = Uri.parse(initialVideo.url).path ?: initialVideo.url.removePrefix("file://")
+                    VideoDownloadManager.saveOfflineProgress(context, lp, latestCurSec, latestDurSec)
+                } else {
+                    WatchHistoryManager.saveProgress(latestHistoryVideo, latestCurSec, latestDurSec)
+                    offlineLocalFile?.let { VideoDownloadManager.saveOfflineProgress(context, it.absolutePath, latestCurSec, latestDurSec) }
+                }
             }
         }
     }
@@ -1849,8 +1884,14 @@ fun NothingPlayerScreen(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_STOP -> {
-                    if (!isLocalFile && latestCurSec >= 1f) {
-                        WatchHistoryManager.saveProgress(latestHistoryVideo, latestCurSec, latestDurSec)
+                    if (latestCurSec >= 1f) {
+                        if (isLocalFile) {
+                            val lp = Uri.parse(initialVideo.url).path ?: initialVideo.url.removePrefix("file://")
+                            VideoDownloadManager.saveOfflineProgress(context, lp, latestCurSec, latestDurSec)
+                        } else {
+                            WatchHistoryManager.saveProgress(latestHistoryVideo, latestCurSec, latestDurSec)
+                            offlineLocalFile?.let { VideoDownloadManager.saveOfflineProgress(context, it.absolutePath, latestCurSec, latestDurSec) }
+                        }
                     }
                     com.nothingtube.app.data.AppSessionCache.saveActiveVideo(context, latestHistoryVideo, latestCurSec, curIsMinimized)
                     if (!curRoadMode) {
@@ -1917,8 +1958,10 @@ fun NothingPlayerScreen(
         }
     }
 
+    var prevRoadMode by remember { mutableStateOf(false) }
     LaunchedEffect(isRoadMode, resolvedTitle, resolvedChannel, currentlyPlaying) {
         if (isRoadMode) {
+            prevRoadMode = true
             if (usingWeb) webController.setBackgroundAudioMode(true)
             BackgroundAudioService.bindControls(
                 onTogglePlay = {
@@ -1950,8 +1993,9 @@ fun NothingPlayerScreen(
                 positionMs = (curSec * 1000f).toLong(),
                 durationMs = (durSec * 1000f).toLong()
             )
-        } else {
-            if (usingWeb) webController.setBackgroundAudioMode(inPip)
+        } else if (prevRoadMode) {
+            prevRoadMode = false
+            if (usingWeb) webController.setBackgroundAudioMode(inPip || appCfg.backgroundPlaybackEnabled || appCfg.screenOffPlaybackEnabled)
             BackgroundAudioService.stop(context)
         }
     }
@@ -2994,7 +3038,7 @@ fun NothingPlayerScreen(
                         commentsTotalCount = metaState.commentsTotalCount,
                         commentsDisabled = metaState.commentsDisabled,
                         commentsLoading = metaState.commentsLoading,
-                        relatedItems = relatedItems,
+                        relatedItems = if (isLocalFile) offlinePlaylist else relatedItems,
                         relatedLoading = relatedLoading,
                         relatedLoadingMore = relatedLoadingMore
                     ),
@@ -3067,7 +3111,11 @@ fun NothingPlayerScreen(
                         userAgent = opt.userAgent,
                         videoId = videoId,
                         preferRussianDub = wantRuDub,
-                        durationSec = durSec
+                        durationSec = durSec,
+                        channel = resolvedChannel,
+                        avatarUrl = directDetails?.avatarUrl ?: initialVideo.avatarUrl,
+                        thumbnailUrl = initialVideo.thumbnailUrl,
+                        channelUrl = resolvedChannelUrl
                     )
                     showDownloadDialog = false
                     downloadBanner = if (wantRuDub) {
@@ -3323,6 +3371,11 @@ fun NothingPlayerScreen(
         )
 
         if (!isFullscreen && !compactMini && !inPip && appCfg.newYearModeEnabled) {
+            com.nothingtube.app.ui.components.NewYearForegroundSnowOverlay(
+                liteMode = appCfg.liteModeEnabled,
+                intensity = 0.80f,
+                modifier = Modifier.fillMaxSize()
+            )
             com.nothingtube.app.ui.components.NewYearSnowDriftsOverlay(
                 liteMode = appCfg.liteModeEnabled,
                 modifier = Modifier.align(Alignment.BottomCenter)
