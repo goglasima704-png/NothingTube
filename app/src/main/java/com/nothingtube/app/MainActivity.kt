@@ -1006,6 +1006,7 @@ private fun NothingTubeApp() {
             videoBackStack = emptyList()
             videoForwardStack = emptyList()
             activeVideo = link.video
+            isPlayerMinimized = false
             if (!link.watchPartyCode.isNullOrBlank()) {
                 com.nothingtube.app.data.WatchPartyManager.joinRoomAsync(link.watchPartyCode)
             }
@@ -1114,94 +1115,7 @@ private fun NothingTubeApp() {
         return
     }
 
-    val sharedPlayer = remember {
-        androidx.compose.runtime.movableContentOf<VideoCardItem> { currentVid ->
-            val fallbackPool = if (isSearchOpen && searchItems.isNotEmpty()) searchItems else feedItems
-            NothingPlayerScreen(
-                initialVideo = currentVid,
-                initialStartSec = activeVideoStartSec,
-                fallbackVideos = fallbackPool,
-                isLoggedIn = isLoggedIn,
-                isMinimized = isPlayerMinimized,
-                isInPipMode = isInPipMode,
-                onMinimize = { isPlayerMinimized = true },
-                onExpand = { isPlayerMinimized = false },
-                canGoPrevious = videoBackStack.isNotEmpty(),
-                hasForwardHistory = videoForwardStack.isNotEmpty(),
-                onPreviousVideo = { currentSec ->
-                    val prev = videoBackStack.lastOrNull()
-                    if (prev != null) {
-                        videoForwardStack = videoForwardStack + (currentVid to currentSec)
-                        videoBackStack = videoBackStack.dropLast(1)
-                        activeVideoStartSec = prev.second
-                        activeVideo = prev.first
-                    }
-                },
-                onNextVideo = { currentSec, nextCandidate ->
-                    val fwd = videoForwardStack.lastOrNull()
-                    if (fwd != null) {
-                        videoBackStack = (videoBackStack + (currentVid to currentSec)).takeLast(30)
-                        videoForwardStack = videoForwardStack.dropLast(1)
-                        activeVideoStartSec = fwd.second
-                        activeVideo = fwd.first
-                    } else if (nextCandidate != null) {
-                        videoBackStack = (videoBackStack + (currentVid to currentSec)).takeLast(30)
-                        activeVideoStartSec = WatchHistoryManager.getSavedPositionSec(nextCandidate.url)
-                        activeVideo = nextCandidate
-                    }
-                },
-                activeNavTab = selectedTab,
-                onSelectNavTab = { tab ->
-                    activeChannelUrl = null
-                    activeChannelName = null
-                    activeChannelAvatar = null
-                    activeChannelSourceVideo = null
-                    activeShortsItems = emptyList()
-                    selectedTab = tab
-                    if (miniPlayerEnabled && tab != "shorts") {
-                        isPlayerMinimized = true
-                    } else {
-                        activeVideo = null
-                        isPlayerMinimized = false
-                        activeVideoStartSec = 0f
-                        videoBackStack = emptyList()
-                        videoForwardStack = emptyList()
-                    }
-                },
-                onOpenLogin = { showLoginScreen = true },
-                onOpenChannel = { chUrl, chName, chAvatar, srcVideoUrl ->
-                    activeChannelUrl = chUrl
-                    activeChannelName = chName
-                    activeChannelAvatar = chAvatar
-                    activeChannelSourceVideo = srcVideoUrl
-                    if (miniPlayerEnabled) {
-                        isPlayerMinimized = true
-                    } else {
-                        activeVideo = null
-                    }
-                },
-                onClose = {
-                    activeVideo = null
-                    isPlayerMinimized = false
-                    activeVideoStartSec = 0f
-                    videoBackStack = emptyList()
-                    videoForwardStack = emptyList()
-                },
-                onSelectVideo = { nextItem, currentSec ->
-                    videoBackStack = (videoBackStack + (currentVid to currentSec)).takeLast(30)
-                    videoForwardStack = emptyList()
-                    activeVideoStartSec = if (nextItem.url.startsWith("file://")) {
-                        val lp = android.net.Uri.parse(nextItem.url).path ?: nextItem.url.removePrefix("file://")
-                        VideoDownloadManager.getOfflinePositionSec(lp)
-                    } else {
-                        WatchHistoryManager.getSavedPositionSec(nextItem.url)
-                    }
-                    activeVideo = nextItem
-                    isPlayerMinimized = false
-                }
-            )
-        }
-    }
+    // Плеер рендерится напрямую в главном Box без movableContentOf — состояние isPlayerMinimized всегда обновляется мгновенно
 
     // Плеер теперь рендерится в единой точке главного Box ниже — без пересоздания SurfaceView при сворачивании
 
@@ -1387,13 +1301,100 @@ private fun NothingTubeApp() {
             }
         }
         if (activeVideo != null) {
+            val currentVid = activeVideo!!
             val expandedNow = !isPlayerMinimized || isInPipMode
             val miniAlign = if (miniPlayerStyle == "docked") Alignment.BottomCenter else miniPlayerAlignment
+            val fallbackPool = if (isSearchOpen && searchItems.isNotEmpty()) searchItems else feedItems
             Box(
                 contentAlignment = if (expandedNow) Alignment.TopStart else miniAlign,
                 modifier = Modifier.fillMaxSize().zIndex(if (expandedNow) 95f else 55f)
             ) {
-                sharedPlayer(activeVideo!!)
+                NothingPlayerScreen(
+                    initialVideo = currentVid,
+                    initialStartSec = activeVideoStartSec,
+                    fallbackVideos = fallbackPool,
+                    isLoggedIn = isLoggedIn,
+                    isMinimized = isPlayerMinimized,
+                    isInPipMode = isInPipMode,
+                    onMinimize = { isPlayerMinimized = true },
+                    onExpand = { isPlayerMinimized = false },
+                    canGoPrevious = videoBackStack.isNotEmpty(),
+                    hasForwardHistory = videoForwardStack.isNotEmpty(),
+                    onPreviousVideo = { currentSec ->
+                        val prev = videoBackStack.lastOrNull()
+                        if (prev != null) {
+                            videoForwardStack = videoForwardStack + (currentVid to currentSec)
+                            videoBackStack = videoBackStack.dropLast(1)
+                            activeVideoStartSec = prev.second
+                            activeVideo = prev.first
+                            isPlayerMinimized = false
+                        }
+                    },
+                    onNextVideo = { currentSec, nextCandidate ->
+                        val fwd = videoForwardStack.lastOrNull()
+                        if (fwd != null) {
+                            videoBackStack = (videoBackStack + (currentVid to currentSec)).takeLast(30)
+                            videoForwardStack = videoForwardStack.dropLast(1)
+                            activeVideoStartSec = fwd.second
+                            activeVideo = fwd.first
+                            isPlayerMinimized = false
+                        } else if (nextCandidate != null) {
+                            videoBackStack = (videoBackStack + (currentVid to currentSec)).takeLast(30)
+                            activeVideoStartSec = WatchHistoryManager.getSavedPositionSec(nextCandidate.url)
+                            activeVideo = nextCandidate
+                            isPlayerMinimized = false
+                        }
+                    },
+                    activeNavTab = selectedTab,
+                    onSelectNavTab = { tab ->
+                        activeChannelUrl = null
+                        activeChannelName = null
+                        activeChannelAvatar = null
+                        activeChannelSourceVideo = null
+                        activeShortsItems = emptyList()
+                        selectedTab = tab
+                        if (miniPlayerEnabled && tab != "shorts") {
+                            isPlayerMinimized = true
+                        } else {
+                            activeVideo = null
+                            isPlayerMinimized = false
+                            activeVideoStartSec = 0f
+                            videoBackStack = emptyList()
+                            videoForwardStack = emptyList()
+                        }
+                    },
+                    onOpenLogin = { showLoginScreen = true },
+                    onOpenChannel = { chUrl, chName, chAvatar, srcVideoUrl ->
+                        activeChannelUrl = chUrl
+                        activeChannelName = chName
+                        activeChannelAvatar = chAvatar
+                        activeChannelSourceVideo = srcVideoUrl
+                        if (miniPlayerEnabled) {
+                            isPlayerMinimized = true
+                        } else {
+                            activeVideo = null
+                        }
+                    },
+                    onClose = {
+                        activeVideo = null
+                        isPlayerMinimized = false
+                        activeVideoStartSec = 0f
+                        videoBackStack = emptyList()
+                        videoForwardStack = emptyList()
+                    },
+                    onSelectVideo = { nextItem, currentSec ->
+                        videoBackStack = (videoBackStack + (currentVid to currentSec)).takeLast(30)
+                        videoForwardStack = emptyList()
+                        activeVideoStartSec = if (nextItem.url.startsWith("file://")) {
+                            val lp = android.net.Uri.parse(nextItem.url).path ?: nextItem.url.removePrefix("file://")
+                            VideoDownloadManager.getOfflinePositionSec(lp)
+                        } else {
+                            WatchHistoryManager.getSavedPositionSec(nextItem.url)
+                        }
+                        activeVideo = nextItem
+                        isPlayerMinimized = false
+                    }
+                )
             }
         }
 
@@ -1769,6 +1770,7 @@ private fun NothingTubeApp() {
                                     videoBackStack = emptyList()
                                     videoForwardStack = emptyList()
                                     activeVideo = item
+                                    isPlayerMinimized = false
                                 }
                             )
                         }
@@ -2186,6 +2188,7 @@ private fun NothingTubeApp() {
                                             videoBackStack = emptyList()
                                             videoForwardStack = emptyList()
                                             activeVideo = entry.video
+                                            isPlayerMinimized = false
                                         }
                                     )
                                 }
@@ -2237,6 +2240,7 @@ private fun NothingTubeApp() {
                                             videoBackStack = emptyList()
                                             videoForwardStack = emptyList()
                                             activeVideo = item
+                                            isPlayerMinimized = false
                                         }
                                     )
                                 }
@@ -2257,6 +2261,7 @@ private fun NothingTubeApp() {
                                             videoBackStack = emptyList()
                                             videoForwardStack = emptyList()
                                             activeVideo = item
+                                            isPlayerMinimized = false
                                         }
                                     )
                                 }
@@ -2786,6 +2791,7 @@ private fun NothingTubeApp() {
                                     videoBackStack = emptyList()
                                     videoForwardStack = emptyList()
                                     activeVideo = video
+                                    isPlayerMinimized = false
                                 }
                             }
                         )
