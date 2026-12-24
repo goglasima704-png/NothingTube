@@ -1701,7 +1701,8 @@ fun NothingPlayerScreen(
         if (exoEndedNonce > 0 && sleepMinutes != -1) {
             val nextFromQ = com.nothingtube.app.data.PlaybackQueueManager.popNext()
             if (nextFromQ != null) {
-                onSelectVideo(nextFromQ, curSec)
+                val endedSec = (exoPlayer.currentPosition.coerceAtLeast(0L) / 1000f)
+                onSelectVideo(nextFromQ, endedSec)
             }
         }
     }
