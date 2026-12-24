@@ -984,6 +984,7 @@ fun NothingPlayerScreen(
     var gestureFraction by remember(initialVideo.url) { mutableStateOf(0f) }
     var gestureIsBrightness by remember(initialVideo.url) { mutableStateOf(true) }
     val handleCollapse: () -> Unit = {
+        NothingHaptics.tick()
         if (appCfg.miniPlayerEnabled) {
             onMinimize()
         } else {
@@ -2315,6 +2316,7 @@ fun NothingPlayerScreen(
         }
     }
 
+    val playerOpenedAtMs = remember(initialVideo.url, expandSignal) { android.os.SystemClock.elapsedRealtime() }
     var screenEntered by remember(initialVideo.url) { mutableStateOf(false) }
     LaunchedEffect(initialVideo.url, expandSignal) {
         dismissDragPx = 0f
@@ -2773,7 +2775,11 @@ fun NothingPlayerScreen(
                         hudTouchNonce++
                         showWatchPartySheet = true
                     },
-                    onCollapse = handleCollapse,
+                    onCollapse = {
+                        controlsVisible = false
+                        dismissDragPx = 0f
+                        handleCollapse()
+                    },
                     title = resolvedTitle,
                     channel = resolvedChannel,
                     currentSec = curSec,
@@ -2885,7 +2891,8 @@ fun NothingPlayerScreen(
                         dismissDragPx = 0f
                         if (isFullscreen) {
                             exitFullscreen()
-                        } else {
+                        } else if (android.os.SystemClock.elapsedRealtime() - playerOpenedAtMs >= 800L) {
+                            controlsVisible = false
                             handleCollapse()
                         }
                     },
@@ -4270,6 +4277,7 @@ private fun NothingPlayerHud(
     val dismissThresholdPx = androidx.compose.ui.platform.LocalDensity.current.density * 120f
     val audioManager = remember(hudContext) { hudContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     val currentOnToggleHud by rememberUpdatedState(onToggleHud)
+    val currentOnCollapse by rememberUpdatedState(onCollapse)
     val currentOnSwipeProgress by rememberUpdatedState(onSwipeDownProgress)
     val currentOnSwipeDismiss by rememberUpdatedState(onSwipeDownDismiss)
     val currentOnSeekBy by rememberUpdatedState(onSeekBy)
@@ -4630,7 +4638,7 @@ private fun NothingPlayerHud(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
                 ) {
                     if (isFullscreen) {
                         Row(
@@ -4674,10 +4682,10 @@ private fun NothingPlayerHud(
                             HudCircleButton(
                                 icon = Icons.Rounded.KeyboardArrowDown,
                                 desc = "Свернуть",
-                                size = 32.dp,
-                                iconSize = 20.dp,
+                                size = 34.dp,
+                                iconSize = 21.dp,
                                 accentBorder = false,
-                                onClick = onCollapse
+                                onClick = { currentOnCollapse() }
                             )
                             Box(
                                 modifier = Modifier
@@ -5174,35 +5182,42 @@ private fun HudCircleButton(
     modifier: Modifier = Modifier
 ) {
     val btnInteraction = remember { MutableInteractionSource() }
+    val hitSize = if (size < 42.dp) 42.dp else size
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .size(size)
-            .alpha(if (enabled) 1f else 0.38f)
-            .pressScale(btnInteraction, 0.90f)
-            .clip(CircleShape)
-            .background(
-                Brush.verticalGradient(listOf(Color(0xCC181822), Color(0xB80A0A0F)))
-            )
-            .border(
-                1.dp,
-                if (accentBorder) Brush.verticalGradient(listOf(NothingColors.Red, NothingColors.Red.copy(alpha = 0.55f)))
-                else Brush.verticalGradient(listOf(Color(0x52FFFFFF), Color(0x20FFFFFF))),
-                CircleShape
-            )
+            .size(hitSize)
             .clickable(
                 interactionSource = btnInteraction,
-                indication = androidx.compose.foundation.LocalIndication.current,
+                indication = null,
                 enabled = enabled,
                 onClick = onClick
             )
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = desc,
-            tint = Color.White,
-            modifier = Modifier.size(iconSize)
-        )
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(size)
+                .alpha(if (enabled) 1f else 0.38f)
+                .pressScale(btnInteraction, 0.90f)
+                .clip(CircleShape)
+                .background(
+                    Brush.verticalGradient(listOf(Color(0xCC181822), Color(0xB80A0A0F)))
+                )
+                .border(
+                    1.dp,
+                    if (accentBorder) Brush.verticalGradient(listOf(NothingColors.Red, NothingColors.Red.copy(alpha = 0.55f)))
+                    else Brush.verticalGradient(listOf(Color(0x52FFFFFF), Color(0x20FFFFFF))),
+                    CircleShape
+                )
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = desc,
+                tint = Color.White,
+                modifier = Modifier.size(iconSize)
+            )
+        }
     }
 }
 

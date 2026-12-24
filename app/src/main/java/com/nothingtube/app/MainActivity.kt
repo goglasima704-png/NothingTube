@@ -1385,9 +1385,7 @@ private fun NothingTubeApp() {
                     isInPipMode = isInPipMode,
                     expandSignal = playerExpandNonce,
                     onMinimize = {
-                        if (SystemClock.elapsedRealtime() - lastVideoOpenElapsedMs >= 800L) {
-                            isPlayerMinimized = true
-                        }
+                        isPlayerMinimized = true
                     },
                     onExpand = {
                         lastVideoOpenElapsedMs = SystemClock.elapsedRealtime()
