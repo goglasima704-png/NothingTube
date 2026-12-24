@@ -11,8 +11,8 @@ android {
         applicationId = "com.nothingtube.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 120
-        versionName = "2.2.0-beta4"
+        versionCode = 121
+        versionName = "2.2.0-beta5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

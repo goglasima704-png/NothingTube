@@ -216,13 +216,19 @@ object VideoDownloadManager {
                 val vid = InnerTubeFallback.extractVideoId(item.video.url)
                 val details = YouTubeRepository.loadStreamDetails(item.video.url)
                 checkCancelled(prepId)
-                val chosen = if (item.targetHeight <= 1) {
-                    details.qualities.firstOrNull { it.height <= 1 } ?: details.qualities.lastOrNull()
+                val allQualities = if (details.qualities.none { it.height >= 480 }) {
+                    YouTubeRepository.loadDownloadQualities(item.video.url, forceRefresh = true).ifEmpty { details.qualities }
                 } else {
                     details.qualities
+                }
+                checkCancelled(prepId)
+                val chosen = if (item.targetHeight <= 1) {
+                    allQualities.firstOrNull { it.height <= 1 } ?: allQualities.lastOrNull()
+                } else {
+                    allQualities
                         .filter { it.height >= 144 }
                         .minByOrNull { kotlin.math.abs(it.height - item.targetHeight) }
-                        ?: details.qualities.firstOrNull()
+                        ?: allQualities.firstOrNull()
                 } ?: throw IllegalStateException("Поток не найден")
                 _tasks.value = _tasks.value.filterNot { it.id == prepId }
                 activeJobs.remove(prepId)

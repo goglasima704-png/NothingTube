@@ -111,6 +111,18 @@ object InnerTubeFallback {
             preferHls = true
         ),
         ClientProfile(
+            label = "VISIONOS",
+            name = "VISIONOS",
+            version = "1.02",
+            clientId = "101",
+            userAgent = SAFARI_UA,
+            deviceMake = "Apple",
+            deviceModel = "RealityDevice14,1",
+            osName = "visionOS",
+            osVersion = "2.0",
+            preferHls = true
+        ),
+        ClientProfile(
             label = "TV_AUTH",
             name = "TVHTML5",
             version = "7.20260218.19.00",
@@ -128,18 +140,6 @@ object InnerTubeFallback {
             referer = "https://www.youtube.com/tv",
             isEmbed = true,
             supportsWebAuth = true
-        ),
-        ClientProfile(
-            label = "VISIONOS",
-            name = "VISIONOS",
-            version = "1.02",
-            clientId = "101",
-            userAgent = SAFARI_UA,
-            deviceMake = "Apple",
-            deviceModel = "RealityDevice14,1",
-            osName = "visionOS",
-            osVersion = "2.0",
-            preferHls = true
         ),
         ClientProfile(
             label = "EMBED_AUTH",
@@ -532,18 +532,17 @@ object InnerTubeFallback {
         } else {
             rawProfiles
         }
-        val resultChannel = Channel<StreamDetails?>(activeProfiles.size)
+        val resultChannel = Channel<Pair<String, StreamDetails>?>(activeProfiles.size)
         val errors = Collections.synchronizedList(ArrayList<String>())
 
         val jobs = activeProfiles.mapIndexed { idx, profile ->
             launch(Dispatchers.IO) {
                 try {
-                    if (idx > 1 && !preferred.isNullOrBlank()) {
-                        delay(15L)
+                    if (idx > 2 && !preferred.isNullOrBlank()) {
+                        delay(20L)
                     }
                     val res = fetchSingleProfile(videoUrl, videoId, profile)
-                    lastWorkingProfileLabel = profile.label
-                    resultChannel.trySend(res)
+                    resultChannel.trySend(profile.label to res)
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (t: Throwable) {
@@ -555,17 +554,33 @@ object InnerTubeFallback {
             }
         }
 
+        var bestSdFallback: StreamDetails? = null
         try {
             for (i in 0 until activeProfiles.size) {
-                val candidate = resultChannel.receive()
-                if (candidate != null) {
-                    jobs.forEach { it.cancel() }
-                    return@coroutineScope candidate
+                val pair = resultChannel.receive()
+                if (pair != null) {
+                    val (label, candidate) = pair
+                    val hasHd = candidate.qualities.any { it.height >= 480 }
+                    if (hasHd) {
+                        lastWorkingProfileLabel = label
+                        jobs.forEach { it.cancel() }
+                        return@coroutineScope candidate
+                    } else {
+                        val curMax = candidate.qualities.maxOfOrNull { it.height } ?: 0
+                        NetworkClient.log("$label: только SD (${curMax}p) — жду HD-профили")
+                        val prevMax = bestSdFallback?.qualities?.maxOfOrNull { it.height } ?: 0
+                        if (bestSdFallback == null || curMax > prevMax || candidate.qualities.size > bestSdFallback.qualities.size) {
+                            bestSdFallback = candidate
+                        }
+                    }
                 }
             }
         } finally {
             jobs.forEach { it.cancel() }
             resultChannel.close()
+        }
+        if (bestSdFallback != null) {
+            return@coroutineScope bestSdFallback
         }
 
         throw IllegalStateException(errors.firstOrNull() ?: "YouTube отклонил прямые потоки")
@@ -686,7 +701,7 @@ object InnerTubeFallback {
             }
         }
 
-        if (!profile.preferHls || qualityMap.isEmpty()) {
+        run {
             val adaptive = streamingData?.optJSONArray("adaptiveFormats") ?: JSONArray()
             val progressive = streamingData?.optJSONArray("formats") ?: JSONArray()
 

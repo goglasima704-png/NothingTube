@@ -245,8 +245,8 @@ internal fun VideoCardQuickActionDialog(
                             note = null
                             scope.launch {
                                 try {
-                                    val details = YouTubeRepository.loadStreamDetails(video.url)
-                                    qualityChoices = details.qualities.take(6)
+                                    val qs = YouTubeRepository.loadDownloadQualities(video.url)
+                                    qualityChoices = qs.take(7)
                                     if (qualityChoices.isEmpty()) {
                                         isErr = true
                                         note = "Прямые потоки не найдены — открой видео"

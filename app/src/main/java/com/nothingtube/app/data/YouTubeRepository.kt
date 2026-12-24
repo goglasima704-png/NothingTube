@@ -464,7 +464,7 @@ object YouTubeRepository {
                 val fast = withTimeoutOrNull(3_200L) {
                     InnerTubeFallback.fetchStreamDetailsFast(videoUrl)
                 }
-                if (fast != null && (!fast.hlsUrl.isNullOrBlank() || fast.qualities.any { it.height >= 360 })) {
+                if (fast != null && fast.qualities.any { it.height >= 480 }) {
                     synchronized(streamCache) { streamCache.put(videoUrl, Pair(System.currentTimeMillis(), fast)) }
                     resolved = fast
                     val warmUrl = fast.qualities.firstOrNull { !it.isHls && it.height in 360..1080 }?.videoUrl
@@ -518,16 +518,17 @@ object YouTubeRepository {
         var stage1Err: String? = null
         var stage1Result: StreamDetails? = null
 
+        val stage1TimeoutMs = if (forceRefresh) 6_000L else 3_800L
         try {
-            val fast = withTimeoutOrNull(3_000L) {
+            val fast = withTimeoutOrNull(stage1TimeoutMs) {
                 InnerTubeFallback.fetchStreamDetailsFast(videoUrl)
             }
             if (fast == null) {
-                stage1Err = "Таймаут прямого этапа (3.0с)"
-                NetworkClient.log("Этап 1 ($vid): таймаут 3.0с")
+                stage1Err = "Таймаут прямого этапа"
+                NetworkClient.log("Этап 1 ($vid): таймаут ${stage1TimeoutMs}мс")
             } else {
                 stage1Result = fast
-                if (!fast.hlsUrl.isNullOrBlank() || fast.qualities.any { it.height >= 480 }) {
+                if (fast.qualities.any { it.height >= 480 }) {
                     lastDirectFailureAt = 0L
                     consecutiveDirectFailures = 0
                     lastStreamSource = "InnerTube (${InnerTubeFallback.lastWorkingProfileLabel ?: "Direct"})"
@@ -545,8 +546,9 @@ object YouTubeRepository {
         }
 
         val stage2Start = System.currentTimeMillis()
+        val stage2TimeoutMs = if (forceRefresh) 8_500L else 4_200L
         val stage2 = try {
-            withTimeoutOrNull(2_800L) {
+            withTimeoutOrNull(stage2TimeoutMs) {
                 raceBackupProviders(videoUrl)
             }.also {
                 if (it == null) {
@@ -582,14 +584,82 @@ object YouTubeRepository {
         throw IllegalStateException("$msg (попробуй сменить сервер VPN или нажми Повторить)")
     }
 
+    suspend fun loadDownloadQualities(videoUrl: String, forceRefresh: Boolean = false): List<VideoQualityOption> {
+        if (!forceRefresh) {
+            val cached = getCachedStream(videoUrl)
+            if (cached != null && cached.qualities.any { it.height >= 720 }) {
+                return cached.qualities
+            }
+        }
+        ensureInitialized()
+        val merged = coroutineScope {
+            val ch = Channel<StreamDetails?>(2)
+            val j1 = launch(Dispatchers.IO) {
+                val r = try {
+                    withTimeoutOrNull(6_500L) { InnerTubeFallback.fetchStreamDetailsFast(videoUrl) }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    null
+                }
+                ch.trySend(r)
+            }
+            val j2 = launch(Dispatchers.IO) {
+                val r = try {
+                    withTimeoutOrNull(9_000L) { raceBackupProviders(videoUrl) }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    null
+                }
+                ch.trySend(r)
+            }
+            var acc: StreamDetails? = null
+            try {
+                for (i in 0 until 2) {
+                    val item = ch.receive()
+                    if (item != null) {
+                        acc = mergeDetails(item, acc)
+                        if (acc != null && acc.qualities.any { it.height >= 720 }) {
+                            j1.cancel()
+                            j2.cancel()
+                            return@coroutineScope acc
+                        }
+                    }
+                }
+            } finally {
+                j1.cancel()
+                j2.cancel()
+                ch.close()
+            }
+            acc
+        }
+        if (merged != null && merged.qualities.isNotEmpty()) {
+            val combined = mergeDetails(merged, getCachedStream(videoUrl)) ?: merged
+            if (combined.qualities.any { it.height >= 480 }) {
+                synchronized(streamCache) { streamCache.put(videoUrl, Pair(System.currentTimeMillis(), combined)) }
+            }
+            return combined.qualities
+        }
+        return getCachedStream(videoUrl)?.qualities.orEmpty()
+    }
+
     private fun mergeDetails(primary: StreamDetails?, secondary: StreamDetails?): StreamDetails? {
         if (primary == null) return secondary
         if (secondary == null) return primary
         val map = LinkedHashMap<Int, VideoQualityOption>()
-        for (q in primary.qualities) { map[q.height] = q }
-        for (q in secondary.qualities) {
-            if (!map.containsKey(q.height)) map[q.height] = q
+        fun putBest(q: VideoQualityOption) {
+            val prev = map[q.height]
+            if (prev == null) {
+                map[q.height] = q
+            } else if (prev.isHls && !q.isHls) {
+                map[q.height] = q
+            } else if (!prev.isMp4 && q.isMp4 && prev.isHls == q.isHls) {
+                map[q.height] = q
+            }
         }
+        for (q in primary.qualities) { putBest(q) }
+        for (q in secondary.qualities) { putBest(q) }
         return primary.copy(
             title = primary.title.ifBlank { secondary.title },
             channel = primary.channel.ifBlank { secondary.channel },

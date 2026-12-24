@@ -1054,6 +1054,9 @@ fun NothingPlayerScreen(
     var sniffedUa by remember(initialVideo.url) { mutableStateOf(NetworkClient.USER_AGENT) }
 
     var showDownloadDialog by remember(initialVideo.url) { mutableStateOf(false) }
+    var extraDownloadQualities by remember(initialVideo.url) { mutableStateOf<List<VideoQualityOption>>(emptyList()) }
+    var downloadQualitiesLoading by remember(initialVideo.url) { mutableStateOf(false) }
+    var downloadFetchNonce by remember(initialVideo.url) { mutableStateOf(0) }
     var showCommentsSheet by remember(initialVideo.url) { mutableStateOf(false) }
     var showWatchPartySheet by remember(initialVideo.url) { mutableStateOf(false) }
     var isRoadMode by remember(initialVideo.url) { mutableStateOf(false) }
@@ -1639,24 +1642,28 @@ fun NothingPlayerScreen(
 
     val downloadChoices: List<VideoQualityOption> = remember(
         directDetails,
+        extraDownloadQualities,
         webExtractedQualities,
         sniffedVideoUrl,
         sniffedAudioUrl,
         sniffedUa
     ) {
-        val list = ArrayList<VideoQualityOption>()
-        val seenHeights = HashSet<Int>()
-        val d = directDetails
-        if (d != null) {
-            for (q in d.qualities) {
-                if (seenHeights.add(q.height)) list.add(q)
+        val map = LinkedHashMap<Int, VideoQualityOption>()
+        fun addBest(q: VideoQualityOption) {
+            val prev = map[q.height]
+            if (prev == null) {
+                map[q.height] = q
+            } else if (prev.isHls && !q.isHls) {
+                map[q.height] = q
+            } else if (!prev.isMp4 && q.isMp4 && prev.isHls == q.isHls) {
+                map[q.height] = q
             }
         }
-        for (wq in webExtractedQualities) {
-            if (seenHeights.add(wq.height)) list.add(wq)
-        }
-        if (list.isEmpty() && !sniffedVideoUrl.isNullOrBlank()) {
-            list.add(
+        directDetails?.qualities?.forEach { addBest(it) }
+        extraDownloadQualities.forEach { addBest(it) }
+        webExtractedQualities.forEach { addBest(it) }
+        if (map.isEmpty() && !sniffedVideoUrl.isNullOrBlank()) {
+            addBest(
                 VideoQualityOption(
                     label = formatQualityLabel(webState.currentQuality),
                     height = 720,
@@ -1668,7 +1675,25 @@ fun NothingPlayerScreen(
                 )
             )
         }
-        list.sortedByDescending { it.height }
+        map.values.sortedByDescending { it.height }
+    }
+    LaunchedEffect(showDownloadDialog, initialVideo.url, downloadFetchNonce) {
+        if (!showDownloadDialog || isLocalFile) return@LaunchedEffect
+        val hasHdNow = (directDetails?.qualities.orEmpty() + extraDownloadQualities + webExtractedQualities)
+            .any { it.height >= 720 }
+        if (hasHdNow && downloadFetchNonce == 0) return@LaunchedEffect
+        downloadQualitiesLoading = true
+        try {
+            val found = YouTubeRepository.loadDownloadQualities(initialVideo.url, forceRefresh = downloadFetchNonce > 0)
+            if (found.isNotEmpty()) {
+                extraDownloadQualities = found
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+        } finally {
+            downloadQualitiesLoading = false
+        }
     }
 
     val offlinePlaylist = remember(isLocalFile, savedOfflineFiles, initialVideo.url) {
@@ -3444,11 +3469,6 @@ fun NothingPlayerScreen(
                                     )
                                 }
                             }
-                            if (!directLoading && downloadChoices.none { it.height >= 720 }) {
-                                directError = null
-                                directLoading = true
-                                streamReloadNonce++
-                            }
                             showDownloadDialog = true
                         },
                         onReloadStream = {
@@ -3477,15 +3497,14 @@ fun NothingPlayerScreen(
         ) {
             DownloadQualityOverlay(
                 choices = downloadChoices,
-                isLoading = directLoading,
-                errorText = if (directLoading) null else directError,
+                isLoading = directLoading || downloadQualitiesLoading,
+                errorText = if (directLoading || downloadQualitiesLoading) null else directError,
                 videoId = videoId,
                 videoTitle = resolvedTitle,
                 alreadyDownloaded = hasOfflineCopy,
                 onRetry = {
                     directError = null
-                    directLoading = true
-                    streamReloadNonce++
+                    downloadFetchNonce++
                 },
                 onDismiss = { showDownloadDialog = false },
                 onSelect = { opt, wantRuDub ->
@@ -3632,11 +3651,6 @@ fun NothingPlayerScreen(
                 },
                 onOpenDownload = {
                     showSettingsSheet = false
-                    if (!directLoading && downloadChoices.none { it.height >= 720 }) {
-                        directError = null
-                        directLoading = true
-                        streamReloadNonce++
-                    }
                     showDownloadDialog = true
                 },
                 onReloadStream = {
@@ -3803,11 +3817,6 @@ fun NothingPlayerScreen(
                                 1001
                             )
                         }
-                    }
-                    if (!directLoading && downloadChoices.none { it.height >= 720 }) {
-                        directError = null
-                        directLoading = true
-                        streamReloadNonce++
                     }
                     showDownloadDialog = true
                 },
@@ -4409,6 +4418,13 @@ private fun DownloadQualityOverlay(
                                 fontSize = 10.sp
                             )
                         }
+                    } else if (choices.none { it.height >= 480 }) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        NothingPillTag(
+                            text = "НАЙТИ 720P / 1080P",
+                            accent = true,
+                            onClick = onRetry
+                        )
                     }
                 }
             }
