@@ -1017,9 +1017,15 @@ fun NothingPlayerScreen(
 
     val initialNetPrefHeight = AppSettings.getPreferredQualityHeight(context)
     var hlsTargetHeight by remember(initialVideo.url) { mutableStateOf(initialNetPrefHeight) }
+    var isAutoQualityMode by remember(initialVideo.url) { mutableStateOf(initialNetPrefHeight == 0) }
+    var pendingDirectQuality by remember(initialVideo.url) { mutableStateOf<VideoQualityOption?>(null) }
+    var seamlessSwitchInProgress by remember(initialVideo.url) { mutableStateOf(false) }
+    var qualitySwitchToast by remember(initialVideo.url) { mutableStateOf<String?>(null) }
+    var recentBufferingStalls by remember(initialVideo.url) { mutableStateOf(0) }
+    var lastAutoSwitchAtMs by remember(initialVideo.url) { mutableStateOf(0L) }
     var selectedDirectQuality by remember(initialVideo.url) {
         val vids = cached?.qualities?.filter { it.height >= 144 }.orEmpty()
-        val targetH = if (initialNetPrefHeight > 0) initialNetPrefHeight else 720
+        val targetH = if (initialNetPrefHeight > 0) initialNetPrefHeight else if (AppSettings.isWifiConnected(context)) 1080 else 720
         mutableStateOf(vids.firstOrNull { it.height <= targetH } ?: vids.lastOrNull() ?: vids.firstOrNull())
     }
     var selectedDirectSubtitle by remember(initialVideo.url) { mutableStateOf<SubtitleOption?>(null) }
@@ -1088,6 +1094,9 @@ fun NothingPlayerScreen(
     var exoLiveHeight by remember(initialVideo.url) { mutableStateOf(0) }
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
 
+    val bandwidthMeter = remember {
+        androidx.media3.exoplayer.upstream.DefaultBandwidthMeter.Builder(context).build()
+    }
     val exoPlayer = remember {
         val audioAttrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -1100,6 +1109,7 @@ fun NothingPlayerScreen(
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
         ExoPlayer.Builder(context)
+            .setBandwidthMeter(bandwidthMeter)
             .setLoadControl(fastLoadControl)
             .setAudioAttributes(audioAttrs, true)
             .setHandleAudioBecomingNoisy(true)
@@ -1210,6 +1220,10 @@ fun NothingPlayerScreen(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY || playbackState == Player.STATE_ENDED) {
                     exoReady = true
+                    seamlessSwitchInProgress = false
+                }
+                if (playbackState == Player.STATE_BUFFERING && exoFirstFrame && !seamlessSwitchInProgress) {
+                    recentBufferingStalls++
                 }
                 if (playbackState == Player.STATE_ENDED) {
                     exoEndedNonce++
@@ -1220,6 +1234,7 @@ fun NothingPlayerScreen(
             override fun onRenderedFirstFrame() {
                 exoFirstFrame = true
                 exoReady = true
+                seamlessSwitchInProgress = false
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -1300,6 +1315,7 @@ fun NothingPlayerScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            SeamlessQualityCache.clear()
             MainActivity.isVideoPlayingForPip = false
             BackgroundAudioService.stop(context)
             exitFullscreen()
@@ -1358,8 +1374,8 @@ fun NothingPlayerScreen(
         }
     }
 
-    val isBufferingNow = if (usingExo) exoBuffering else webState.isBuffering
-    val currentlyPlaying = if (usingExo) (exoIsPlaying && !exoBuffering) else (webState.isPlaying && !webState.isBuffering)
+    val isBufferingNow = if (usingExo) (exoBuffering && !seamlessSwitchInProgress) else webState.isBuffering
+    val currentlyPlaying = if (usingExo) ((exoIsPlaying && !exoBuffering) || (seamlessSwitchInProgress && exoPlayer.playWhenReady)) else (webState.isPlaying && !webState.isBuffering)
     LaunchedEffect(controlsVisible, currentlyPlaying, hudTouchNonce, showSettingsSheet) {
         if (controlsVisible && currentlyPlaying && !showSettingsSheet) {
             delay(3800L)
@@ -1421,7 +1437,7 @@ fun NothingPlayerScreen(
             val vidsAll = loaded.qualities.filter { it.height >= 144 }
             val vids = if (forceSkipHls) vidsAll.filter { !it.isHls } else vidsAll
             val prefH = AppSettings.getPreferredQualityHeight(context)
-            val targetH = if (prefH > 0) prefH else 720
+            val targetH = if (prefH > 0) prefH else if (AppSettings.isWifiConnected(context)) 1080 else 720
             selectedDirectQuality = vids.firstOrNull { it.height <= targetH } ?: vids.lastOrNull() ?: vids.firstOrNull()
             val canPlayHls = !forceSkipHls && !loaded.hlsUrl.isNullOrBlank()
             if (!canPlayHls && vids.isEmpty() && !videoId.isNullOrBlank()) {
@@ -1445,12 +1461,91 @@ fun NothingPlayerScreen(
         }
     }
 
+    LaunchedEffect(qualitySwitchToast) {
+        if (qualitySwitchToast != null) {
+            delay(2_200L)
+            qualitySwitchToast = null
+        }
+    }
+    LaunchedEffect(pendingDirectQuality, initialVideo.url) {
+        val target = pendingDirectQuality ?: return@LaunchedEffect
+        if (playFromLocal || useWebFallback || useMasterHls) {
+            pendingDirectQuality = null
+            return@LaunchedEffect
+        }
+        if (selectedDirectQuality?.videoUrl == target.videoUrl) {
+            pendingDirectQuality = null
+            return@LaunchedEffect
+        }
+        if (!isAutoQualityMode) {
+            qualitySwitchToast = "Подгрузка ${target.label}..."
+        }
+        val preloadPosMs = (exoPlayer.currentPosition - 400L).coerceAtLeast(0L)
+        val ok = preloadQualityForSeamlessSwap(
+            context = context,
+            quality = target,
+            positionMs = preloadPosMs,
+            createUpstream = { ua ->
+                val hf = OkHttpDataSource.Factory(NetworkClient.streamingHttpClient).setUserAgent(ua)
+                YouTubeChunkedDataSource(hf.createDataSource())
+            }
+        )
+        if (pendingDirectQuality == target) {
+            seamlessSwitchInProgress = true
+            selectedDirectQuality = target
+            pendingDirectQuality = null
+            qualitySwitchToast = when {
+                isAutoQualityMode -> "Авто: ${target.label}"
+                ok -> "Качество: ${target.label}"
+                else -> "Переключено на ${target.label}"
+            }
+            delay(800L)
+            seamlessSwitchInProgress = false
+            delay(8_000L)
+            SeamlessQualityCache.clearForOtherUrls(target.videoUrl, target.audioUrl)
+        }
+    }
+    LaunchedEffect(isAutoQualityMode, usingExo, useMasterHls, playFromLocal, initialVideo.url, directDetails) {
+        if (!isAutoQualityMode || !usingExo || useMasterHls || playFromLocal) return@LaunchedEffect
+        val pool = directDetails?.qualities?.filter { it.height >= 144 && !it.isHls }.orEmpty()
+        if (pool.size <= 1) return@LaunchedEffect
+        delay(5_000L)
+        while (true) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            val playing = exoPlayer.isPlaying && !exoBuffering && !seamlessSwitchInProgress && pendingDirectQuality == null
+            val cooldownOk = (now - lastAutoSwitchAtMs) >= 18_000L
+            val stallForced = recentBufferingStalls >= 2 && (now - lastAutoSwitchAtMs) >= 7_000L
+            if ((playing && cooldownOk) || (stallForced && pendingDirectQuality == null)) {
+                val isWifi = AppSettings.isWifiConnected(context)
+                val bps = bandwidthMeter.bitrateEstimate
+                val cur = selectedDirectQuality
+                val target = pickAutoTargetQuality(
+                    qualities = pool,
+                    bitrateBps = bps,
+                    isWifi = isWifi,
+                    currentQuality = cur,
+                    recentStalls = recentBufferingStalls
+                )
+                if (target != null && cur != null && target.height != cur.height) {
+                    val steppingUp = target.height > cur.height
+                    if (!steppingUp || recentBufferingStalls == 0) {
+                        lastAutoSwitchAtMs = now
+                        recentBufferingStalls = 0
+                        pendingDirectQuality = target
+                    }
+                } else if (recentBufferingStalls > 0 && playing) {
+                    recentBufferingStalls = 0
+                }
+            }
+            delay(6_000L)
+        }
+    }
     LaunchedEffect(useMasterHls, hlsTargetHeight) {
         if (!useMasterHls) return@LaunchedEffect
         val builder = exoPlayer.trackSelectionParameters.buildUpon()
             .setPreferredAudioLanguage("ru")
         if (hlsTargetHeight <= 0) {
-            builder.setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+            builder.clearVideoSizeConstraints()
             builder.setForceHighestSupportedBitrate(false)
         } else {
             builder.setMaxVideoSize(Int.MAX_VALUE, hlsTargetHeight)
@@ -1489,10 +1584,11 @@ fun NothingPlayerScreen(
         }
         val httpFactory = OkHttpDataSource.Factory(NetworkClient.streamingHttpClient)
             .setUserAgent(ua)
+            .setTransferListener(bandwidthMeter)
         val dataSourceFactory: DataSource.Factory = if (!hlsMaster.isNullOrBlank()) {
             httpFactory
         } else {
-            DataSource.Factory { YouTubeChunkedDataSource(httpFactory.createDataSource()) }
+            DataSource.Factory { CachedMediaDataSource(YouTubeChunkedDataSource(httpFactory.createDataSource()), recordToCache = false) }
         }
 
         if (!hlsMaster.isNullOrBlank()) {
@@ -1780,6 +1876,7 @@ fun NothingPlayerScreen(
     )
 
     LaunchedEffect(initialVideo.url) {
+        SeamlessQualityCache.clear()
         com.nothingtube.app.ui.components.FeedPreviewPlayerManager.stop()
         com.nothingtube.app.data.UsageStatsManager.recordVideoOpened(initialVideo.url)
         var lastTickSec = latestCurSec
@@ -1986,7 +2083,7 @@ fun NothingPlayerScreen(
             webController.setPreferredQualityHeight(prefH)
             webController.setAiEnhance(appCfg.aiEnhanceMode, appCfg.aiEnhanceStrength)
         }
-        if (usingExo) {
+        if (usingExo && !useMasterHls) {
             try {
                 val builder = exoPlayer.trackSelectionParameters
                     .buildUpon()
@@ -2425,7 +2522,7 @@ fun NothingPlayerScreen(
                     SettingsQualityEntry(it.toString(), if (it >= 2160) "4K" else "${it}P")
                 }
             }
-            usingExo -> nativeVideoQualities.map { SettingsQualityEntry(it.label, it.label) }
+            usingExo -> listOf(SettingsQualityEntry("auto", "Авто")) + nativeVideoQualities.map { SettingsQualityEntry(it.label, it.label) }
             else -> {
                 val base = webState.availableQualities.filter { it != "auto" && it != "unknown" }
                 val codes = if (base.isEmpty()) listOf("auto", "hd1080", "hd720", "large", "medium") else listOf("auto") + base
@@ -2436,7 +2533,7 @@ fun NothingPlayerScreen(
 
     val currentQualitySelectedId = when {
         useMasterHls -> hlsTargetHeight.toString()
-        usingExo -> selectedDirectQuality?.label ?: ""
+        usingExo -> if (isAutoQualityMode) "auto" else (pendingDirectQuality?.label ?: selectedDirectQuality?.label ?: "")
         else -> selectedWebQuality
     }
 
@@ -2451,9 +2548,16 @@ fun NothingPlayerScreen(
 
     val topQualityBadge = when {
         playFromLocal -> "ОФЛАЙН"
-        usingExo && exoLiveHeight > 0 -> formatHeightLabel(exoLiveHeight).ifBlank { "HD" }
-        usingExo && !useMasterHls -> selectedDirectQuality?.label ?: "HD"
-        realWebQualityLabel.isNotBlank() -> realWebQualityLabel
+        pendingDirectQuality != null -> "${pendingDirectQuality!!.label}…"
+        usingExo && exoLiveHeight > 0 -> {
+            val hLbl = formatHeightLabel(exoLiveHeight).ifBlank { "HD" }
+            if (isAutoQualityMode || (useMasterHls && hlsTargetHeight == 0)) "АВТО • $hLbl" else hLbl
+        }
+        usingExo && !useMasterHls -> {
+            val lbl = selectedDirectQuality?.label ?: "HD"
+            if (isAutoQualityMode) "АВТО • $lbl" else lbl
+        }
+        realWebQualityLabel.isNotBlank() -> if (selectedWebQuality == "auto") "АВТО • $realWebQualityLabel" else realWebQualityLabel
         else -> "HD"
     }
 
@@ -2463,7 +2567,14 @@ fun NothingPlayerScreen(
             val live = if (exoLiveHeight > 0) " (${formatHeightLabel(exoLiveHeight)})" else ""
             if (hlsTargetHeight == 0) "Авто$live" else formatHeightLabel(hlsTargetHeight).ifBlank { "HD" }
         }
-        usingExo -> if (exoLiveHeight > 0) formatHeightLabel(exoLiveHeight) else (selectedDirectQuality?.label ?: "HD")
+        usingExo -> {
+            val live = if (exoLiveHeight > 0) formatHeightLabel(exoLiveHeight) else (selectedDirectQuality?.label ?: "HD")
+            when {
+                pendingDirectQuality != null -> "Подгрузка ${pendingDirectQuality!!.label}…"
+                isAutoQualityMode -> "Авто ($live)"
+                else -> live
+            }
+        }
         else -> {
             val liveSuffix = if (realWebQualityLabel.isNotBlank()) " ($realWebQualityLabel)" else ""
             if (selectedWebQuality == "auto") {
@@ -3130,7 +3241,25 @@ fun NothingPlayerScreen(
                             .align(Alignment.TopEnd)
                             .padding(end = 12.dp, top = if (controlsVisible) 50.dp else 12.dp)
                     )
-                    if (sleepMinutes != 0 && !isSpeedBoost && gestureLabel == null) {
+                    if (qualitySwitchToast != null && !isSpeedBoost && gestureLabel == null) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = if (controlsVisible) 50.dp else 12.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xDC0A0A10))
+                                .border(0.9.dp, Color(0x55FFFFFF), CircleShape)
+                                .padding(horizontal = 11.dp, vertical = 4.5.dp)
+                        ) {
+                            Text(
+                                text = qualitySwitchToast ?: "",
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 10.5.sp
+                            )
+                        }
+                    }
+                    if (sleepMinutes != 0 && qualitySwitchToast == null && !isSpeedBoost && gestureLabel == null) {
                         val badgeTxt = if (sleepMinutes == -1) {
                             "Сон: конец видео"
                         } else {
@@ -3567,8 +3696,42 @@ fun NothingPlayerScreen(
                 selectedQualityId = currentQualitySelectedId,
                 onSelectQuality = { id ->
                     when {
-                        useMasterHls -> hlsTargetHeight = id.toIntOrNull() ?: 0
-                        usingExo -> selectedDirectQuality = nativeVideoQualities.firstOrNull { it.label == id }
+                        useMasterHls -> {
+                            val h = if (id == "auto") 0 else (id.toIntOrNull() ?: 0)
+                            hlsTargetHeight = h
+                            isAutoQualityMode = (h == 0)
+                            qualitySwitchToast = if (h == 0) "Режим Авто включён" else "Применяю ${formatHeightLabel(h)}..."
+                        }
+                        usingExo -> {
+                            if (id == "auto") {
+                                isAutoQualityMode = true
+                                recentBufferingStalls = 0
+                                lastAutoSwitchAtMs = android.os.SystemClock.elapsedRealtime()
+                                val pool = nativeVideoQualities.filter { !it.isHls }.ifEmpty { nativeVideoQualities }
+                                val autoTarget = pickAutoTargetQuality(
+                                    qualities = pool,
+                                    bitrateBps = bandwidthMeter.bitrateEstimate,
+                                    isWifi = AppSettings.isWifiConnected(context),
+                                    currentQuality = selectedDirectQuality,
+                                    recentStalls = 0
+                                )
+                                if (autoTarget != null && autoTarget.videoUrl != selectedDirectQuality?.videoUrl) {
+                                    pendingDirectQuality = autoTarget
+                                    qualitySwitchToast = "Авто: подгрузка ${autoTarget.label}..."
+                                } else {
+                                    pendingDirectQuality = null
+                                    qualitySwitchToast = "Режим Авто включён"
+                                }
+                            } else {
+                                isAutoQualityMode = false
+                                val picked = nativeVideoQualities.firstOrNull { it.label == id }
+                                if (picked != null && picked.videoUrl != selectedDirectQuality?.videoUrl) {
+                                    pendingDirectQuality = picked
+                                } else {
+                                    pendingDirectQuality = null
+                                }
+                            }
+                        }
                         else -> {
                             selectedWebQuality = id
                             webController.setQuality(id)
