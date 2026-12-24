@@ -8,12 +8,21 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -75,17 +84,30 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
         NothingDpiProxy.refreshNetworkState()
     }
 
+    val dpiMaxH = (LocalConfiguration.current.screenHeightDp * 0.84f).coerceIn(360f, 760f).dp
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0x88000000))
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+        ) {
         Surface(
             shape = RoundedCornerShape(24.dp),
             color = NothingColors.Surface,
             border = BorderStroke(1.dp, NothingColors.Border),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 20.dp)
+                .heightIn(max = dpiMaxH)
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
                 .staggeredEntrance(true, 0, 28f, 360)
         ) {
             Column(
@@ -348,6 +370,16 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                 }
             }
         }
+        }
+    }
+}
+
+private fun readableDevAccent(accent: Color, isLight: Boolean): Color {
+    val lum = accent.luminance()
+    return when {
+        !isLight && lum < 0.22f -> lerp(accent, Color.White, 0.62f)
+        isLight && lum > 0.78f -> lerp(accent, Color(0xFF1A1A22), 0.55f)
+        else -> accent
     }
 }
 
@@ -1129,23 +1161,37 @@ fun DevConsoleDialog(
         }
     }
 
+    val devMaxH = (LocalConfiguration.current.screenHeightDp * 0.82f).coerceIn(380f, 760f).dp
+    val devAccent = readableDevAccent(NothingColors.Red, NothingColors.isLightTheme)
+    val devBtnText = if (NothingColors.Red.luminance() > 0.62f) Color.Black else Color.White
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0x88000000))
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 14.dp, vertical = 12.dp)
+        ) {
         Surface(
             shape = RoundedCornerShape(24.dp),
             color = NothingColors.Surface,
-            border = BorderStroke(1.dp, if (unlocked) NothingColors.Red.copy(alpha = 0.7f) else NothingColors.Border),
+            border = BorderStroke(1.dp, if (unlocked) devAccent.copy(alpha = 0.65f) else NothingColors.Border),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 18.dp)
+                .heightIn(max = devMaxH)
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
                 .staggeredEntrance(true, 0, 24f, 300)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
                     .padding(16.dp)
             ) {
                 Row(
@@ -1318,6 +1364,12 @@ fun DevConsoleDialog(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
+                    Column(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                    ) {
                     when (activeTab) {
                         "sys" -> {
                             val rt = remember(memTick) { Runtime.getRuntime() }
@@ -2117,7 +2169,7 @@ fun DevConsoleDialog(
                                     filteredLogs.take(45).forEach { l ->
                                         Text(
                                             text = l,
-                                            color = if (l.contains("ERR", true) || l.contains("ОШИБКА", true) || l.contains("сбой", true)) NothingColors.Red else NothingColors.TextSecondary,
+                                            color = if (l.contains("ERR", true) || l.contains("ОШИБКА", true) || l.contains("сбой", true)) devAccent else NothingColors.TextSecondary,
                                             fontFamily = FontFamily.Monospace,
                                             fontSize = 9.sp,
                                             lineHeight = 13.sp
@@ -2126,6 +2178,7 @@ fun DevConsoleDialog(
                                 }
                             }
                         }
+                    }
                     }
 
                     if (statusNote != null) {
@@ -2173,7 +2226,7 @@ fun DevConsoleDialog(
                         ) {
                             Text(
                                 text = "ЗАКРЫТЬ",
-                                color = Color.White,
+                                color = devBtnText,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.sp,
@@ -2183,6 +2236,7 @@ fun DevConsoleDialog(
                     }
                 }
             }
+        }
         }
     }
     if (showBugTracker) {
@@ -2241,9 +2295,10 @@ private fun DevAudienceTab(
             horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier.fillMaxWidth()
         ) {
+            val audAccent = readableDevAccent(NothingColors.Red, NothingColors.isLightTheme)
             Text(
                 text = "АУДИТОРИЯ // GITHUB RELEASES",
-                color = NothingColors.Red,
+                color = audAccent,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
                 fontSize = 10.sp,
@@ -2316,7 +2371,7 @@ private fun DevAudienceTab(
                         Text("НА ПОСЛЕДНЕЙ", color = NothingColors.TextMuted, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 8.sp)
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(stats.latestDownloads.toString(), color = NothingColors.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                        Text(stats.latestTag.ifBlank { "—" }, color = NothingColors.Red, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                        Text(stats.latestTag.ifBlank { "—" }, color = readableDevAccent(NothingColors.Red, NothingColors.isLightTheme), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
                     }
                 }
 

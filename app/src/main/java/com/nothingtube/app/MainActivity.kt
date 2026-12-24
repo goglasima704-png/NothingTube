@@ -1648,6 +1648,12 @@ private fun NothingTubeApp() {
         if (!hasCompletedOnboarding) {
             Box(modifier = Modifier.fillMaxSize().zIndex(195f)) {
                 com.nothingtube.app.ui.components.OnboardingWizardScreen(
+                    onOpenLogin = {
+                        AppSettings.setOnboardingCompleted(true)
+                        showLaunchSplash = false
+                        splashContentRevealed = true
+                        showLoginScreen = true
+                    },
                     onFinish = {
                         showLaunchSplash = false
                         splashContentRevealed = true

@@ -1504,7 +1504,7 @@ private fun ShortDescriptionSheet(
             .statusBarsPadding()
             .navigationBarsPadding()
             .displayCutoutPadding()
-            .padding(top = 64.dp, start = 8.dp, end = 8.dp, bottom = 8.dp)
+            .padding(top = 56.dp, start = 10.dp, end = 10.dp, bottom = 18.dp)
     ) {
         Surface(
             shape = RoundedCornerShape(24.dp),

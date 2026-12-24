@@ -32,8 +32,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -93,6 +95,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -168,7 +172,15 @@ internal fun YouTubePlayerSettingsSheet(
     val density = LocalDensity.current
     val dismissThresholdPx = with(density) { 88.dp.toPx() }
     val isLight = NothingColors.isLightTheme
-    val accent = NothingColors.Red
+    val rawAccent = NothingColors.Red
+    val accent = remember(rawAccent, isLight) {
+        val lum = rawAccent.luminance()
+        when {
+            !isLight && lum < 0.22f -> lerp(rawAccent, Color.White, 0.62f)
+            isLight && lum > 0.78f -> lerp(rawAccent, Color(0xFF1A1A22), 0.55f)
+            else -> rawAccent
+        }
+    }
     val liteMode by AppSettings.liteModeEnabled.collectAsState()
 
     var dragPx by remember { mutableFloatStateOf(0f) }
@@ -750,7 +762,11 @@ internal fun YouTubeCommentsSheet(
             .fillMaxSize()
             .then(
                 if (attachBelowVideo) {
-                    Modifier.statusBarsPadding().padding(top = videoHeightDp)
+                    Modifier
+                        .statusBarsPadding()
+                        .padding(top = videoHeightDp)
+                        .navigationBarsPadding()
+                        .imePadding()
                 } else {
                     Modifier
                         .background(Color(0x99000000))
@@ -760,18 +776,20 @@ internal fun YouTubeCommentsSheet(
                             onClick = onDismiss
                         )
                         .statusBarsPadding()
+                        .navigationBarsPadding()
                         .displayCutoutPadding()
-                        .padding(top = 44.dp, start = 8.dp, end = 8.dp, bottom = 8.dp)
+                        .imePadding()
+                        .padding(top = 44.dp, start = 10.dp, end = 10.dp, bottom = 18.dp)
                 }
             )
-            .navigationBarsPadding()
     ) {
         Surface(
             shape = if (attachBelowVideo) RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp) else RoundedCornerShape(24.dp),
             color = sheetFill,
             border = BorderStroke(1.dp, sheetBorder),
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
+                .then(if (attachBelowVideo) Modifier.fillMaxHeight() else Modifier.fillMaxHeight(0.84f))
                 .widthIn(max = 560.dp)
                 .graphicsLayer { translationY = animatedOffsetPx }
                 .clickable(
@@ -925,7 +943,7 @@ internal fun YouTubeCommentsSheet(
                     }
                     else -> {
                         LazyColumn(
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 36.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
@@ -1110,7 +1128,16 @@ private fun YtCommentItemView(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val accent = NothingColors.Red
+    val rawAccent = NothingColors.Red
+    val isLightTheme = NothingColors.isLightTheme
+    val accent = remember(rawAccent, isLightTheme) {
+        val lum = rawAccent.luminance()
+        when {
+            !isLightTheme && lum < 0.22f -> lerp(rawAccent, Color.White, 0.62f)
+            isLightTheme && lum > 0.78f -> lerp(rawAccent, Color(0xFF1A1A22), 0.55f)
+            else -> rawAccent
+        }
+    }
     val avatarSize = if (isReply) 26.dp else 34.dp
     val canTranslate = remember(item.text) { com.nothingtube.app.data.CommentTranslatorApi.shouldOfferTranslate(item.text) }
     var translatedText by remember(item.id, item.text) { mutableStateOf<String?>(null) }
