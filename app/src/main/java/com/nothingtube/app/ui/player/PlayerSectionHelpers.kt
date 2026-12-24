@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -32,14 +33,21 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Refresh
@@ -839,6 +847,9 @@ private fun YtQuickActionRow(
 internal fun PlayerQuickMoreSheet(
     isLocalFile: Boolean,
     localFileUrl: String,
+    queueCount: Int = 0,
+    onOpenQueue: () -> Unit = {},
+    onCaptureScreenshot: () -> Unit = {},
     onExportBanner: (String) -> Unit,
     onOpenDownload: () -> Unit,
     onToggleRuDub: () -> Unit,
@@ -892,6 +903,18 @@ internal fun PlayerQuickMoreSheet(
                         .background(if (isLight) Color(0xFFBEBECA) else Color(0x4DFFFFFF))
                         .clickable(onClick = onDismiss)
                 )
+                YtQuickActionRow(Icons.Rounded.CameraAlt, "Скриншот чистого кадра", "Без интерфейса и рамок в Pictures/NothingTube") {
+                    onDismiss()
+                    onCaptureScreenshot()
+                }
+                YtQuickActionRow(
+                    Icons.Rounded.QueueMusic,
+                    if (queueCount > 0) "Очередь воспроизведения ($queueCount)" else "Очередь воспроизведения",
+                    if (queueCount > 0) "Порядок следующих видео" else "Добавляй ролики через ⋮ на карточках"
+                ) {
+                    onDismiss()
+                    onOpenQueue()
+                }
                 if (isLocalFile) {
                     YtQuickActionRow(Icons.Rounded.Download, "Сохранить в Галерею", "Экспортировать в Movies/NothingTube") {
                         onDismiss()
@@ -921,6 +944,135 @@ internal fun PlayerQuickMoreSheet(
                     YtQuickActionRow(Icons.Rounded.Refresh, "Обновить поток", "") {
                         onDismiss()
                         onReloadStream()
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PlaybackQueueOverlaySheet(
+    queue: List<VideoCardItem>,
+    onPlayItem: (Int, VideoCardItem) -> Unit,
+    onMoveItem: (Int, Int) -> Unit,
+    onRemoveItem: (Int) -> Unit,
+    onClearQueue: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val isLight = NothingColors.isLightTheme
+    val accent = NothingColors.Red
+    val sheetFill = if (isLight) NothingColors.Surface else Color(0xF5121219)
+    val sheetBorder = androidx.compose.ui.graphics.Brush.verticalGradient(
+        listOf(accent.copy(alpha = 0.55f), if (isLight) NothingColors.Border else Color(0x1EFFFFFF))
+    )
+    Box(
+        contentAlignment = Alignment.BottomCenter,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0x88000000))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            )
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(start = 12.dp, end = 12.dp, top = 24.dp, bottom = 18.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = sheetFill,
+            border = BorderStroke(1.dp, sheetBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 460.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                ) {
+                    Text(
+                        text = "Очередь (${queue.size})",
+                        color = NothingColors.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (queue.isNotEmpty()) {
+                            Text(
+                                text = "Очистить",
+                                color = accent,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp,
+                                modifier = Modifier.clickable(onClick = onClearQueue).padding(horizontal = 6.dp, vertical = 4.dp)
+                            )
+                        }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.size(30.dp).clip(CircleShape).background(NothingColors.SurfaceElevated).clickable(onClick = onDismiss)
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Закрыть", tint = NothingColors.White, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+                if (queue.isEmpty()) {
+                    Text(
+                        text = "Очередь пуста. Нажми ⋮ или удержи любую карточку в ленте -> «Играть след.» или «В очередь».",
+                        color = NothingColors.TextSecondary,
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp,
+                        modifier = Modifier.padding(vertical = 18.dp)
+                    )
+                } else {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        itemsIndexed(queue, key = { _, it -> "pq_${it.url}" }) { idx, item ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(NothingColors.SurfaceElevated)
+                                    .border(0.75.dp, NothingColors.Border, RoundedCornerShape(14.dp))
+                                    .clickable { onPlayItem(idx, item) }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(item.title, color = NothingColors.White, fontWeight = FontWeight.Medium, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(item.channel, color = NothingColors.TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                if (idx > 0) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                                        contentDescription = "Выше",
+                                        tint = NothingColors.TextSecondary,
+                                        modifier = Modifier.size(20.dp).clickable { onMoveItem(idx, idx - 1) }
+                                    )
+                                }
+                                if (idx < queue.lastIndex) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = "Ниже",
+                                        tint = NothingColors.TextSecondary,
+                                        modifier = Modifier.size(20.dp).clickable { onMoveItem(idx, idx + 1) }
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.Delete,
+                                    contentDescription = "Удалить",
+                                    tint = accent,
+                                    modifier = Modifier.size(18.dp).clickable { onRemoveItem(idx) }
+                                )
+                            }
+                        }
                     }
                 }
             }

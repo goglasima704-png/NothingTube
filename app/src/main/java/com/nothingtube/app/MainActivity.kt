@@ -402,6 +402,7 @@ class MainActivity : ComponentActivity() {
         AppUpdater.onAppResumed(this)
         com.nothingtube.app.data.UsageStatsManager.onAppForeground()
         com.nothingtube.app.data.SocialFriendsManager.onAppForeground()
+        com.nothingtube.app.data.AutoDownloadChannelsManager.syncIfDueAsync(applicationContext)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -412,6 +413,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        com.nothingtube.app.ui.components.FeedPreviewPlayerManager.stop()
         com.nothingtube.app.data.UsageStatsManager.onAppBackground()
         com.nothingtube.app.data.SocialFriendsManager.onAppBackground()
         super.onPause()
@@ -518,6 +520,7 @@ class MainActivity : ComponentActivity() {
         com.nothingtube.app.data.UsageStatsManager.init(applicationContext)
         com.nothingtube.app.data.DevModeManager.init(applicationContext)
         com.nothingtube.app.data.WatchPartyManager.init(applicationContext)
+        com.nothingtube.app.data.AutoDownloadChannelsManager.init(applicationContext)
         window?.decorView?.post {
             com.nothingtube.app.data.SocialFriendsManager.init(applicationContext)
             VideoDownloadManager.refreshSavedFiles(applicationContext)
@@ -537,6 +540,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        com.nothingtube.app.ui.components.FeedPreviewPlayerManager.release()
         try {
             unregisterReceiver(pipActionReceiver)
         } catch (_: Throwable) {
@@ -630,6 +634,8 @@ private fun NothingTubeApp() {
     var devLastTapMs by remember { mutableStateOf(0L) }
     val devOverlayEnabled by com.nothingtube.app.data.DevModeManager.devOverlayEnabled.collectAsState()
     val isDevUnlocked by com.nothingtube.app.data.DevModeManager.isUnlocked.collectAsState()
+    val feedLivePreviewEnabled by AppSettings.feedLivePreviewEnabled.collectAsState()
+    var activePreviewUrl by remember { mutableStateOf<String?>(null) }
     val turboScrollEnabled by com.nothingtube.app.data.DevModeManager.turboScrollEnabled.collectAsState()
     val updaterState by AppUpdater.state.collectAsState()
     LaunchedEffect(Unit) {
@@ -818,6 +824,32 @@ private fun NothingTubeApp() {
         val idx = feedListState.firstVisibleItemIndex.coerceIn(0, (pool.size - 1).coerceAtLeast(0))
         pool.getOrNull(idx)?.url?.let { YouTubeRepository.prefetchStreamAsync(it) }
         pool.getOrNull(idx + 1)?.url?.let { YouTubeRepository.prefetchStreamAsync(it) }
+    }
+    LaunchedEffect(
+        feedListState.isScrollInProgress,
+        feedListState.firstVisibleItemIndex,
+        selectedTab,
+        isSearchOpen,
+        activeVideo != null,
+        feedLivePreviewEnabled,
+        liteModeEnabled,
+        turboScrollEnabled,
+        feedItems.size,
+        extraFeedItems.size
+    ) {
+        if (selectedTab != "feed" || isSearchOpen || activeVideo != null || !feedLivePreviewEnabled || liteModeEnabled || turboScrollEnabled || feedListState.isScrollInProgress) {
+            activePreviewUrl = null
+            com.nothingtube.app.ui.components.FeedPreviewPlayerManager.stop()
+            return@LaunchedEffect
+        }
+        delay(650L)
+        val info = feedListState.layoutInfo
+        val centerY = (info.viewportStartOffset + info.viewportEndOffset) / 2
+        val bestItem = info.visibleItemsInfo.minByOrNull { kotlin.math.abs((it.offset + it.size / 2) - centerY) }
+        val keyStr = bestItem?.key as? String
+        val pool = if (extraFeedItems.isEmpty()) feedItems else feedItems + extraFeedItems
+        val matched = pool.firstOrNull { !it.isLive && !it.isShort && (it.id == keyStr || "inf_${it.id}" == keyStr) }
+        activePreviewUrl = matched?.url
     }
     val searchListState = rememberLazyListState()
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -2356,7 +2388,10 @@ private fun NothingTubeApp() {
                                         isLive = item.isLive,
                                         watchProgress = progressMap[key] ?: 0f,
                                         videoUrl = item.url,
+                                        isPreviewActive = (activePreviewUrl == item.url),
                                         onClick = {
+                                            activePreviewUrl = null
+                                            com.nothingtube.app.ui.components.FeedPreviewPlayerManager.stop()
                                             openVideoFull(item, WatchHistoryManager.getSavedPositionSec(item.url), true)
                                         }
                                     )
@@ -2373,7 +2408,10 @@ private fun NothingTubeApp() {
                                         isLive = item.isLive,
                                         watchProgress = progressMap[key] ?: 0f,
                                         videoUrl = item.url,
+                                        isPreviewActive = (activePreviewUrl == item.url),
                                         onClick = {
+                                            activePreviewUrl = null
+                                            com.nothingtube.app.ui.components.FeedPreviewPlayerManager.stop()
                                             openVideoFull(item, WatchHistoryManager.getSavedPositionSec(item.url), true)
                                         }
                                     )

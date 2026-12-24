@@ -1042,6 +1042,9 @@ fun NothingPlayerScreen(
     var showSettingsSheet by remember(initialVideo.url) { mutableStateOf(false) }
     var settingsSubPage by remember(initialVideo.url) { mutableStateOf("main") }
     var showMoreMenuSheet by remember(initialVideo.url) { mutableStateOf(false) }
+    var showQueueSheet by remember(initialVideo.url) { mutableStateOf(false) }
+    val playbackQueue by com.nothingtube.app.data.PlaybackQueueManager.queue.collectAsState()
+    var exoEndedNonce by remember(initialVideo.url) { mutableStateOf(0) }
 
     var webExtractedQualities by remember(initialVideo.url) { mutableStateOf<List<VideoQualityOption>>(emptyList()) }
     var webDescription by remember(initialVideo.url) { mutableStateOf("") }
@@ -1189,6 +1192,7 @@ fun NothingPlayerScreen(
             descriptionExpanded -> descriptionExpanded = false
             showWatchPartySheet -> showWatchPartySheet = false
             showCommentsSheet -> showCommentsSheet = false
+            showQueueSheet -> showQueueSheet = false
             showMoreMenuSheet -> showMoreMenuSheet = false
             showSettingsSheet -> showSettingsSheet = false
             showDownloadDialog -> showDownloadDialog = false
@@ -1203,6 +1207,9 @@ fun NothingPlayerScreen(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY || playbackState == Player.STATE_ENDED) {
                     exoReady = true
+                }
+                if (playbackState == Player.STATE_ENDED) {
+                    exoEndedNonce++
                 }
                 exoBuffering = playbackState == Player.STATE_BUFFERING
             }
@@ -1682,12 +1689,20 @@ fun NothingPlayerScreen(
             )
         }.filter { it.url != initialVideo.url }
     }
-    val nextCandidate = remember(isLocalFile, offlinePlaylist, relatedItems, fallbackVideos, initialVideo.url) {
-        if (isLocalFile) {
+    val nextCandidate = remember(playbackQueue, isLocalFile, offlinePlaylist, relatedItems, fallbackVideos, initialVideo.url) {
+        playbackQueue.firstOrNull { it.url != initialVideo.url } ?: if (isLocalFile) {
             offlinePlaylist.firstOrNull()
         } else {
             relatedItems.firstOrNull { it.url != initialVideo.url }
                 ?: fallbackVideos.firstOrNull { it.url != initialVideo.url }
+        }
+    }
+    LaunchedEffect(exoEndedNonce) {
+        if (exoEndedNonce > 0 && sleepMinutes != -1) {
+            val nextFromQ = com.nothingtube.app.data.PlaybackQueueManager.popNext()
+            if (nextFromQ != null) {
+                onSelectVideo(nextFromQ, curSec)
+            }
         }
     }
     val canGoNext = hasForwardHistory || nextCandidate != null
@@ -1739,6 +1754,7 @@ fun NothingPlayerScreen(
     )
 
     LaunchedEffect(initialVideo.url) {
+        com.nothingtube.app.ui.components.FeedPreviewPlayerManager.stop()
         com.nothingtube.app.data.UsageStatsManager.recordVideoOpened(initialVideo.url)
         var lastTickSec = latestCurSec
         while (true) {
@@ -3009,7 +3025,8 @@ fun NothingPlayerScreen(
                     onNext = {
                         if (canGoNext) {
                             hudTouchNonce++
-                            onNextVideo(curSec, nextCandidate)
+                            val fromQ = if (!hasForwardHistory) com.nothingtube.app.data.PlaybackQueueManager.popNext() else null
+                            onNextVideo(curSec, fromQ ?: nextCandidate)
                         }
                     },
                     onPlayPause = {
@@ -3763,6 +3780,14 @@ fun NothingPlayerScreen(
             PlayerQuickMoreSheet(
                 isLocalFile = isLocalFile,
                 localFileUrl = initialVideo.url,
+                queueCount = playbackQueue.size,
+                onOpenQueue = { showQueueSheet = true },
+                onCaptureScreenshot = {
+                    scope.launch {
+                        val msg = com.nothingtube.app.data.FrameCaptureHelper.captureToGallery(context, playerViewRef, resolvedTitle)
+                        downloadBanner = msg
+                    }
+                },
                 onExportBanner = { downloadBanner = it },
                 onOpenDownload = {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && activity != null) {
@@ -3798,6 +3823,26 @@ fun NothingPlayerScreen(
                     streamReloadNonce++
                 },
                 onDismiss = { showMoreMenuSheet = false }
+            )
+        }
+
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showQueueSheet && !compactMini && !inPip,
+            enter = slideInVertically(initialOffsetY = { it / 2 }, animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f)) + fadeIn(tween(170)),
+            exit = slideOutVertically(targetOffsetY = { it / 3 }, animationSpec = tween(170)) + fadeOut(tween(140)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            PlaybackQueueOverlaySheet(
+                queue = playbackQueue,
+                onPlayItem = { idx, item ->
+                    com.nothingtube.app.data.PlaybackQueueManager.removeAt(idx)
+                    showQueueSheet = false
+                    onSelectVideo(item, curSec)
+                },
+                onMoveItem = { from, to -> com.nothingtube.app.data.PlaybackQueueManager.move(from, to) },
+                onRemoveItem = { idx -> com.nothingtube.app.data.PlaybackQueueManager.removeAt(idx) },
+                onClearQueue = { com.nothingtube.app.data.PlaybackQueueManager.clear() },
+                onDismiss = { showQueueSheet = false }
             )
         }
     }

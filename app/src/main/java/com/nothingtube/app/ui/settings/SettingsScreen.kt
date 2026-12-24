@@ -496,6 +496,9 @@ fun SettingsScreen(
                 val sbCats by AppSettings.sbCategories.collectAsState()
                 val subSize by AppSettings.subtitleSizeSp.collectAsState()
                 val subAlign by AppSettings.subtitleAlign.collectAsState()
+                val livePreviewOn by AppSettings.feedLivePreviewEnabled.collectAsState()
+                val autoDlFavOn by AppSettings.autoDownloadFavChannels.collectAsState()
+                val autoDlFavList by com.nothingtube.app.data.AutoDownloadChannelsManager.channels.collectAsState()
 
                 SettingsSubPageScaffold(
                     title = "Видео и звук",
@@ -597,6 +600,51 @@ fun SettingsScreen(
                                     onSelect = { AppSettings.setSubtitleAlign(it) }
                                 )
                             }
+                        }
+                    }
+
+                    item {
+                        CleanSectionHeader("Умные функции")
+                        CleanGroupedCard {
+                            CleanSwitchRow(
+                                title = "Живое превью в ленте",
+                                subtitle = "Тихий запуск видео внутри обложки при остановке скролла (до 480p без звука)",
+                                checked = livePreviewOn,
+                                onCheckedChange = { AppSettings.setFeedLivePreviewEnabled(it) }
+                            )
+                            CleanDivider()
+                            CleanSwitchRow(
+                                title = "Автозагрузка любимых каналов (Wi-Fi)",
+                                subtitle = "Тихо сохраняет новые ролики каналов с кнопкой «Авто» в офлайн",
+                                checked = autoDlFavOn,
+                                onCheckedChange = { AppSettings.setAutoDownloadFavChannels(it) }
+                            )
+                            if (autoDlFavList.isNotEmpty()) {
+                                CleanDivider()
+                                CleanActionRow(
+                                    title = "Выбрано каналов: ${autoDlFavList.size}",
+                                    subtitle = autoDlFavList.take(3).joinToString(", ") { it.name },
+                                    actionLabel = "Проверить",
+                                    onAction = {
+                                        scope.launch {
+                                            val n = com.nothingtube.app.data.AutoDownloadChannelsManager.syncNow(context, force = true)
+                                            statusNote = if (n > 0) "Добавлено в очередь: $n рол." else "Новых видео пока нет (или нет Wi-Fi)"
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    if (!statusNote.isNullOrBlank()) {
+                        item {
+                            Text(
+                                text = statusNote ?: "",
+                                color = Color(0xFF30D158),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            )
                         }
                     }
                 }

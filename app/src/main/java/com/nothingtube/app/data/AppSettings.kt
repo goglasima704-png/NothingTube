@@ -102,6 +102,8 @@ object AppSettings {
     private const val KEY_SNOW_OVER_CONTENT = "ui_snow_over_content"
     private const val KEY_DOWNLOAD_WIFI_ONLY = "dl_wifi_only"
     private const val KEY_ASK_LINK_OPEN = "sys_ask_link_open"
+    private const val KEY_FEED_LIVE_PREVIEW = "feed_live_preview"
+    private const val KEY_AUTO_DL_FAV_CHANNELS = "dl_auto_fav_channels"
 
     val defaultNavTabOrder = listOf("feed", "chats", "shorts", "downloads", "profile", "system")
     val defaultSbCategories = setOf("sponsor", "selfpromo")
@@ -383,6 +385,12 @@ object AppSettings {
     private val _askBeforeOpeningLinks = MutableStateFlow(true)
     val askBeforeOpeningLinks: StateFlow<Boolean> = _askBeforeOpeningLinks.asStateFlow()
 
+    private val _feedLivePreviewEnabled = MutableStateFlow(true)
+    val feedLivePreviewEnabled: StateFlow<Boolean> = _feedLivePreviewEnabled.asStateFlow()
+
+    private val _autoDownloadFavChannels = MutableStateFlow(true)
+    val autoDownloadFavChannels: StateFlow<Boolean> = _autoDownloadFavChannels.asStateFlow()
+
     fun init(context: Context) {
         if (prefs == null) {
             val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -515,7 +523,19 @@ object AppSettings {
             _snowOverContent.value = sp.getBoolean(KEY_SNOW_OVER_CONTENT, false)
             _downloadWifiOnly.value = sp.getBoolean(KEY_DOWNLOAD_WIFI_ONLY, false)
             _askBeforeOpeningLinks.value = sp.getBoolean(KEY_ASK_LINK_OPEN, true)
+            _feedLivePreviewEnabled.value = sp.getBoolean(KEY_FEED_LIVE_PREVIEW, true)
+            _autoDownloadFavChannels.value = sp.getBoolean(KEY_AUTO_DL_FAV_CHANNELS, true)
         }
+    }
+
+    fun setFeedLivePreviewEnabled(enabled: Boolean) {
+        _feedLivePreviewEnabled.value = enabled
+        prefs?.edit()?.putBoolean(KEY_FEED_LIVE_PREVIEW, enabled)?.apply()
+    }
+
+    fun setAutoDownloadFavChannels(enabled: Boolean) {
+        _autoDownloadFavChannels.value = enabled
+        prefs?.edit()?.putBoolean(KEY_AUTO_DL_FAV_CHANNELS, enabled)?.apply()
     }
 
     fun setAskBeforeOpeningLinks(enabled: Boolean) {
@@ -1215,6 +1235,8 @@ object AppSettings {
             put(KEY_SNOW_OVER_CONTENT, _snowOverContent.value)
             put(KEY_DOWNLOAD_WIFI_ONLY, _downloadWifiOnly.value)
             put(KEY_ASK_LINK_OPEN, _askBeforeOpeningLinks.value)
+            put(KEY_FEED_LIVE_PREVIEW, _feedLivePreviewEnabled.value)
+            put(KEY_AUTO_DL_FAV_CHANNELS, _autoDownloadFavChannels.value)
         }
         val root = JSONObject().apply {
             put("app", "NothingTube")
@@ -1351,6 +1373,8 @@ object AppSettings {
             if (s.has(KEY_SNOW_OVER_CONTENT)) { setSnowOverContent(s.optBoolean(KEY_SNOW_OVER_CONTENT, false)); count++ }
             if (s.has(KEY_DOWNLOAD_WIFI_ONLY)) { setDownloadWifiOnly(s.optBoolean(KEY_DOWNLOAD_WIFI_ONLY, false)); count++ }
             if (s.has(KEY_ASK_LINK_OPEN)) { setAskBeforeOpeningLinks(s.optBoolean(KEY_ASK_LINK_OPEN, true)); count++ }
+            if (s.has(KEY_FEED_LIVE_PREVIEW)) { setFeedLivePreviewEnabled(s.optBoolean(KEY_FEED_LIVE_PREVIEW, true)); count++ }
+            if (s.has(KEY_AUTO_DL_FAV_CHANNELS)) { setAutoDownloadFavChannels(s.optBoolean(KEY_AUTO_DL_FAV_CHANNELS, true)); count++ }
 
             if (includeLibrary) {
                 val lib = root.optJSONObject("library")

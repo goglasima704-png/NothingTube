@@ -28,7 +28,10 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistPlay
+import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Send
+import com.nothingtube.app.data.PlaybackQueueManager
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -188,6 +191,33 @@ internal fun VideoCardQuickActionDialog(
                         onOpenVideo()
                     }
                 )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    QuickMenuMiniBtn(
+                        icon = Icons.Rounded.PlaylistPlay,
+                        label = "ИГРАТЬ СЛЕД.",
+                        accent = accent,
+                        onClick = {
+                            PlaybackQueueManager.playNext(video)
+                            NothingHaptics.confirm()
+                            isErr = false
+                            note = "Поставлено следующим в очередь (${PlaybackQueueManager.queue.value.size})"
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    QuickMenuMiniBtn(
+                        icon = Icons.Rounded.QueueMusic,
+                        label = "В ОЧЕРЕДЬ",
+                        accent = accent,
+                        onClick = {
+                            PlaybackQueueManager.enqueue(video)
+                            NothingHaptics.confirm()
+                            isErr = false
+                            note = "Добавлено в конец очереди (${PlaybackQueueManager.queue.value.size})"
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
 
                 QuickMenuActionRow(
                     icon = if (inWatchLater) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,

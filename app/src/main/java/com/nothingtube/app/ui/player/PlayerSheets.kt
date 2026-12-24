@@ -1109,9 +1109,15 @@ private fun YtCommentItemView(
     onSeekTimestamp: ((Float) -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val accent = NothingColors.Red
     val avatarSize = if (isReply) 26.dp else 34.dp
-    val annotated = remember(item.text, accent) { buildRichYouTubeText(item.text, accent) }
+    val canTranslate = remember(item.text) { com.nothingtube.app.data.CommentTranslatorApi.shouldOfferTranslate(item.text) }
+    var translatedText by remember(item.id, item.text) { mutableStateOf<String?>(null) }
+    var showTranslated by remember(item.id, item.text) { mutableStateOf(false) }
+    var translating by remember(item.id, item.text) { mutableStateOf(false) }
+    val effectiveText = if (showTranslated && !translatedText.isNullOrBlank()) translatedText!! else item.text
+    val annotated = remember(effectiveText, accent) { buildRichYouTubeText(effectiveText, accent) }
     val likeColor by animateColorAsState(
         targetValue = if (reaction == 1) accent else NothingColors.TextSecondary,
         animationSpec = tween(180),
@@ -1227,6 +1233,49 @@ private fun YtCommentItemView(
                         .padding(4.dp)
                 ) {
                     Icon(imageVector = Icons.Rounded.ThumbDown, contentDescription = "Дизлайк", tint = dislikeColor, modifier = Modifier.size(15.dp))
+                }
+                if (canTranslate) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .bounceClickable(enabled = !translating, scaleDown = 0.92f) {
+                                if (showTranslated) {
+                                    showTranslated = false
+                                } else if (!translatedText.isNullOrBlank()) {
+                                    showTranslated = true
+                                } else {
+                                    translating = true
+                                    scope.launch {
+                                        val res = com.nothingtube.app.data.CommentTranslatorApi.translateToRu(item.text)
+                                        if (!res.isNullOrBlank()) {
+                                            translatedText = res
+                                            showTranslated = true
+                                        }
+                                        translating = false
+                                    }
+                                }
+                            }
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Translate,
+                            contentDescription = "Перевести",
+                            tint = if (showTranslated) accent else NothingColors.TextSecondary,
+                            modifier = Modifier.size(13.5.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = when {
+                                translating -> "Перевод..."
+                                showTranslated -> "Оригинал"
+                                else -> "Перевести"
+                            },
+                            color = if (showTranslated) accent else NothingColors.TextSecondary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                 }
                 if (item.isHearted) {
                     Box(modifier = Modifier.size(21.dp)) {

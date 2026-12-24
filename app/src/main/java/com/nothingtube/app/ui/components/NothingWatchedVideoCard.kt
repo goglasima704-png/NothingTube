@@ -84,7 +84,8 @@ fun NothingWatchedVideoCard(
     watchProgress: Float,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    videoUrl: String? = null
+    videoUrl: String? = null,
+    isPreviewActive: Boolean = false
 ) {
     val context = LocalContext.current
     val compactCards by AppSettings.compactFeedCards.collectAsState()
@@ -370,6 +371,12 @@ fun NothingWatchedVideoCard(
                                     scaleY = thumbZoom
                                 }
                             }
+                        )
+                    }
+                    if (isPreviewActive && !isLive && !fastMode && !resolvedQuickUrl.isNullOrBlank()) {
+                        FeedLivePreviewOverlay(
+                            videoUrl = resolvedQuickUrl,
+                            modifier = Modifier.fillMaxSize()
                         )
                     }
                     Box(

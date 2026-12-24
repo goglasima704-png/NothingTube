@@ -39,7 +39,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Link
+import com.nothingtube.app.data.AutoDownloadChannelsManager
+import com.nothingtube.app.data.NothingHaptics
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.Refresh
@@ -612,41 +615,78 @@ fun ChannelScreen(
                         animationSpec = tween(220),
                         label = "subBorder"
                     )
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(40.dp)
-                            .clip(CircleShape)
-                            .background(subBg)
-                            .border(1.dp, subBorder, CircleShape)
-                            .clickable {
-                                val nowSub = WatchHistoryManager.toggleSubscription(
-                                    channelUrl = resolvedUrl,
-                                    channelName = resolvedName,
-                                    avatarUrl = resolvedAvatar,
-                                    subscribersText = localizeChannelTextRu(details?.subscribersShort.orEmpty())
-                                )
-                                if (YouTubeAuthManager.isLoggedIn()) {
-                                    scope.launch { GoogleSyncApi.sendSubscriptionAction(resolvedUrl, nowSub) }
-                                }
-                            }
+                    val autoDlList by AutoDownloadChannelsManager.channels.collectAsState()
+                    val isAutoDlChannel = remember(autoDlList, resolvedUrl, resolvedName) {
+                        AutoDownloadChannelsManager.isAutoDownloadEnabled(resolvedUrl, resolvedName)
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (isSubscribed) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    tint = NothingColors.White,
-                                    modifier = Modifier.size(16.dp)
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp)
+                                .clip(CircleShape)
+                                .background(subBg)
+                                .border(1.dp, subBorder, CircleShape)
+                                .clickable {
+                                    val nowSub = WatchHistoryManager.toggleSubscription(
+                                        channelUrl = resolvedUrl,
+                                        channelName = resolvedName,
+                                        avatarUrl = resolvedAvatar,
+                                        subscribersText = localizeChannelTextRu(details?.subscribersShort.orEmpty())
+                                    )
+                                    if (YouTubeAuthManager.isLoggedIn()) {
+                                        scope.launch { GoogleSyncApi.sendSubscriptionAction(resolvedUrl, nowSub) }
+                                    }
+                                }
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (isSubscribed) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = NothingColors.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                }
+                                Text(
+                                    text = if (isSubscribed) "Вы подписаны" else "Подписаться",
+                                    color = if (isSubscribed) NothingColors.White else NothingColors.Black,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
                             }
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .height(40.dp)
+                                .clip(CircleShape)
+                                .background(if (isAutoDlChannel) Color(0x2830D158) else NothingColors.SurfaceElevated)
+                                .border(1.dp, if (isAutoDlChannel) Color(0xFF30D158) else NothingColors.Border, CircleShape)
+                                .clickable {
+                                    NothingHaptics.confirm()
+                                    AutoDownloadChannelsManager.toggleChannel(context, resolvedUrl, resolvedName)
+                                }
+                                .padding(horizontal = 12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = "Автозагрузка новинок",
+                                tint = if (isAutoDlChannel) Color(0xFF30D158) else NothingColors.White,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
                             Text(
-                                text = if (isSubscribed) "Вы подписаны" else "Подписаться",
-                                color = if (isSubscribed) NothingColors.White else NothingColors.Black,
+                                text = if (isAutoDlChannel) "Wi-Fi Авто" else "Авто",
+                                color = if (isAutoDlChannel) Color(0xFF30D158) else NothingColors.White,
                                 fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.sp
+                                fontSize = 12.sp
                             )
                         }
                     }
