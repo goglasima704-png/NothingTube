@@ -966,9 +966,6 @@ fun DeveloperModeDialog(
             }
         }
     }
-    if (showBugTracker) {
-        CrashTrackerDialog(onDismiss = { showBugTracker = false })
-    }
 }
 
 @Composable
@@ -1263,7 +1260,6 @@ fun DevConsoleDialog(
                             .clickable(enabled = lockSeconds == 0) {
                                 if (com.nothingtube.app.data.DevModeManager.verifyPassword(passInput)) {
                                     com.nothingtube.app.data.NothingHaptics.confirm()
-                                    unlocked = true
                                     passInput = ""
                                     authError = null
                                     failCount = 0
@@ -2143,27 +2139,54 @@ fun DevConsoleDialog(
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(CircleShape)
-                            .background(NothingColors.Red)
-                            .clickable(onClick = onDismiss)
-                            .padding(vertical = 10.dp)
-                    ) {
-                        Text(
-                            text = "ЗАКРЫТЬ",
-                            color = Color.White,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp,
-                            letterSpacing = 1.sp
-                        )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(CircleShape)
+                                .background(NothingColors.SurfaceElevated)
+                                .border(1.dp, NothingColors.Border, CircleShape)
+                                .clickable {
+                                    com.nothingtube.app.data.DevModeManager.lockSession()
+                                    onDismiss()
+                                }
+                                .padding(vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = "ВЫЙТИ",
+                                color = NothingColors.TextSecondary,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp,
+                                letterSpacing = 0.8.sp
+                            )
+                        }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1.6f)
+                                .clip(CircleShape)
+                                .background(NothingColors.Red)
+                                .clickable(onClick = onDismiss)
+                                .padding(vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = "ЗАКРЫТЬ",
+                                color = Color.White,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                letterSpacing = 1.sp
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+    if (showBugTracker) {
+        CrashTrackerDialog(onDismiss = { showBugTracker = false })
     }
 }
 
