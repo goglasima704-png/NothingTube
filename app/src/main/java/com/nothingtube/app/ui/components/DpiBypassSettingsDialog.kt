@@ -526,7 +526,6 @@ fun DeveloperModeDialog(
                             .clickable(enabled = lockSeconds == 0) {
                                 if (com.nothingtube.app.data.DevModeManager.verifyPassword(passInput)) {
                                     com.nothingtube.app.data.NothingHaptics.confirm()
-                                    unlocked = true
                                     passInput = ""
                                     authError = null
                                     failCount = 0
@@ -921,27 +920,54 @@ fun DeveloperModeDialog(
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(CircleShape)
-                            .background(NothingColors.Red)
-                            .clickable(onClick = onDismiss)
-                            .padding(vertical = 10.dp)
-                    ) {
-                        Text(
-                            text = "ЗАКРЫТЬ",
-                            color = Color.White,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp,
-                            letterSpacing = 1.sp
-                        )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(CircleShape)
+                                .background(NothingColors.SurfaceElevated)
+                                .border(1.dp, NothingColors.Border, CircleShape)
+                                .clickable {
+                                    com.nothingtube.app.data.DevModeManager.lockSession()
+                                    onDismiss()
+                                }
+                                .padding(vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = "ВЫЙТИ",
+                                color = NothingColors.TextSecondary,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp,
+                                letterSpacing = 0.8.sp
+                            )
+                        }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1.6f)
+                                .clip(CircleShape)
+                                .background(NothingColors.Red)
+                                .clickable(onClick = onDismiss)
+                                .padding(vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = "ЗАКРЫТЬ",
+                                color = Color.White,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                letterSpacing = 1.sp
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+    if (showBugTracker) {
+        CrashTrackerDialog(onDismiss = { showBugTracker = false })
     }
 }
 
@@ -1023,13 +1049,22 @@ fun DevConsoleDialog(
     val context = androidx.compose.ui.platform.LocalContext.current
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val scope = rememberCoroutineScope()
-    var unlocked by remember { mutableStateOf(false) }
+    val unlocked by com.nothingtube.app.data.DevModeManager.isUnlocked.collectAsState()
+    val betaChannel by com.nothingtube.app.data.DevModeManager.betaChannelEnabled.collectAsState()
+    val cloudPinStatus by com.nothingtube.app.data.DevModeManager.cloudPinStatus.collectAsState()
+    val bugReports by com.nothingtube.app.data.CrashBugTracker.reports.collectAsState()
     var passInput by remember { mutableStateOf("") }
     var authError by remember { mutableStateOf<String?>(null) }
     var failCount by remember { mutableStateOf(0) }
     var lockSeconds by remember { mutableStateOf(0) }
     var activeTab by remember { mutableStateOf("sys") }
     var logFilter by remember { mutableStateOf("all") }
+    var showBugTracker by remember { mutableStateOf(false) }
+    var savingCloudPass by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        com.nothingtube.app.data.DevModeManager.syncCloudPasswordAsync()
+    }
 
     val devOverlay by com.nothingtube.app.data.DevModeManager.devOverlayEnabled.collectAsState()
     val forceWeb by com.nothingtube.app.data.DevModeManager.forceWebPlayer.collectAsState()
@@ -1140,7 +1175,7 @@ fun DevConsoleDialog(
                             )
                             Text(
                                 text = if (unlocked) {
-                                    "Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) • ${maxHz} Гц"
+                                    "Канал: ${if (betaChannel) "BETA" else "STABLE"} • Android ${android.os.Build.VERSION.RELEASE} • ${maxHz} Гц"
                                 } else {
                                     "Скрытая консоль разработчика"
                                 },
@@ -1356,6 +1391,17 @@ fun DevConsoleDialog(
 
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 DevToggleCard(
+                                    title = "Бета-тест обновлений (микрообновления)",
+                                    subtitle = if (betaChannel) "Канал BETA: приходят все тестовые сборки и фиксы" else "Канал STABLE: только крупные релизы (как у всех)",
+                                    checked = betaChannel,
+                                    onCheckedChange = {
+                                        com.nothingtube.app.data.DevModeManager.setBetaChannelEnabled(it)
+                                        com.nothingtube.app.data.AppUpdater.clearSkippedRelease(context)
+                                        statusNote = if (it) "Включён BETA-канал • проверяю сборки..." else "Переключено на STABLE-канал"
+                                        if (it) com.nothingtube.app.data.AppUpdater.checkForUpdates(context, manual = true)
+                                    }
+                                )
+                                DevToggleCard(
                                     title = "Dev-оверлей (FPS / RAM / Сеть)",
                                     subtitle = "Живой счётчик кадров и памяти сверху экрана",
                                     checked = devOverlay,
@@ -1436,6 +1482,103 @@ fun DevConsoleDialog(
                                         .background(NothingColors.SurfaceElevated)
                                         .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
                                         .clickable {
+                                            com.nothingtube.app.data.NothingHaptics.tick()
+                                            showBugTracker = true
+                                        }
+                                        .padding(vertical = 10.dp, horizontal = 6.dp)
+                                ) {
+                                    Text(
+                                        text = "БАГ-ТРЕКЕР (${bugReports.size})",
+                                        color = if (bugReports.isNotEmpty()) Color(0xFFFFB300) else NothingColors.White,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 9.sp
+                                    )
+                                }
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(NothingColors.SurfaceElevated)
+                                        .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            com.nothingtube.app.data.NothingHaptics.tick()
+                                            com.nothingtube.app.data.AppUpdater.clearSkippedRelease(context)
+                                            com.nothingtube.app.data.AppUpdater.checkForUpdates(context, manual = true)
+                                            statusNote = "Пропуск OTA сброшен • проверяю релизы"
+                                        }
+                                        .padding(vertical = 10.dp, horizontal = 6.dp)
+                                ) {
+                                    Text(
+                                        text = "СБРОС ПРОПУСКА",
+                                        color = NothingColors.White,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 9.sp
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(NothingColors.SurfaceElevated)
+                                        .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(AppSettings.exportToJson(true)))
+                                            com.nothingtube.app.data.NothingHaptics.confirm()
+                                            statusNote = "JSON-бэкап настроек скопирован в буфер"
+                                        }
+                                        .padding(vertical = 10.dp, horizontal = 6.dp)
+                                ) {
+                                    Text(
+                                        text = "БЭКАП В БУФЕР",
+                                        color = NothingColors.White,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 9.sp
+                                    )
+                                }
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(NothingColors.SurfaceElevated)
+                                        .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            NothingDpiProxy.applyMode(AppSettings.dpiBypassMode.value)
+                                            com.nothingtube.app.data.NothingHaptics.confirm()
+                                            statusNote = "DPI-прокси перезапущен"
+                                            refreshMetrics()
+                                        }
+                                        .padding(vertical = 10.dp, horizontal = 6.dp)
+                                ) {
+                                    Text(
+                                        text = "РЕСТАРТ DPI",
+                                        color = NothingColors.White,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 9.sp
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(NothingColors.SurfaceElevated)
+                                        .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
+                                        .clickable {
                                             val report = buildDevDiagnosticReport(context, appVersion, audienceStats)
                                             clipboard.setText(androidx.compose.ui.text.AnnotatedString(report))
                                             com.nothingtube.app.data.NothingHaptics.confirm()
@@ -1486,11 +1629,17 @@ fun DevConsoleDialog(
 
                             if (showPassChange) {
                                 Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = "Глобальный пароль ($cloudPinStatus) — применится у всех сразу",
+                                    color = NothingColors.TextSecondary,
+                                    fontSize = 10.sp
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     androidx.compose.material3.OutlinedTextField(
                                         value = newPassInput,
                                         onValueChange = { newPassInput = it },
-                                        placeholder = { Text("От 4 символов", color = NothingColors.TextMuted, fontSize = 12.sp) },
+                                        placeholder = { Text("Новый глобальный пароль (от 4)", color = NothingColors.TextMuted, fontSize = 11.5.sp) },
                                         singleLine = true,
                                         visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                                         shape = RoundedCornerShape(12.dp),
@@ -1510,19 +1659,24 @@ fun DevConsoleDialog(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(12.dp))
                                             .background(NothingColors.Red)
-                                            .clickable {
-                                                if (com.nothingtube.app.data.DevModeManager.changePassword(newPassInput)) {
-                                                    newPassInput = ""
-                                                    showPassChange = false
-                                                    statusNote = "Новый пароль сохранён"
-                                                    com.nothingtube.app.data.NothingHaptics.confirm()
-                                                } else {
-                                                    statusNote = "Минимум 4 символа"
+                                            .clickable(enabled = !savingCloudPass) {
+                                                savingCloudPass = true
+                                                scope.launch {
+                                                    val res = com.nothingtube.app.data.DevModeManager.changePasswordGlobal(newPassInput)
+                                                    res.onSuccess { msg ->
+                                                        newPassInput = ""
+                                                        showPassChange = false
+                                                        statusNote = msg
+                                                        com.nothingtube.app.data.NothingHaptics.confirm()
+                                                    }.onFailure { err ->
+                                                        statusNote = err.message ?: "Ошибка смены пароля"
+                                                    }
+                                                    savingCloudPass = false
                                                 }
                                             }
                                             .padding(horizontal = 12.dp, vertical = 14.dp)
                                     ) {
-                                        Text("OK", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                        Text(if (savingCloudPass) "..." else "OK", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                                     }
                                 }
                             }

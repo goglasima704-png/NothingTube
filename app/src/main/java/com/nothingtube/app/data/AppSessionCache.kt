@@ -3,9 +3,18 @@ package com.nothingtube.app.data
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.SystemClock
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
 import org.schabi.newpipe.extractor.Page
 import java.security.MessageDigest
 import java.text.SimpleDateFormat
@@ -342,13 +351,27 @@ object UsageStatsManager {
 object DevModeManager {
     private const val PREFS_NAME = "nothingtube_dev_mode_v1"
     private const val KEY_PIN_HASH = "pin_hash"
+    private const val KEY_UNLOCKED_HASH = "unlocked_pin_hash"
+    private const val KEY_BETA_CHANNEL = "beta_update_channel"
     private const val KEY_DEV_OVERLAY = "dev_overlay"
     private const val KEY_FORCE_WEB = "force_web_player"
     private const val KEY_TURBO_SCROLL = "turbo_scroll"
     private const val KEY_SKIP_PROBE = "skip_stream_probe"
     private const val DEFAULT_PASS = "2026"
+    private const val CLOUD_DEV_URL = "https://nothingtube-sync-default-rtdb.europe-west1.firebasedatabase.app/rooms/NT_DEV_CFG.json"
+    private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+    private val devScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile private var prefs: SharedPreferences? = null
+
+    private val _isUnlocked = MutableStateFlow(false)
+    val isUnlocked: StateFlow<Boolean> = _isUnlocked.asStateFlow()
+
+    private val _betaChannelEnabled = MutableStateFlow(false)
+    val betaChannelEnabled: StateFlow<Boolean> = _betaChannelEnabled.asStateFlow()
+
+    private val _cloudPinStatus = MutableStateFlow("Локально")
+    val cloudPinStatus: StateFlow<String> = _cloudPinStatus.asStateFlow()
 
     private val _devOverlayEnabled = MutableStateFlow(false)
     val devOverlayEnabled: StateFlow<Boolean> = _devOverlayEnabled.asStateFlow()
@@ -368,27 +391,122 @@ object DevModeManager {
             if (prefs != null) return
             val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             prefs = sp
-            if (sp.getString(KEY_PIN_HASH, null).isNullOrBlank()) {
-                sp.edit().putString(KEY_PIN_HASH, hashPass(DEFAULT_PASS)).apply()
+            var storedPin = sp.getString(KEY_PIN_HASH, null)
+            if (storedPin.isNullOrBlank()) {
+                storedPin = hashPass(DEFAULT_PASS)
+                sp.edit().putString(KEY_PIN_HASH, storedPin).apply()
             }
+            val unlockedHash = sp.getString(KEY_UNLOCKED_HASH, null)
+            _isUnlocked.value = !unlockedHash.isNullOrBlank() && unlockedHash == storedPin
+            _betaChannelEnabled.value = sp.getBoolean(KEY_BETA_CHANNEL, false)
             _devOverlayEnabled.value = sp.getBoolean(KEY_DEV_OVERLAY, false)
             _forceWebPlayer.value = sp.getBoolean(KEY_FORCE_WEB, false)
             _turboScrollEnabled.value = sp.getBoolean(KEY_TURBO_SCROLL, false)
             _skipStreamProbe.value = sp.getBoolean(KEY_SKIP_PROBE, false)
         }
+        syncCloudPasswordAsync()
+    }
+
+    fun syncCloudPasswordAsync() {
+        devScope.launch {
+            try {
+                val req = Request.Builder()
+                    .url(CLOUD_DEV_URL)
+                    .header("Accept", "application/json")
+                    .get()
+                    .build()
+                NetworkClient.probeHttpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use
+                    val raw = resp.body?.string()?.trim().orEmpty()
+                    if (raw.startsWith("{")) {
+                        val obj = JSONObject(raw)
+                        val remoteHash = obj.optString("pinHash", "").trim()
+                        if (remoteHash.length == 64) {
+                            val sp = prefs
+                            val prevUnlocked = sp?.getString(KEY_UNLOCKED_HASH, null)
+                            sp?.edit()?.putString(KEY_PIN_HASH, remoteHash)?.apply()
+                            if (!prevUnlocked.isNullOrBlank() && prevUnlocked != remoteHash) {
+                                sp.edit().remove(KEY_UNLOCKED_HASH).apply()
+                                _isUnlocked.value = false
+                            }
+                            _cloudPinStatus.value = "Облако синхронизировано"
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     fun verifyPassword(input: String): Boolean {
         val stored = prefs?.getString(KEY_PIN_HASH, null) ?: hashPass(DEFAULT_PASS)
-        return hashPass(input.trim()) == stored
+        val inputHash = hashPass(input.trim())
+        val ok = inputHash == stored
+        if (ok) {
+            _isUnlocked.value = true
+            prefs?.edit()?.putString(KEY_UNLOCKED_HASH, inputHash)?.apply()
+        }
+        return ok
+    }
+
+    fun lockSession() {
+        _isUnlocked.value = false
+        prefs?.edit()?.remove(KEY_UNLOCKED_HASH)?.apply()
+        NetworkClient.log("Dev: сессия заблокирована")
     }
 
     fun changePassword(newPass: String): Boolean {
         val clean = newPass.trim()
         if (clean.length < 4) return false
-        prefs?.edit()?.putString(KEY_PIN_HASH, hashPass(clean))?.apply()
+        val newHash = hashPass(clean)
+        prefs?.edit()
+            ?.putString(KEY_PIN_HASH, newHash)
+            ?.putString(KEY_UNLOCKED_HASH, newHash)
+            ?.apply()
+        _isUnlocked.value = true
         NetworkClient.log("Пароль Dev-режима обновлён")
         return true
+    }
+
+    suspend fun changePasswordGlobal(newPass: String): Result<String> = withContext(Dispatchers.IO) {
+        val clean = newPass.trim()
+        if (clean.length < 4) return@withContext Result.failure(IllegalArgumentException("Минимум 4 символа"))
+        val newHash = hashPass(clean)
+        prefs?.edit()
+            ?.putString(KEY_PIN_HASH, newHash)
+            ?.putString(KEY_UNLOCKED_HASH, newHash)
+            ?.apply()
+        _isUnlocked.value = true
+        try {
+            val body = JSONObject().apply {
+                put("pinHash", newHash)
+                put("updatedAt", System.currentTimeMillis())
+            }
+            val req = Request.Builder()
+                .url(CLOUD_DEV_URL)
+                .put(body.toString().toRequestBody(JSON_MEDIA))
+                .header("Accept", "application/json")
+                .header("Content-Type", "application/json")
+                .build()
+            NetworkClient.probeHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    _cloudPinStatus.value = "Локально (HTTP ${resp.code})"
+                    return@withContext Result.failure(IllegalStateException("Сохранён локально, но Firebase HTTP ${resp.code}"))
+                }
+            }
+            _cloudPinStatus.value = "Облако обновлено"
+            NetworkClient.log("Dev: глобальный пароль обновлён в Firebase")
+            Result.success("Пароль обновлён глобально у всех пользователей")
+        } catch (t: Throwable) {
+            _cloudPinStatus.value = "Локально (нет сети)"
+            Result.failure(IllegalStateException("Сохранён локально, ошибка облака: ${t.javaClass.simpleName}"))
+        }
+    }
+
+    fun setBetaChannelEnabled(enabled: Boolean) {
+        _betaChannelEnabled.value = enabled
+        prefs?.edit()?.putBoolean(KEY_BETA_CHANNEL, enabled)?.apply()
+        NetworkClient.log("Канал обновлений: ${if (enabled) "BETA (микрообновления)" else "STABLE (только крупные)"}")
     }
 
     fun setDevOverlayEnabled(enabled: Boolean) {

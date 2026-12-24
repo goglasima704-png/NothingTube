@@ -627,6 +627,7 @@ private fun NothingTubeApp() {
     var devTapCount by remember { mutableStateOf(0) }
     var devLastTapMs by remember { mutableStateOf(0L) }
     val devOverlayEnabled by com.nothingtube.app.data.DevModeManager.devOverlayEnabled.collectAsState()
+    val isDevUnlocked by com.nothingtube.app.data.DevModeManager.isUnlocked.collectAsState()
     val turboScrollEnabled by com.nothingtube.app.data.DevModeManager.turboScrollEnabled.collectAsState()
     val updaterState by AppUpdater.state.collectAsState()
     LaunchedEffect(Unit) {
@@ -1906,16 +1907,21 @@ private fun NothingTubeApp() {
                                 interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                                 indication = null
                             ) {
-                                val now = System.currentTimeMillis()
-                                val next = if (now - devLastTapMs <= 1500L) devTapCount + 1 else 1
-                                devLastTapMs = now
-                                if (next >= 7) {
-                                    devTapCount = 0
-                                    NothingHaptics.confirm()
+                                if (isDevUnlocked) {
+                                    NothingHaptics.tick()
                                     showDevModeDialog = true
                                 } else {
-                                    devTapCount = next
-                                    if (next >= 5) NothingHaptics.tick()
+                                    val now = System.currentTimeMillis()
+                                    val next = if (now - devLastTapMs <= 1500L) devTapCount + 1 else 1
+                                    devLastTapMs = now
+                                    if (next >= 7) {
+                                        devTapCount = 0
+                                        NothingHaptics.confirm()
+                                        showDevModeDialog = true
+                                    } else {
+                                        devTapCount = next
+                                        if (next >= 5) NothingHaptics.tick()
+                                    }
                                 }
                             }
                     ) {

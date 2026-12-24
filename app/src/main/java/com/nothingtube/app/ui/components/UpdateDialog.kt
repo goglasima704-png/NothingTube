@@ -94,8 +94,8 @@ fun UpdateDialog(onDismiss: () -> Unit) {
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
-                                text = "ОБНОВЛЕНИЕ // ${release.tagName.uppercase()}",
-                                color = NothingColors.White,
+                                text = if (release.isPrerelease) "BETA // ${release.tagName.uppercase()}" else "ОБНОВЛЕНИЕ // ${release.tagName.uppercase()}",
+                                color = if (release.isPrerelease) Color(0xFFFFB300) else NothingColors.White,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp,
