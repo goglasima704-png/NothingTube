@@ -1,6 +1,14 @@
 package com.nothingtube.app.ui.components
 
 import android.content.Intent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,28 +22,30 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.QueueMusic
-import com.nothingtube.app.data.ContentFilterManager
 import androidx.compose.material.icons.rounded.Send
-import com.nothingtube.app.data.PlaybackQueueManager
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -54,6 +64,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -67,8 +79,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import com.nothingtube.app.data.ContentFilterManager
 import com.nothingtube.app.data.InnerTubeFallback
+import com.nothingtube.app.data.MenuCustomizationManager
 import com.nothingtube.app.data.NothingHaptics
+import com.nothingtube.app.data.PlaybackQueueManager
 import com.nothingtube.app.data.SocialFriendsManager
 import com.nothingtube.app.data.UserLibraryManager
 import com.nothingtube.app.data.VideoCardItem
@@ -89,14 +104,19 @@ internal fun VideoCardQuickActionDialog(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
-    val accent = rememberLiquidGlassAccentColor()
+    val rawAccent = rememberLiquidGlassAccentColor()
+    val accent = remember(rawAccent) {
+        if (rawAccent.luminance() < 0.24f) lerp(rawAccent, Color.White, 0.58f) else rawAccent
+    }
     val watchLater by UserLibraryManager.watchLater.collectAsState()
     val friends by SocialFriendsManager.friends.collectAsState()
     val wpState by WatchPartyManager.state.collectAsState()
+    val hiddenCardIds by MenuCustomizationManager.hiddenCardItems.collectAsState()
 
     val inWatchLater = remember(watchLater, video.url) { UserLibraryManager.isInWatchLater(video.url) }
     val videoId = remember(video.url) { InnerTubeFallback.extractVideoId(video.url) }
 
+    var editMode by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
     var isErr by remember { mutableStateOf(false) }
     var showDownloadPicker by remember { mutableStateOf(false) }
@@ -114,28 +134,31 @@ internal fun VideoCardQuickActionDialog(
     ) {
         Surface(
             shape = RoundedCornerShape(24.dp),
-            color = Color(0xF0121217),
+            color = Color(0xF2121217),
             border = BorderStroke(
                 1.dp,
-                Brush.verticalGradient(listOf(accent.copy(alpha = 0.72f), Color(0x28FFFFFF)))
+                Brush.verticalGradient(listOf(accent.copy(alpha = 0.65f), Color(0x28FFFFFF)))
             ),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 20.dp)
+                .heightIn(max = 580.dp)
+                .padding(horizontal = 16.dp, vertical = 18.dp)
+                .animateContentSize(spring(dampingRatio = 0.84f, stiffness = 380f))
         ) {
             Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth().padding(16.dp)
+                verticalArrangement = Arrangement.spacedBy(9.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
             ) {
-                // Шапка с превью видео
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(96.dp)
+                            .width(84.dp)
                             .aspectRatio(16f / 9f)
                             .clip(RoundedCornerShape(10.dp))
                             .background(NothingColors.SurfaceElevated)
@@ -151,7 +174,7 @@ internal fun VideoCardQuickActionDialog(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = video.title,
+                            text = if (editMode) "Настройка меню карточки" else video.title,
                             color = Color.White,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp,
@@ -159,13 +182,32 @@ internal fun VideoCardQuickActionDialog(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(modifier = Modifier.height(3.dp))
+                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = video.channel,
+                            text = if (editMode) "Выключи ненужные пункты" else video.channel,
                             color = NothingColors.TextSecondary,
                             fontSize = 11.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(if (editMode) Color(0x2830D158) else Color(0x24FFFFFF))
+                            .border(0.8.dp, if (editMode) Color(0xFF30D158) else Color.Transparent, CircleShape)
+                            .clickable {
+                                NothingHaptics.tick()
+                                editMode = !editMode
+                            }
+                    ) {
+                        Icon(
+                            imageVector = if (editMode) Icons.Rounded.Check else Icons.Rounded.Tune,
+                            contentDescription = "Настроить",
+                            tint = if (editMode) Color(0xFF30D158) else Color.White,
+                            modifier = Modifier.size(15.dp)
                         )
                     }
                     Box(
@@ -182,314 +224,379 @@ internal fun VideoCardQuickActionDialog(
 
                 Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Color(0x1FFFFFFF)))
 
-                // Основные действия
-                QuickMenuActionRow(
-                    icon = Icons.Rounded.PlayArrow,
-                    title = "Открыть видео",
-                    accent = accent,
-                    highlight = true,
-                    onClick = {
-                        NothingHaptics.tap()
-                        onDismiss()
-                        onOpenVideo()
-                    }
-                )
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    QuickMenuMiniBtn(
-                        icon = Icons.Rounded.PlaylistPlay,
-                        label = "ИГРАТЬ СЛЕД.",
-                        accent = accent,
-                        onClick = {
-                            PlaybackQueueManager.playNext(video)
-                            NothingHaptics.confirm()
-                            isErr = false
-                            note = "Поставлено следующим в очередь (${PlaybackQueueManager.queue.value.size})"
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                    QuickMenuMiniBtn(
-                        icon = Icons.Rounded.QueueMusic,
-                        label = "В ОЧЕРЕДЬ",
-                        accent = accent,
-                        onClick = {
-                            PlaybackQueueManager.enqueue(video)
-                            NothingHaptics.confirm()
-                            isErr = false
-                            note = "Добавлено в конец очереди (${PlaybackQueueManager.queue.value.size})"
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                QuickMenuActionRow(
-                    icon = if (inWatchLater) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                    title = if (inWatchLater) "Убрать из «Смотреть позже»" else "Добавить в «Смотреть позже»",
-                    accent = accent,
-                    highlight = inWatchLater,
-                    onClick = {
-                        NothingHaptics.confirm()
-                        val added = UserLibraryManager.toggleWatchLater(video)
-                        isErr = false
-                        note = if (added) "Добавлено в «Смотреть позже»" else "Удалено из «Смотреть позже»"
-                    }
-                )
-
-                QuickMenuActionRow(
-                    icon = Icons.Rounded.Download,
-                    title = if (showDownloadPicker) "Скрыть выбор качества" else "Скачать видео",
-                    accent = accent,
-                    highlight = showDownloadPicker,
-                    onClick = {
-                        NothingHaptics.tick()
-                        showDownloadPicker = !showDownloadPicker
-                        if (showDownloadPicker && qualityChoices.isEmpty() && !loadingStreams) {
-                            loadingStreams = true
-                            note = null
-                            scope.launch {
-                                try {
-                                    val qs = YouTubeRepository.loadDownloadQualities(video.url)
-                                    qualityChoices = qs.take(7)
-                                    if (qualityChoices.isEmpty()) {
-                                        isErr = true
-                                        note = "Прямые потоки не найдены — открой видео"
-                                    }
-                                } catch (t: Throwable) {
-                                    isErr = true
-                                    note = "Не удалось получить потоки: ${t.message?.take(45) ?: "ошибка"}"
-                                } finally {
-                                    loadingStreams = false
-                                }
-                            }
-                        }
-                    }
-                )
-
-                if (showDownloadPicker) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0x1CFFFFFF))
-                            .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(14.dp))
-                            .padding(10.dp)
-                    ) {
-                        if (!videoId.isNullOrBlank()) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    if (editMode) {
+                        MenuCustomizationManager.cardMenuCatalog.forEach { def ->
+                            val visible = def.id !in hiddenCardIds
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = "Русская озвучка (Яндекс / YT)",
-                                    color = Color.White,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Switch(
-                                    checked = wantRuDub,
-                                    onCheckedChange = { wantRuDub = it },
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = Color.White,
-                                        checkedTrackColor = Color(0xFF30D158),
-                                        uncheckedThumbColor = NothingColors.TextSecondary,
-                                        uncheckedTrackColor = NothingColors.Surface,
-                                        uncheckedBorderColor = NothingColors.Border
-                                    )
-                                )
-                            }
-                        }
-                        if (loadingStreams) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                CircularProgressIndicator(color = accent, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                                Text("Загрузка качеств...", color = NothingColors.TextSecondary, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
-                            }
-                        } else if (qualityChoices.isNotEmpty()) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-                            ) {
-                                qualityChoices.forEach { opt ->
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(accent)
-                                            .clickable {
-                                                NothingHaptics.confirm()
-                                                VideoDownloadManager.startDownload(
-                                                    context = context,
-                                                    title = video.title,
-                                                    quality = opt,
-                                                    userAgent = opt.userAgent,
-                                                    videoId = videoId,
-                                                    preferRussianDub = wantRuDub
-                                                )
-                                                isErr = false
-                                                note = "Загрузка ${opt.label} запущена — вкладка ФАЙЛЫ"
-                                                showDownloadPicker = false
-                                            }
-                                            .padding(horizontal = 12.dp, vertical = 7.dp)
-                                    ) {
-                                        Text(opt.label, color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                QuickMenuActionRow(
-                    icon = Icons.Rounded.Send,
-                    title = if (friends.isEmpty()) "Отправить другу (добавь друзей в «Вместе»)" else "Отправить другу в личный чат",
-                    accent = accent,
-                    highlight = showFriendsRow,
-                    onClick = {
-                        NothingHaptics.tick()
-                        if (friends.isEmpty()) {
-                            isErr = false
-                            note = "Сначала добавь друга на вкладке «Друзья» в кнопке группы"
-                        } else {
-                            showFriendsRow = !showFriendsRow
-                        }
-                    }
-                )
-
-                if (showFriendsRow && friends.isNotEmpty()) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-                    ) {
-                        friends.forEach { f ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(Color(0x24FFFFFF))
-                                    .border(1.dp, if (f.isOnline) Color(0xFF30D158).copy(alpha = 0.7f) else Color(0x30FFFFFF), CircleShape)
-                                    .clickable(enabled = !busy) {
-                                        busy = true
-                                        scope.launch {
-                                            val res = SocialFriendsManager.sendDirectMessage(f.code, "Посмотри это видео!", video)
-                                            res.onSuccess {
-                                                NothingHaptics.confirm()
-                                                isErr = false
-                                                note = "Видео отправлено: ${f.name}"
-                                                showFriendsRow = false
-                                            }.onFailure {
-                                                isErr = true
-                                                note = it.message ?: "Ошибка отправки"
-                                            }
-                                            busy = false
-                                        }
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(13.dp))
+                                    .background(Color(0x16FFFFFF))
+                                    .clickable {
+                                        NothingHaptics.tick()
+                                        MenuCustomizationManager.toggleCardItem(def.id)
                                     }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(if (f.isOnline) Color(0xFF30D158) else NothingColors.TextMuted)
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(def.title, color = Color.White, fontWeight = FontWeight.Medium, fontSize = 12.5.sp)
+                                    Text(def.subtitle, color = NothingColors.TextSecondary, fontSize = 10.5.sp)
+                                }
+                                Switch(
+                                    checked = visible,
+                                    onCheckedChange = {
+                                        NothingHaptics.tick()
+                                        MenuCustomizationManager.toggleCardItem(def.id)
+                                    },
+                                    colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Color(0xFF30D158))
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(f.name, color = Color.White, fontSize = 11.sp, maxLines = 1)
                             }
                         }
-                    }
-                }
-
-                if (wpState.isActive) {
-                    QuickMenuActionRow(
-                        icon = Icons.Rounded.PlaylistAdd,
-                        title = "В общую очередь комнаты ${wpState.roomCode}",
-                        accent = Color(0xFF30D158),
-                        highlight = true,
-                        onClick = {
-                            val added = WatchPartyManager.addToRoomQueue(video)
-                            NothingHaptics.confirm()
-                            isErr = false
-                            note = if (added) "Добавлено в очередь комнаты ${wpState.roomCode}" else "Уже есть в очереди комнаты"
+                        if (hiddenCardIds.isNotEmpty()) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(CircleShape)
+                                    .background(Color(0x1EFFFFFF))
+                                    .clickable {
+                                        NothingHaptics.tick()
+                                        MenuCustomizationManager.resetCardMenu()
+                                    }
+                                    .padding(vertical = 8.dp)
+                            ) {
+                                Text("Показать все пункты", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
                         }
-                    )
-                }
-                QuickMenuActionRow(
-                    icon = Icons.Rounded.Groups,
-                    title = if (wpState.isActive) "Включить в комнате ${wpState.roomCode}" else "Создать комнату «Смотреть вместе»",
-                    accent = accent,
-                    highlight = wpState.isActive,
-                    onClick = {
-                        if (busy) return@QuickMenuActionRow
-                        busy = true
-                        scope.launch {
-                            if (wpState.isActive) {
-                                WatchPartyManager.pushVideoChange(video)
-                                NothingHaptics.confirm()
-                                busy = false
+                    } else {
+                        QuickMenuActionRow(
+                            icon = Icons.Rounded.PlayArrow,
+                            title = "Открыть видео",
+                            accent = accent,
+                            highlight = true,
+                            onClick = {
+                                NothingHaptics.tap()
                                 onDismiss()
                                 onOpenVideo()
-                            } else {
-                                val res = WatchPartyManager.createRoom(video, 0f, true, 1f)
-                                busy = false
-                                res.onSuccess {
+                            }
+                        )
+
+                        if ("queue_row" !in hiddenCardIds) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                QuickMenuMiniBtn(
+                                    icon = Icons.Rounded.PlaylistPlay,
+                                    label = "ИГРАТЬ СЛЕД.",
+                                    accent = accent,
+                                    onClick = {
+                                        PlaybackQueueManager.playNext(video)
+                                        NothingHaptics.confirm()
+                                        isErr = false
+                                        note = "Поставлено следующим в очередь (${PlaybackQueueManager.queue.value.size})"
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                QuickMenuMiniBtn(
+                                    icon = Icons.Rounded.QueueMusic,
+                                    label = "В ОЧЕРЕДЬ",
+                                    accent = accent,
+                                    onClick = {
+                                        PlaybackQueueManager.enqueue(video)
+                                        NothingHaptics.confirm()
+                                        isErr = false
+                                        note = "Добавлено в конец очереди (${PlaybackQueueManager.queue.value.size})"
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+
+                        if ("watch_later" !in hiddenCardIds) {
+                            QuickMenuActionRow(
+                                icon = if (inWatchLater) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                title = if (inWatchLater) "Убрать из «Смотреть позже»" else "Добавить в «Смотреть позже»",
+                                accent = accent,
+                                highlight = inWatchLater,
+                                onClick = {
                                     NothingHaptics.confirm()
-                                    onDismiss()
-                                    onOpenVideo()
-                                }.onFailure {
-                                    isErr = true
-                                    note = it.message ?: "Ошибка создания комнаты"
+                                    val added = UserLibraryManager.toggleWatchLater(video)
+                                    isErr = false
+                                    note = if (added) "Добавлено в «Смотреть позже»" else "Удалено из «Смотреть позже»"
+                                }
+                            )
+                        }
+
+                        if ("download" !in hiddenCardIds) {
+                            QuickMenuActionRow(
+                                icon = Icons.Rounded.Download,
+                                title = if (showDownloadPicker) "Скрыть выбор качества" else "Скачать видео",
+                                accent = accent,
+                                highlight = showDownloadPicker,
+                                onClick = {
+                                    NothingHaptics.tick()
+                                    showDownloadPicker = !showDownloadPicker
+                                    if (showDownloadPicker && qualityChoices.isEmpty() && !loadingStreams) {
+                                        loadingStreams = true
+                                        note = null
+                                        scope.launch {
+                                            try {
+                                                val qs = YouTubeRepository.loadDownloadQualities(video.url)
+                                                qualityChoices = qs.take(7)
+                                                if (qualityChoices.isEmpty()) {
+                                                    isErr = true
+                                                    note = "Прямые потоки не найдены — открой видео"
+                                                }
+                                            } catch (t: Throwable) {
+                                                isErr = true
+                                                note = "Не удалось получить потоки: ${t.message?.take(45) ?: "ошибка"}"
+                                            } finally {
+                                                loadingStreams = false
+                                            }
+                                        }
+                                    }
+                                }
+                            )
+
+                            AnimatedVisibility(
+                                visible = showDownloadPicker,
+                                enter = expandVertically(spring(dampingRatio = 0.85f, stiffness = 400f)) + fadeIn(tween(150)),
+                                exit = shrinkVertically(tween(150)) + fadeOut(tween(120))
+                            ) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color(0x1CFFFFFF))
+                                        .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(14.dp))
+                                        .padding(10.dp)
+                                ) {
+                                    if (!videoId.isNullOrBlank()) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("Русская озвучка (Яндекс / YT)", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                                            Switch(
+                                                checked = wantRuDub,
+                                                onCheckedChange = { wantRuDub = it },
+                                                colors = SwitchDefaults.colors(
+                                                    checkedThumbColor = Color.White,
+                                                    checkedTrackColor = Color(0xFF30D158),
+                                                    uncheckedThumbColor = NothingColors.TextSecondary,
+                                                    uncheckedTrackColor = NothingColors.Surface,
+                                                    uncheckedBorderColor = NothingColors.Border
+                                                )
+                                            )
+                                        }
+                                    }
+                                    if (loadingStreams) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            CircularProgressIndicator(color = accent, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                                            Text("Загрузка качеств...", color = NothingColors.TextSecondary, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                                        }
+                                    } else if (qualityChoices.isNotEmpty()) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                                        ) {
+                                            qualityChoices.forEach { opt ->
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(CircleShape)
+                                                        .background(NothingColors.Red)
+                                                        .clickable {
+                                                            NothingHaptics.confirm()
+                                                            VideoDownloadManager.startDownload(
+                                                                context = context,
+                                                                title = video.title,
+                                                                quality = opt,
+                                                                userAgent = opt.userAgent,
+                                                                videoId = videoId,
+                                                                preferRussianDub = wantRuDub
+                                                            )
+                                                            isErr = false
+                                                            note = "Загрузка ${opt.label} запущена — вкладка ФАЙЛЫ"
+                                                            showDownloadPicker = false
+                                                        }
+                                                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                                                ) {
+                                                    Text(opt.label, color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
-                    }
-                )
 
-                QuickMenuActionRow(
-                    icon = Icons.Rounded.Block,
-                    title = "Скрыть канал «${video.channel.take(26)}» (Анти-спойлер)",
-                    accent = accent,
-                    highlight = false,
-                    onClick = {
-                        val ok = ContentFilterManager.addBlockedChannel(video.channel)
-                        NothingHaptics.confirm()
-                        isErr = false
-                        note = if (ok) "Канал скрыт из ленты (вернуть можно в Настройках)" else "Канал уже скрыт"
-                    }
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    QuickMenuMiniBtn(
-                        icon = Icons.Rounded.Share,
-                        label = "ПОДЕЛИТЬСЯ",
-                        accent = accent,
-                        onClick = {
-                            NothingHaptics.tick()
-                            try {
-                                val shareUrl = videoId?.let { "https://youtu.be/$it" } ?: video.url
-                                val i = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, shareUrl)
+                        if ("send_friend" !in hiddenCardIds) {
+                            QuickMenuActionRow(
+                                icon = Icons.Rounded.Send,
+                                title = if (friends.isEmpty()) "Отправить другу (добавь друзей в «Вместе»)" else "Отправить другу в личный чат",
+                                accent = accent,
+                                highlight = showFriendsRow,
+                                onClick = {
+                                    NothingHaptics.tick()
+                                    if (friends.isEmpty()) {
+                                        isErr = false
+                                        note = "Сначала добавь друга на вкладке «Друзья» в кнопке группы"
+                                    } else {
+                                        showFriendsRow = !showFriendsRow
+                                    }
                                 }
-                                context.startActivity(Intent.createChooser(i, "Поделиться видео"))
-                            } catch (_: Throwable) {
+                            )
+
+                            AnimatedVisibility(
+                                visible = showFriendsRow && friends.isNotEmpty(),
+                                enter = expandVertically(spring(dampingRatio = 0.85f, stiffness = 400f)) + fadeIn(tween(150)),
+                                exit = shrinkVertically(tween(140)) + fadeOut(tween(110))
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                                ) {
+                                    friends.forEach { f ->
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(Color(0x24FFFFFF))
+                                                .border(1.dp, if (f.isOnline) Color(0xFF30D158).copy(alpha = 0.7f) else Color(0x30FFFFFF), CircleShape)
+                                                .clickable(enabled = !busy) {
+                                                    busy = true
+                                                    scope.launch {
+                                                        val res = SocialFriendsManager.sendDirectMessage(f.code, "Посмотри это видео!", video)
+                                                        res.onSuccess {
+                                                            NothingHaptics.confirm()
+                                                            isErr = false
+                                                            note = "Видео отправлено: ${f.name}"
+                                                            showFriendsRow = false
+                                                        }.onFailure {
+                                                            isErr = true
+                                                            note = it.message ?: "Ошибка отправки"
+                                                        }
+                                                        busy = false
+                                                    }
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                        ) {
+                                            Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(if (f.isOnline) Color(0xFF30D158) else NothingColors.TextMuted))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(f.name, color = Color.White, fontSize = 11.sp, maxLines = 1)
+                                        }
+                                    }
+                                }
                             }
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                    QuickMenuMiniBtn(
-                        icon = Icons.Rounded.ContentCopy,
-                        label = "КОПИРОВАТЬ",
-                        accent = accent,
-                        onClick = {
-                            val shareUrl = videoId?.let { "https://youtu.be/$it" } ?: video.url
-                            clipboard.setText(AnnotatedString(shareUrl))
-                            NothingHaptics.confirm()
-                            isErr = false
-                            note = "Ссылка скопирована"
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
+                        }
+
+                        if ("watch_party" !in hiddenCardIds) {
+                            if (wpState.isActive) {
+                                QuickMenuActionRow(
+                                    icon = Icons.Rounded.PlaylistAdd,
+                                    title = "В общую очередь комнаты ${wpState.roomCode}",
+                                    accent = Color(0xFF30D158),
+                                    highlight = true,
+                                    onClick = {
+                                        val added = WatchPartyManager.addToRoomQueue(video)
+                                        NothingHaptics.confirm()
+                                        isErr = false
+                                        note = if (added) "Добавлено в очередь комнаты ${wpState.roomCode}" else "Уже есть в очереди комнаты"
+                                    }
+                                )
+                            }
+                            QuickMenuActionRow(
+                                icon = Icons.Rounded.Groups,
+                                title = if (wpState.isActive) "Включить в комнате ${wpState.roomCode}" else "Создать комнату «Смотреть вместе»",
+                                accent = accent,
+                                highlight = wpState.isActive,
+                                onClick = {
+                                    if (busy) return@QuickMenuActionRow
+                                    busy = true
+                                    scope.launch {
+                                        if (wpState.isActive) {
+                                            WatchPartyManager.pushVideoChange(video)
+                                            NothingHaptics.confirm()
+                                            busy = false
+                                            onDismiss()
+                                            onOpenVideo()
+                                        } else {
+                                            val res = WatchPartyManager.createRoom(video, 0f, true, 1f)
+                                            busy = false
+                                            res.onSuccess {
+                                                NothingHaptics.confirm()
+                                                onDismiss()
+                                                onOpenVideo()
+                                            }.onFailure {
+                                                isErr = true
+                                                note = it.message ?: "Ошибка создания комнаты"
+                                            }
+                                        }
+                                    }
+                                }
+                            )
+                        }
+
+                        if ("hide_channel" !in hiddenCardIds) {
+                            QuickMenuActionRow(
+                                icon = Icons.Rounded.Block,
+                                title = "Скрыть канал «${video.channel.take(26)}» (Анти-спойлер)",
+                                accent = accent,
+                                highlight = false,
+                                onClick = {
+                                    val ok = ContentFilterManager.addBlockedChannel(video.channel)
+                                    NothingHaptics.confirm()
+                                    isErr = false
+                                    note = if (ok) "Канал скрыт из ленты (вернуть можно в Настройках)" else "Канал уже скрыт"
+                                }
+                            )
+                        }
+
+                        if ("share_copy" !in hiddenCardIds) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                QuickMenuMiniBtn(
+                                    icon = Icons.Rounded.Share,
+                                    label = "ПОДЕЛИТЬСЯ",
+                                    accent = accent,
+                                    onClick = {
+                                        NothingHaptics.tick()
+                                        try {
+                                            val shareUrl = videoId?.let { "https://youtu.be/$it" } ?: video.url
+                                            val i = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_TEXT, shareUrl)
+                                            }
+                                            context.startActivity(Intent.createChooser(i, "Поделиться видео"))
+                                        } catch (_: Throwable) {
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                QuickMenuMiniBtn(
+                                    icon = Icons.Rounded.ContentCopy,
+                                    label = "КОПИРОВАТЬ",
+                                    accent = accent,
+                                    onClick = {
+                                        val shareUrl = videoId?.let { "https://youtu.be/$it" } ?: video.url
+                                        clipboard.setText(AnnotatedString(shareUrl))
+                                        NothingHaptics.confirm()
+                                        isErr = false
+                                        note = "Ссылка скопирована"
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
                 }
 
                 if (!note.isNullOrBlank()) {
@@ -521,8 +628,8 @@ private fun QuickMenuActionRow(
             .clip(RoundedCornerShape(14.dp))
             .background(if (highlight) accent.copy(alpha = 0.16f) else Color(0x18FFFFFF))
             .border(1.dp, if (highlight) accent.copy(alpha = 0.55f) else Color(0x22FFFFFF), RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .bounceClickable(scaleDown = 0.98f, haptic = false, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 9.dp)
     ) {
         Icon(icon, contentDescription = null, tint = if (highlight) accent else Color.White, modifier = Modifier.size(18.dp))
         Text(
@@ -552,7 +659,7 @@ private fun QuickMenuMiniBtn(
             .clip(RoundedCornerShape(12.dp))
             .background(Color(0x1AFFFFFF))
             .border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
+            .bounceClickable(scaleDown = 0.96f, haptic = false, onClick = onClick)
             .padding(vertical = 9.dp, horizontal = 8.dp)
     ) {
         Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(15.dp))

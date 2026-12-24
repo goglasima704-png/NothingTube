@@ -47,9 +47,17 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Whatshot
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import com.nothingtube.app.data.MenuCustomizationManager
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Refresh
@@ -832,14 +840,14 @@ private fun YtQuickActionRow(
         modifier = Modifier
             .fillMaxWidth()
             .bounceClickable(scaleDown = 0.98f, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
-        Icon(icon, contentDescription = null, tint = NothingColors.White, modifier = Modifier.size(22.dp))
+        Icon(icon, contentDescription = null, tint = NothingColors.White, modifier = Modifier.size(20.dp))
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = NothingColors.White, fontWeight = FontWeight.Medium, fontSize = 15.sp)
+            Text(title, color = NothingColors.White, fontWeight = FontWeight.Medium, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (subtitle.isNotBlank()) {
-                Text(subtitle, color = NothingColors.TextSecondary, fontSize = 11.5.sp)
+                Text(subtitle, color = NothingColors.TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -852,6 +860,8 @@ internal fun PlayerQuickMoreSheet(
     queueCount: Int = 0,
     topMomentsCount: Int = 0,
     isDigestActive: Boolean = false,
+    statsForNerdsEnabled: Boolean = false,
+    onToggleStatsForNerds: () -> Unit = {},
     onOpenTranscriptSearch: () -> Unit = {},
     onOpenTopMoments: () -> Unit = {},
     onOpenQueue: () -> Unit = {},
@@ -866,6 +876,8 @@ internal fun PlayerQuickMoreSheet(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val watchPartyState by WatchPartyManager.state.collectAsState()
+    val hiddenIds by MenuCustomizationManager.hiddenPlayerItems.collectAsState()
+    var editMode by remember { mutableStateOf(false) }
     val isLight = NothingColors.isLightTheme
     val accent = NothingColors.Red
     val sheetFill = if (isLight) NothingColors.Surface else Color(0xF5121219)
@@ -892,6 +904,8 @@ internal fun PlayerQuickMoreSheet(
             border = BorderStroke(1.dp, sheetBorder),
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(max = 520.dp)
+                .animateContentSize(spring(dampingRatio = 0.84f, stiffness = 380f))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -902,70 +916,196 @@ internal fun PlayerQuickMoreSheet(
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterHorizontally)
-                        .padding(bottom = 8.dp)
+                        .padding(bottom = 6.dp)
                         .width(42.dp)
                         .height(4.dp)
                         .clip(CircleShape)
                         .background(if (isLight) Color(0xFFBEBECA) else Color(0x4DFFFFFF))
                         .clickable(onClick = onDismiss)
                 )
-                if (!isLocalFile) {
-                    YtQuickActionRow(Icons.Rounded.Search, "Поиск слов в видео", "Найти нужный момент по субтитрам") {
-                        onDismiss()
-                        onOpenTranscriptSearch()
-                    }
-                    if (topMomentsCount > 0) {
-                        YtQuickActionRow(
-                            Icons.Rounded.Whatshot,
-                            if (isDigestActive) "Топ-моменты (Дайджест активен)" else "Топ-моменты ($topMomentsCount)",
-                            "Прыжок по пикам и режим Дайджеста"
-                        ) {
-                            onDismiss()
-                            onOpenTopMoments()
-                        }
-                    }
-                }
-                YtQuickActionRow(Icons.Rounded.CameraAlt, "Скриншот чистого кадра", "Без интерфейса и рамок в Pictures/NothingTube") {
-                    onDismiss()
-                    onCaptureScreenshot()
-                }
-                YtQuickActionRow(
-                    Icons.Rounded.QueueMusic,
-                    if (queueCount > 0) "Очередь воспроизведения ($queueCount)" else "Очередь воспроизведения",
-                    if (queueCount > 0) "Порядок следующих видео" else "Добавляй ролики через ⋮ на карточках"
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
                 ) {
-                    onDismiss()
-                    onOpenQueue()
-                }
-                if (isLocalFile) {
-                    YtQuickActionRow(Icons.Rounded.Download, "Сохранить в Галерею", "Экспортировать в Movies/NothingTube") {
-                        onDismiss()
-                        val localPath = android.net.Uri.parse(localFileUrl).path ?: localFileUrl.removePrefix("file://")
-                        scope.launch {
-                            val res = com.nothingtube.app.data.VideoDownloadManager.exportToGallery(context, localPath)
-                            onExportBanner(res)
+                    Text(
+                        text = if (editMode) "Настройка меню" else "Действия",
+                        color = NothingColors.TextSecondary,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (editMode && hiddenIds.isNotEmpty()) {
+                            Text(
+                                text = "Сброс",
+                                color = NothingColors.TextSecondary,
+                                fontSize = 11.5.sp,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { MenuCustomizationManager.resetPlayerMenu() }
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (editMode) Color(0x2830D158) else NothingColors.SurfaceElevated)
+                                .border(0.75.dp, if (editMode) Color(0xFF30D158) else NothingColors.Border, CircleShape)
+                                .bounceClickable(scaleDown = 0.94f) { editMode = !editMode }
+                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (editMode) Icons.Rounded.Check else Icons.Rounded.Tune,
+                                contentDescription = "Настроить",
+                                tint = if (editMode) Color(0xFF30D158) else NothingColors.White,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (editMode) "Готово" else "Настроить",
+                                color = if (editMode) Color(0xFF30D158) else NothingColors.White,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 11.sp
+                            )
                         }
                     }
-                } else {
-                    YtQuickActionRow(Icons.Rounded.Download, "Скачать", "") {
-                        onDismiss()
-                        onOpenDownload()
-                    }
-                    YtQuickActionRow(Icons.Rounded.Translate, "Звуковая дорожка", "") {
-                        onDismiss()
-                        onToggleRuDub()
-                    }
-                    YtQuickActionRow(
-                        Icons.Rounded.Groups,
-                        if (watchPartyState.isActive) "Смотреть вместе (${watchPartyState.memberCount})" else "Смотреть вместе",
-                        ""
-                    ) {
-                        onDismiss()
-                        onOpenWatchParty()
-                    }
-                    YtQuickActionRow(Icons.Rounded.Refresh, "Обновить поток", "") {
-                        onDismiss()
-                        onReloadStream()
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    if (editMode) {
+                        MenuCustomizationManager.playerMenuCatalog.forEach { def ->
+                            val visible = def.id !in hiddenIds
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        NothingHaptics.tick()
+                                        MenuCustomizationManager.togglePlayerItem(def.id)
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                    Text(def.title, color = NothingColors.White, fontWeight = FontWeight.Medium, fontSize = 13.5.sp)
+                                    Text(def.subtitle, color = NothingColors.TextSecondary, fontSize = 11.sp)
+                                }
+                                Switch(
+                                    checked = visible,
+                                    onCheckedChange = {
+                                        NothingHaptics.tick()
+                                        MenuCustomizationManager.togglePlayerItem(def.id)
+                                    },
+                                    colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Color(0xFF30D158))
+                                )
+                            }
+                        }
+                    } else {
+                        var renderedAny = false
+                        if (!isLocalFile && "transcript_search" !in hiddenIds) {
+                            renderedAny = true
+                            YtQuickActionRow(Icons.Rounded.Search, "Поиск слов в видео", "Найти момент по субтитрам") {
+                                onDismiss()
+                                onOpenTranscriptSearch()
+                            }
+                        }
+                        if (!isLocalFile && topMomentsCount > 0 && "top_moments" !in hiddenIds) {
+                            renderedAny = true
+                            YtQuickActionRow(
+                                Icons.Rounded.Whatshot,
+                                if (isDigestActive) "Топ-моменты (Дайджест активен)" else "Топ-моменты ($topMomentsCount)",
+                                "Прыжок по пикам и режим Дайджеста"
+                            ) {
+                                onDismiss()
+                                onOpenTopMoments()
+                            }
+                        }
+                        if ("screenshot" !in hiddenIds) {
+                            renderedAny = true
+                            YtQuickActionRow(Icons.Rounded.CameraAlt, "Скриншот чистого кадра", "Pictures/NothingTube") {
+                                onDismiss()
+                                onCaptureScreenshot()
+                            }
+                        }
+                        if ("queue" !in hiddenIds) {
+                            renderedAny = true
+                            YtQuickActionRow(
+                                Icons.Rounded.QueueMusic,
+                                if (queueCount > 0) "Очередь воспроизведения ($queueCount)" else "Очередь воспроизведения",
+                                if (queueCount > 0) "Порядок следующих видео" else "Добавляй ролики через ⋮"
+                            ) {
+                                onDismiss()
+                                onOpenQueue()
+                            }
+                        }
+                        if (isLocalFile) {
+                            renderedAny = true
+                            YtQuickActionRow(Icons.Rounded.Download, "Сохранить в Галерею", "Movies/NothingTube") {
+                                onDismiss()
+                                val localPath = android.net.Uri.parse(localFileUrl).path ?: localFileUrl.removePrefix("file://")
+                                scope.launch {
+                                    val res = com.nothingtube.app.data.VideoDownloadManager.exportToGallery(context, localPath)
+                                    onExportBanner(res)
+                                }
+                            }
+                        } else {
+                            if ("download" !in hiddenIds) {
+                                renderedAny = true
+                                YtQuickActionRow(Icons.Rounded.Download, "Скачать", "") {
+                                    onDismiss()
+                                    onOpenDownload()
+                                }
+                            }
+                            if ("audio_track" !in hiddenIds) {
+                                renderedAny = true
+                                YtQuickActionRow(Icons.Rounded.Translate, "Звуковая дорожка", "") {
+                                    onDismiss()
+                                    onToggleRuDub()
+                                }
+                            }
+                            if ("watch_party" !in hiddenIds) {
+                                renderedAny = true
+                                YtQuickActionRow(
+                                    Icons.Rounded.Groups,
+                                    if (watchPartyState.isActive) "Смотреть вместе (${watchPartyState.memberCount})" else "Смотреть вместе",
+                                    ""
+                                ) {
+                                    onDismiss()
+                                    onOpenWatchParty()
+                                }
+                            }
+                        }
+                        if ("stats_nerds" !in hiddenIds) {
+                            renderedAny = true
+                            YtQuickActionRow(
+                                Icons.Rounded.Speed,
+                                if (statsForNerdsEnabled) "Скрыть Stats for Nerds" else "Статистика (Stats for Nerds)",
+                                "Кодек, битрейт, буфер и тест кодеков"
+                            ) {
+                                onDismiss()
+                                onToggleStatsForNerds()
+                            }
+                        }
+                        if (!isLocalFile && "reload" !in hiddenIds) {
+                            renderedAny = true
+                            YtQuickActionRow(Icons.Rounded.Refresh, "Обновить поток", "") {
+                                onDismiss()
+                                onReloadStream()
+                            }
+                        }
+                        if (!renderedAny) {
+                            Text(
+                                text = "Все пункты скрыты — нажми «Настроить» сверху, чтобы вернуть нужные.",
+                                color = NothingColors.TextSecondary,
+                                fontSize = 12.5.sp,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
+                            )
+                        }
                     }
                 }
             }

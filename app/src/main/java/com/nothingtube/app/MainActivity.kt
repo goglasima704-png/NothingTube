@@ -522,6 +522,7 @@ class MainActivity : ComponentActivity() {
         com.nothingtube.app.data.WatchPartyManager.init(applicationContext)
         com.nothingtube.app.data.AutoDownloadChannelsManager.init(applicationContext)
         com.nothingtube.app.data.ContentFilterManager.init(applicationContext)
+        com.nothingtube.app.data.MenuCustomizationManager.init(applicationContext)
         window?.decorView?.post {
             com.nothingtube.app.data.SocialFriendsManager.init(applicationContext)
             VideoDownloadManager.refreshSavedFiles(applicationContext)
@@ -785,6 +786,7 @@ private fun NothingTubeApp() {
     var feedRefreshNonce by remember { mutableStateOf(0) }
 
     val downloadTasks by VideoDownloadManager.tasks.collectAsState()
+    val resumableDownloads by VideoDownloadManager.resumableDownloads.collectAsState()
     val savedFiles by VideoDownloadManager.savedFiles.collectAsState()
     val offlineProgressMap by VideoDownloadManager.offlineProgress.collectAsState()
     val queuedDownloadsCount by VideoDownloadManager.queuedCount.collectAsState()
@@ -1785,7 +1787,11 @@ private fun NothingTubeApp() {
                 val filteredSuggestions = remember(searchSuggestions, historyLowerSet) {
                     searchSuggestions.filter { it.lowercase() !in historyLowerSet }
                 }
-                if (!showSearchSuggestions && (searchItems.isNotEmpty() || !searchFilter.isDefault)) {
+                AnimatedVisibility(
+                    visible = !showSearchSuggestions && (searchItems.isNotEmpty() || !searchFilter.isDefault),
+                    enter = expandVertically(spring(dampingRatio = 0.85f, stiffness = 400f)) + fadeIn(tween(180)),
+                    exit = shrinkVertically(tween(150)) + fadeOut(tween(120))
+                ) {
                     val sortLabel = when (searchFilter.sort) {
                         "views" -> "По просмотрам"
                         "date" -> "Сначала новые"
@@ -2661,6 +2667,76 @@ private fun NothingTubeApp() {
                                 }
                             }
 
+                            if (resumableDownloads.isNotEmpty()) {
+                                item {
+                                    Row(
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "ПРЕРВАННЫЕ ЗАГРУЗКИ (${resumableDownloads.size})",
+                                            color = Color(0xFFFFB300),
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp,
+                                            letterSpacing = 1.3.sp
+                                        )
+                                        NothingPillTag(
+                                            text = "ДОКАЧАТЬ ВСЕ",
+                                            accent = true,
+                                            onClick = { VideoDownloadManager.resumeAllInterrupted(context) }
+                                        )
+                                    }
+                                }
+                                items(resumableDownloads, key = { "res_${it.taskId}" }) { rec ->
+                                    val savedMb = rec.partialBytesOnDisk() / (1024.0 * 1024.0)
+                                    Surface(
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = if (NothingColors.isLightTheme) NothingColors.Surface else Color(0xEB151318),
+                                        border = BorderStroke(0.9.dp, Color(0xFFFFB300).copy(alpha = 0.65f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            modifier = Modifier.fillMaxWidth().padding(13.dp)
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "${rec.title} [${rec.qualityLabel}]",
+                                                    color = NothingColors.White,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = 13.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Spacer(modifier = Modifier.height(3.dp))
+                                                Text(
+                                                    text = if (savedMb >= 0.1) String.format(java.util.Locale.US, "Сохранено %.1f МБ — можно докачать", savedMb) else "Прервано — готово к докачке",
+                                                    color = Color(0xFFFFB300),
+                                                    fontSize = 11.sp
+                                                )
+                                            }
+                                            NothingPillTag(
+                                                text = "ДОКАЧАТЬ",
+                                                accent = true,
+                                                onClick = { VideoDownloadManager.resumeInterruptedDownload(context, rec) }
+                                            )
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .size(28.dp)
+                                                    .clip(CircleShape)
+                                                    .background(NothingColors.SurfaceElevated)
+                                                    .clickable { VideoDownloadManager.discardResumableDownload(rec.taskId) }
+                                            ) {
+                                                Icon(Icons.Rounded.Close, contentDescription = "Удалить", tint = NothingColors.TextSecondary, modifier = Modifier.size(15.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             if (downloadTasks.isNotEmpty()) {
                                 item {
                                     Row(

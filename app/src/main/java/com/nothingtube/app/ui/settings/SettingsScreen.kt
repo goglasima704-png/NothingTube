@@ -130,6 +130,7 @@ fun SettingsScreen(
     var statusNote by remember { mutableStateOf<String?>(null) }
     var confirmLogout by remember { mutableStateOf(false) }
     var showAntiSpoilerDialog by remember { mutableStateOf(false) }
+    var showCodecTestDialog by remember { mutableStateOf(false) }
     var cacheMb by remember { mutableStateOf(NothingImageLoader.getDiskCacheSizeBytes(context) / (1024.0 * 1024.0)) }
 
     BackHandler(enabled = page != "main") {
@@ -157,6 +158,9 @@ fun SettingsScreen(
 
     if (showAntiSpoilerDialog) {
         com.nothingtube.app.ui.player.AntiSpoilerSettingsDialog(onDismiss = { showAntiSpoilerDialog = false })
+    }
+    if (showCodecTestDialog) {
+        com.nothingtube.app.ui.player.DeviceCodecTestDialog(onDismiss = { showCodecTestDialog = false })
     }
     AnimatedContent(
         targetState = page,
@@ -741,9 +745,16 @@ fun SettingsScreen(
                             }
                             CleanDivider()
                             CleanNavRow(
+                                icon = Icons.Rounded.Speed,
+                                title = "Тест кодеков устройства",
+                                subtitle = "Проверка аппаратных декодеров AV1 / VP9 / H.264 / HDR",
+                                onClick = { showCodecTestDialog = true }
+                            )
+                            CleanDivider()
+                            CleanNavRow(
                                 icon = Icons.Rounded.AutoAwesome,
                                 title = "Мастер быстрой настройки",
-                                subtitle = "Выбрать Обычную / Lite версию и стиль заново",
+                                subtitle = "Выбрать готовый профиль или пройти шаги заново",
                                 onClick = { AppSettings.setOnboardingCompleted(false) }
                             )
                         }

@@ -962,7 +962,7 @@ fun NothingPlayerScreen(
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
-    val inPip = rememberEffectivePipMode(isInPipMode)
+    val rawInPip = rememberEffectivePipMode(isInPipMode)
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val isLocalFile = remember(initialVideo.url) { initialVideo.url.startsWith("file://") }
@@ -981,7 +981,7 @@ fun NothingPlayerScreen(
     var miniOffsetY by remember { mutableStateOf(0f) }
     var miniWidthDp by remember { mutableStateOf(216f) }
     var pipBoundsRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
-    var miniControlsVisible by remember(initialVideo.url) { mutableStateOf(true) }
+    var miniControlsVisible by remember(initialVideo.url) { mutableStateOf(false) }
     var miniTouchNonce by remember(initialVideo.url) { mutableStateOf(0) }
     var isSpeedBoost by remember(initialVideo.url) { mutableStateOf(false) }
     var showChaptersSheet by remember(initialVideo.url) { mutableStateOf(false) }
@@ -1001,6 +1001,8 @@ fun NothingPlayerScreen(
     }
     val configuration = LocalConfiguration.current
     val screenOrientation = configuration.orientation
+    val isPipSizedWindow = configuration.screenHeightDp <= 340 || (configuration.screenWidthDp <= 320 && configuration.screenHeightDp <= 420)
+    val inPip = rawInPip || (appCfg.pipEnabled && !isMinimized && isPipSizedWindow)
 
     var sponsorSegments by remember(initialVideo.url) { mutableStateOf<List<SponsorSegment>>(emptyList()) }
     var skippedSponsorIds by remember(initialVideo.url) { mutableStateOf<Set<String>>(emptySet()) }
@@ -1051,6 +1053,9 @@ fun NothingPlayerScreen(
     var showQueueSheet by remember(initialVideo.url) { mutableStateOf(false) }
     var showTranscriptSearchSheet by remember(initialVideo.url) { mutableStateOf(false) }
     var showPeaksSheet by remember(initialVideo.url) { mutableStateOf(false) }
+    var showStatsForNerds by remember(initialVideo.url) { mutableStateOf(false) }
+    var showCodecTestDialog by remember { mutableStateOf(false) }
+    var statsSnapshot by remember(initialVideo.url) { mutableStateOf<com.nothingtube.app.data.StatsForNerdsSnapshot?>(null) }
     var isDigestMode by remember(initialVideo.url) { mutableStateOf(false) }
     var digestPeakIndex by remember(initialVideo.url) { mutableStateOf(0) }
     var digestRemainingSec by remember(initialVideo.url) { mutableStateOf(18) }
@@ -1210,6 +1215,7 @@ fun NothingPlayerScreen(
             descriptionExpanded -> descriptionExpanded = false
             showWatchPartySheet -> showWatchPartySheet = false
             showCommentsSheet -> showCommentsSheet = false
+            showCodecTestDialog -> showCodecTestDialog = false
             showTranscriptSearchSheet -> showTranscriptSearchSheet = false
             showPeaksSheet -> showPeaksSheet = false
             showQueueSheet -> showQueueSheet = false
@@ -2302,7 +2308,7 @@ fun NothingPlayerScreen(
             }
         }
 
-        fun restoreVideoTrackIfNeeded() {
+        fun restoreVideoTrackIfNeeded(): Boolean {
             if (videoTrackSuspended) {
                 videoTrackSuspended = false
                 try {
@@ -2312,7 +2318,9 @@ fun NothingPlayerScreen(
                         .build()
                 } catch (_: Throwable) {
                 }
+                return true
             }
+            return false
         }
 
         fun pauseForStop() {
@@ -2419,7 +2427,7 @@ fun NothingPlayerScreen(
                 Lifecycle.Event.ON_RESUME -> {
                     screenOffFlag = false
                     cancelPendingStop()
-                    restoreVideoTrackIfNeeded()
+                    val wasTrackSuspended = restoreVideoTrackIfNeeded()
                     val shouldResume = wasPlayingBeforeStop
                     wasPlayingBeforeStop = false
                     val bgAny = curBgPlay || curScreenOffPlay
@@ -2427,9 +2435,11 @@ fun NothingPlayerScreen(
                         BackgroundAudioService.stop(context)
                     }
                     if (curUsingExo) {
-                        playerViewRef?.let { pv ->
-                            pv.player = null
-                            pv.player = exoPlayer
+                        if (wasTrackSuspended || !exoFirstFrame || playerViewRef?.player !== exoPlayer) {
+                            playerViewRef?.let { pv ->
+                                pv.player = null
+                                pv.player = exoPlayer
+                            }
                         }
                         if (exoPlayer.playbackState == androidx.media3.common.Player.STATE_IDLE) {
                             exoPlayer.prepare()
@@ -2706,8 +2716,45 @@ fun NothingPlayerScreen(
 
     val compactMini = isMinimized && !inPip
     val isDockedMini = compactMini && appCfg.miniPlayerStyle == "docked"
+    var miniSettled by remember { mutableStateOf(false) }
     LaunchedEffect(compactMini) {
-        if (compactMini) miniControlsVisible = false
+        if (compactMini) {
+            miniControlsVisible = false
+            miniSettled = false
+            delay(75L)
+            miniSettled = true
+        } else {
+            miniSettled = false
+        }
+    }
+    val miniEnterAlpha by animateFloatAsState(
+        targetValue = if (!compactMini || miniSettled || appCfg.liteModeEnabled) 1f else 0f,
+        animationSpec = tween(160),
+        label = "miniEnterAlpha"
+    )
+    val miniEnterScale by animateFloatAsState(
+        targetValue = if (!compactMini || miniSettled || appCfg.liteModeEnabled) 1f else 0.93f,
+        animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
+        label = "miniEnterScale"
+    )
+    LaunchedEffect(showStatsForNerds, usingExo, initialVideo.url) {
+        if (!showStatsForNerds) {
+            statsSnapshot = null
+            return@LaunchedEffect
+        }
+        while (showStatsForNerds) {
+            statsSnapshot = com.nothingtube.app.data.collectStatsForNerds(
+                videoId = videoId,
+                usingExo = usingExo,
+                isLocalFile = playFromLocal,
+                exoPlayer = exoPlayer,
+                bandwidthMeter = bandwidthMeter,
+                webHeight = webState.actualHeight,
+                webCurSec = webState.currentSec,
+                webBufSec = webState.bufferedSec
+            )
+            delay(1_000L)
+        }
     }
     LaunchedEffect(compactMini, miniControlsVisible, miniTouchNonce, currentlyPlaying) {
         if (compactMini && miniControlsVisible && currentlyPlaying) {
@@ -2804,6 +2851,11 @@ fun NothingPlayerScreen(
                     .wrapContentHeight()
                     .navigationBarsPadding()
                     .padding(start = 12.dp, end = 12.dp, bottom = 84.dp)
+                    .graphicsLayer {
+                        alpha = miniEnterAlpha
+                        scaleX = miniEnterScale
+                        scaleY = miniEnterScale
+                    }
                     .clip(RoundedCornerShape(18.dp))
                     .background(Color(0xF2121218))
                     .border(1.dp, Brush.verticalGradient(listOf(NothingColors.Red.copy(alpha = 0.65f), Color(0x2AFFFFFF))), RoundedCornerShape(18.dp))
@@ -2839,6 +2891,11 @@ fun NothingPlayerScreen(
                         }
                     }
                     .width(animMiniWidth)
+                    .graphicsLayer {
+                        alpha = miniEnterAlpha
+                        scaleX = miniEnterScale
+                        scaleY = miniEnterScale
+                    }
                     .clip(RoundedCornerShape(18.dp))
                     .background(Color.Black)
                     .border(1.2.dp, Brush.verticalGradient(listOf(NothingColors.Red.copy(alpha = 0.72f), Color(0x40FFFFFF))), RoundedCornerShape(18.dp))
@@ -3282,7 +3339,43 @@ fun NothingPlayerScreen(
                 }
                 if (!compactMini && !inPip) {
                     WatchPartyFloatingReactionsOverlay(modifier = Modifier.fillMaxSize())
-                    if (isDigestMode && heatmapPeaks.isNotEmpty()) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showStatsForNerds && statsSnapshot != null,
+                        enter = fadeIn(tween(170)) + scaleIn(initialScale = 0.94f, animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f)),
+                        exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.94f, animationSpec = tween(140)),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(start = 10.dp, top = if (controlsVisible) 50.dp else 10.dp)
+                    ) {
+                        statsSnapshot?.let { snap ->
+                            StatsForNerdsOverlay(
+                                stats = snap,
+                                onOpenCodecTest = { showCodecTestDialog = true },
+                                onClose = { showStatsForNerds = false }
+                            )
+                        }
+                    }
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = isDigestMode && heatmapPeaks.isNotEmpty(),
+                        enter = fadeIn(tween(170)) + scaleIn(initialScale = 0.92f),
+                        exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.92f),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = if (controlsVisible) 50.dp else 12.dp)
+                    ) {
+                        if (heatmapPeaks.isNotEmpty()) {
+                            DigestModeBanner(
+                                currentIdx = digestPeakIndex.coerceIn(0, heatmapPeaks.lastIndex),
+                                total = heatmapPeaks.size,
+                                secondsLeft = digestRemainingSec,
+                                onNextPeak = {
+                                    if (digestPeakIndex + 1 < heatmapPeaks.size) digestPeakIndex++ else isDigestMode = false
+                                },
+                                onStop = { isDigestMode = false }
+                            )
+                        }
+                    }
+                    if (false && isDigestMode && heatmapPeaks.isNotEmpty()) {
                         DigestModeBanner(
                             currentIdx = digestPeakIndex.coerceIn(0, heatmapPeaks.lastIndex),
                             total = heatmapPeaks.size,
@@ -3309,11 +3402,16 @@ fun NothingPlayerScreen(
                             .align(Alignment.TopEnd)
                             .padding(end = 12.dp, top = if (controlsVisible) 50.dp else 12.dp)
                     )
-                    if (qualitySwitchToast != null && !isSpeedBoost && gestureLabel == null) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = qualitySwitchToast != null && !isSpeedBoost && gestureLabel == null,
+                        enter = fadeIn(tween(160)) + scaleIn(initialScale = 0.92f, animationSpec = spring(dampingRatio = 0.82f, stiffness = 440f)),
+                        exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.92f, animationSpec = tween(160)),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = if (controlsVisible) 50.dp else 12.dp)
+                    ) {
                         Box(
                             modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .padding(top = if (controlsVisible) 50.dp else 12.dp)
                                 .clip(CircleShape)
                                 .background(Color(0xDC0A0A10))
                                 .border(0.9.dp, Color(0x55FFFFFF), CircleShape)
@@ -3356,11 +3454,16 @@ fun NothingPlayerScreen(
                         }
                     }
                 }
-                if (!compactMini && !inPip && isSpeedBoost) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = !compactMini && !inPip && isSpeedBoost,
+                    enter = fadeIn(tween(130)) + scaleIn(initialScale = 0.90f, animationSpec = spring(dampingRatio = 0.78f, stiffness = 480f)),
+                    exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.90f, animationSpec = tween(140)),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp)
+                ) {
                     Box(
                         modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = 12.dp)
                             .clip(CircleShape)
                             .background(Color(0xDD0A0A0D))
                             .border(1.dp, NothingColors.Red, CircleShape)
@@ -3449,6 +3552,19 @@ fun NothingPlayerScreen(
                                 .background(NothingColors.Red)
                         )
                     }
+                }
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = compactMini && !miniSettled && !initialVideo.thumbnailUrl.isNullOrBlank(),
+                    enter = fadeIn(tween(0)),
+                    exit = fadeOut(tween(150)),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    AsyncImage(
+                        model = initialVideo.thumbnailUrl,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
                 }
                 if (isDockedMini) {
                     Box(
@@ -4029,6 +4145,8 @@ fun NothingPlayerScreen(
                 queueCount = playbackQueue.size,
                 topMomentsCount = heatmapPeaks.size,
                 isDigestActive = isDigestMode,
+                statsForNerdsEnabled = showStatsForNerds,
+                onToggleStatsForNerds = { showStatsForNerds = !showStatsForNerds },
                 onOpenTranscriptSearch = { showTranscriptSearchSheet = true },
                 onOpenTopMoments = { showPeaksSheet = true },
                 onOpenQueue = { showQueueSheet = true },
@@ -4133,6 +4251,10 @@ fun NothingPlayerScreen(
                 },
                 onDismiss = { showPeaksSheet = false }
             )
+        }
+
+        if (showCodecTestDialog) {
+            DeviceCodecTestDialog(onDismiss = { showCodecTestDialog = false })
         }
     }
 }

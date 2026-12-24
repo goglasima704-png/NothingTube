@@ -75,6 +75,37 @@ data class OfflineFileMeta(
 
 typealias OfflineProgressMap = Map<String, Pair<Float, Float>>
 
+@androidx.compose.runtime.Immutable
+data class ResumableDownloadRecord(
+    val taskId: String,
+    val videoId: String?,
+    val title: String,
+    val qualityLabel: String,
+    val targetHeight: Int,
+    val videoUrl: String,
+    val audioUrl: String?,
+    val isVideoOnly: Boolean,
+    val isHls: Boolean,
+    val userAgent: String,
+    val preferRussianDub: Boolean,
+    val durationSec: Float,
+    val channel: String,
+    val avatarUrl: String?,
+    val thumbnailUrl: String?,
+    val channelUrl: String?,
+    val tmpVideoPath: String,
+    val tmpAudioPath: String,
+    val videoTotalBytes: Long = -1L,
+    val audioTotalBytes: Long = -1L,
+    val savedAtMs: Long = System.currentTimeMillis()
+) {
+    fun partialBytesOnDisk(): Long {
+        val vLen = try { File(tmpVideoPath).takeIf { it.exists() }?.length() ?: 0L } catch (_: Throwable) { 0L }
+        val aLen = try { File(tmpAudioPath).takeIf { it.exists() }?.length() ?: 0L } catch (_: Throwable) { 0L }
+        return vLen + aLen
+    }
+}
+
 object VideoDownloadManager {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val dateFmt = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.US)
@@ -87,8 +118,10 @@ object VideoDownloadManager {
 
     private const val OFFLINE_INDEX_PREFS = "nothingtube_offline_index_v1"
     private const val OFFLINE_META_PREFS = "nothingtube_offline_meta_v1"
+    private const val RESUME_PREFS = "nothingtube_dl_resume_v1"
     @Volatile private var offlinePrefs: SharedPreferences? = null
     @Volatile private var metaPrefs: SharedPreferences? = null
+    @Volatile private var resumePrefs: SharedPreferences? = null
     @Volatile private var appVaultDir: File? = null
     private val offlineByVideoId = ConcurrentHashMap<String, String>()
     private val offlineMetaByPath = ConcurrentHashMap<String, OfflineFileMeta>()
@@ -121,6 +154,9 @@ object VideoDownloadManager {
 
     private val _offlineProgress = MutableStateFlow<OfflineProgressMap>(emptyMap())
     val offlineProgress: StateFlow<OfflineProgressMap> = _offlineProgress.asStateFlow()
+
+    private val _resumableDownloads = MutableStateFlow<List<ResumableDownloadRecord>>(emptyList())
+    val resumableDownloads: StateFlow<List<ResumableDownloadRecord>> = _resumableDownloads.asStateFlow()
 
     private data class QueuedDownloadItem(
         val video: VideoCardItem,
@@ -289,6 +325,136 @@ object VideoDownloadManager {
                 }
                 _offlineProgress.value = progMap
             }
+            if (resumePrefs == null) {
+                val rp = appCtx.getSharedPreferences(RESUME_PREFS, Context.MODE_PRIVATE)
+                resumePrefs = rp
+                refreshResumableList()
+            }
+        }
+    }
+
+    private fun encodeResumeRecord(r: ResumableDownloadRecord): String = JSONObject().apply {
+        put("taskId", r.taskId)
+        put("vid", r.videoId ?: "")
+        put("title", r.title)
+        put("qLabel", r.qualityLabel)
+        put("h", r.targetHeight)
+        put("vUrl", r.videoUrl)
+        put("aUrl", r.audioUrl ?: "")
+        put("vOnly", r.isVideoOnly)
+        put("hls", r.isHls)
+        put("ua", r.userAgent)
+        put("ruDub", r.preferRussianDub)
+        put("dur", r.durationSec.toDouble())
+        put("ch", r.channel)
+        put("av", r.avatarUrl ?: "")
+        put("th", r.thumbnailUrl ?: "")
+        put("chUrl", r.channelUrl ?: "")
+        put("tmpV", r.tmpVideoPath)
+        put("tmpA", r.tmpAudioPath)
+        put("vTotal", r.videoTotalBytes)
+        put("aTotal", r.audioTotalBytes)
+        put("ts", r.savedAtMs)
+    }.toString()
+
+    private fun decodeResumeRecord(raw: String): ResumableDownloadRecord? = try {
+        val o = JSONObject(raw)
+        val tid = o.optString("taskId", "").trim()
+        val vUrl = o.optString("vUrl", "").trim()
+        if (tid.isBlank() || vUrl.isBlank()) null else ResumableDownloadRecord(
+            taskId = tid,
+            videoId = o.optString("vid", "").takeIf { it.isNotBlank() },
+            title = o.optString("title", "Видео"),
+            qualityLabel = o.optString("qLabel", "720P"),
+            targetHeight = o.optInt("h", 720),
+            videoUrl = vUrl,
+            audioUrl = o.optString("aUrl", "").takeIf { it.isNotBlank() },
+            isVideoOnly = o.optBoolean("vOnly", false),
+            isHls = o.optBoolean("hls", false),
+            userAgent = o.optString("ua", NetworkClient.USER_AGENT),
+            preferRussianDub = o.optBoolean("ruDub", false),
+            durationSec = o.optDouble("dur", 0.0).toFloat(),
+            channel = o.optString("ch", ""),
+            avatarUrl = o.optString("av", "").takeIf { it.isNotBlank() },
+            thumbnailUrl = o.optString("th", "").takeIf { it.isNotBlank() },
+            channelUrl = o.optString("chUrl", "").takeIf { it.isNotBlank() },
+            tmpVideoPath = o.optString("tmpV", ""),
+            tmpAudioPath = o.optString("tmpA", ""),
+            videoTotalBytes = o.optLong("vTotal", -1L),
+            audioTotalBytes = o.optLong("aTotal", -1L),
+            savedAtMs = o.optLong("ts", System.currentTimeMillis())
+        )
+    } catch (_: Throwable) {
+        null
+    }
+
+    private fun saveResumeRecord(r: ResumableDownloadRecord) {
+        resumePrefs?.edit()?.putString(r.taskId, encodeResumeRecord(r))?.apply()
+        refreshResumableList()
+    }
+
+    private fun removeResumeRecord(taskId: String, deletePartials: Boolean = false) {
+        val raw = resumePrefs?.getString(taskId, null)
+        if (deletePartials && !raw.isNullOrBlank()) {
+            decodeResumeRecord(raw)?.let { r ->
+                try { if (r.tmpVideoPath.isNotBlank()) File(r.tmpVideoPath).delete() } catch (_: Throwable) {}
+                try { if (r.tmpAudioPath.isNotBlank()) File(r.tmpAudioPath).delete() } catch (_: Throwable) {}
+            }
+        }
+        resumePrefs?.edit()?.remove(taskId)?.apply()
+        refreshResumableList()
+    }
+
+    private fun refreshResumableList() {
+        val rp = resumePrefs ?: return
+        val list = ArrayList<ResumableDownloadRecord>()
+        for ((_, v) in rp.all) {
+            val raw = v as? String ?: continue
+            val rec = decodeResumeRecord(raw) ?: continue
+            if (!activeJobs.containsKey(rec.taskId)) {
+                list.add(rec)
+            }
+        }
+        _resumableDownloads.value = list.sortedByDescending { it.savedAtMs }
+    }
+
+    fun discardResumableDownload(taskId: String) {
+        removeResumeRecord(taskId, deletePartials = true)
+    }
+
+    fun resumeInterruptedDownload(context: Context, rec: ResumableDownloadRecord) {
+        val appCtx = context.applicationContext
+        init(appCtx)
+        val q = VideoQualityOption(
+            label = rec.qualityLabel,
+            height = rec.targetHeight,
+            videoUrl = rec.videoUrl,
+            audioUrl = rec.audioUrl,
+            isVideoOnly = rec.isVideoOnly,
+            isMp4 = !rec.isHls,
+            isHls = rec.isHls,
+            userAgent = rec.userAgent
+        )
+        startDownload(
+            context = appCtx,
+            title = rec.title,
+            quality = q,
+            userAgent = rec.userAgent,
+            videoId = rec.videoId,
+            preferRussianDub = rec.preferRussianDub,
+            durationSec = rec.durationSec,
+            channel = rec.channel,
+            avatarUrl = rec.avatarUrl,
+            thumbnailUrl = rec.thumbnailUrl,
+            channelUrl = rec.channelUrl,
+            resumeRecord = rec
+        )
+    }
+
+    fun resumeAllInterrupted(context: Context) {
+        val copy = _resumableDownloads.value.toList()
+        for (rec in copy) {
+            resumeInterruptedDownload(context, rec)
         }
     }
 
@@ -405,7 +571,7 @@ object VideoDownloadManager {
             }?.let { File(it.path) }
             val matched = fromSaved?.takeIf { it.exists() && it.length() > 1024L }
                 ?: appVaultDir?.listFiles()?.firstOrNull { f ->
-                    f.isFile && !f.name.startsWith("tmp_") &&
+                    f.isFile && !f.name.startsWith("tmp_") && !f.name.startsWith("part_") &&
                         (f.name.endsWith(".mp4", ignoreCase = true) || f.name.endsWith(".ts", ignoreCase = true)) &&
                         f.nameWithoutExtension.startsWith(clean, ignoreCase = true) &&
                         f.length() > 1024L
@@ -450,6 +616,7 @@ object VideoDownloadManager {
             }
         }
         activeJobs.remove(taskId)?.cancel()
+        removeResumeRecord(taskId, deletePartials = true)
         _tasks.value = _tasks.value.filterNot { it.id == taskId }
         NetworkClient.log("Загрузка отменена пользователем")
     }
@@ -483,7 +650,7 @@ object VideoDownloadManager {
             val dir = getVaultDir(context)
             val files = dir.listFiles()
                 ?.filter {
-                    it.isFile && !it.name.startsWith("tmp_") &&
+                    it.isFile && !it.name.startsWith("tmp_") && !it.name.startsWith("part_") &&
                         (it.name.endsWith(".mp4", ignoreCase = true) ||
                             it.name.endsWith(".ts", ignoreCase = true) ||
                             it.name.endsWith(".m4a", ignoreCase = true))
@@ -576,22 +743,50 @@ object VideoDownloadManager {
         channel: String = "",
         avatarUrl: String? = null,
         thumbnailUrl: String? = null,
-        channelUrl: String? = null
+        channelUrl: String? = null,
+        resumeRecord: ResumableDownloadRecord? = null
     ) {
         val appCtx = context.applicationContext
-        val taskId = "${System.currentTimeMillis()}_${quality.label}"
+        init(appCtx)
+        val taskId = resumeRecord?.taskId ?: "${System.currentTimeMillis()}_${quality.label}"
         val cleanTitle = sanitizeFileTitle(title).ifBlank { "NothingTube_Video" }
         val startedAtMs = System.currentTimeMillis()
+        val isResuming = resumeRecord != null
 
-        updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 0, "Подготовка..."))
+        updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 0, if (isResuming) "Докачка с места обрыва..." else "Подготовка..."))
         DownloadForegroundService.start(appCtx)
 
         val job = scope.launch {
             val dir = getVaultDir(appCtx)
             val isAudioOnly = quality.height <= 1 || quality.label.equals("АУДИО", ignoreCase = true)
             val outFile = uniqueFile(dir, "${cleanTitle}_${quality.label}", if (isAudioOnly) "m4a" else "mp4")
-            val tmpVideo = File(dir, "tmp_v_${System.currentTimeMillis()}.mp4")
-            val tmpAudio = File(dir, "tmp_a_${System.currentTimeMillis()}.m4a")
+            val safeTid = taskId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+            val tmpVideo = resumeRecord?.tmpVideoPath?.takeIf { it.isNotBlank() }?.let { File(it) } ?: File(dir, "part_${safeTid}_v.mp4")
+            val tmpAudio = resumeRecord?.tmpAudioPath?.takeIf { it.isNotBlank() }?.let { File(it) } ?: File(dir, "part_${safeTid}_a.m4a")
+            var curResumeRec = (resumeRecord ?: ResumableDownloadRecord(
+                taskId = taskId,
+                videoId = videoId,
+                title = title.ifBlank { cleanTitle },
+                qualityLabel = quality.label,
+                targetHeight = quality.height,
+                videoUrl = quality.videoUrl,
+                audioUrl = quality.audioUrl,
+                isVideoOnly = quality.isVideoOnly,
+                isHls = quality.isHls,
+                userAgent = userAgent,
+                preferRussianDub = preferRussianDub,
+                durationSec = durationSec,
+                channel = channel,
+                avatarUrl = avatarUrl,
+                thumbnailUrl = thumbnailUrl,
+                channelUrl = channelUrl,
+                tmpVideoPath = tmpVideo.absolutePath,
+                tmpAudioPath = tmpAudio.absolutePath
+            )).copy(savedAtMs = System.currentTimeMillis())
+            var finishedCleanly = false
+            if (!quality.isHls) {
+                saveResumeRecord(curResumeRec)
+            }
             val tmpTs = File(dir, "tmp_hls_${System.currentTimeMillis()}.ts")
             val tmpVotMp3 = File(dir, "tmp_vot_${System.currentTimeMillis()}.mp3")
             val tmpVotM4a = File(dir, "tmp_vot_${System.currentTimeMillis()}.m4a")
@@ -717,7 +912,20 @@ object VideoDownloadManager {
                         }
                         !effectiveQ.isVideoOnly || effectiveQ.audioUrl.isNullOrBlank() -> {
                             updateTask(ActiveDownloadTask(taskId, cleanTitle, effectiveQ.label, 1, if (usedRuDub) "RU аудио..." else "Загрузка..."))
-                            downloadStreamSmart(taskId, effectiveQ.videoUrl, videoUa, tmpVideo, forceSeq) { pct ->
+                            downloadStreamSmart(
+                                taskId = taskId,
+                                url = effectiveQ.videoUrl,
+                                userAgent = videoUa,
+                                dest = tmpVideo,
+                                forceSeq = forceSeq,
+                                expectedTotalBytes = curResumeRec.videoTotalBytes,
+                                onTotalLengthKnown = { tot ->
+                                    if (tot > 0L && curResumeRec.videoTotalBytes != tot) {
+                                        curResumeRec = curResumeRec.copy(videoTotalBytes = tot)
+                                        saveResumeRecord(curResumeRec)
+                                    }
+                                }
+                            ) { pct ->
                                 val mapped = if (hasCuts) (pct * 0.90f).toInt().coerceIn(1, 90) else pct
                                 val eta = estimateEta(startedAtMs, mapped)
                                 updateTask(ActiveDownloadTask(taskId, cleanTitle, effectiveQ.label, mapped, "Загрузка $pct%", eta))
@@ -742,7 +950,20 @@ object VideoDownloadManager {
                         }
                         else -> {
                             updateTask(ActiveDownloadTask(taskId, cleanTitle, effectiveQ.label, 1, "Видео 0%"))
-                            downloadStreamSmart(taskId, effectiveQ.videoUrl, videoUa, tmpVideo, forceSeq) { pct ->
+                            downloadStreamSmart(
+                                taskId = taskId,
+                                url = effectiveQ.videoUrl,
+                                userAgent = videoUa,
+                                dest = tmpVideo,
+                                forceSeq = forceSeq,
+                                expectedTotalBytes = curResumeRec.videoTotalBytes,
+                                onTotalLengthKnown = { tot ->
+                                    if (tot > 0L && curResumeRec.videoTotalBytes != tot) {
+                                        curResumeRec = curResumeRec.copy(videoTotalBytes = tot)
+                                        saveResumeRecord(curResumeRec)
+                                    }
+                                }
+                            ) { pct ->
                                 val mapped = (pct * 0.72f).toInt().coerceIn(1, 72)
                                 val eta = estimateEta(startedAtMs, mapped)
                                 updateTask(ActiveDownloadTask(taskId, cleanTitle, effectiveQ.label, mapped, "Видео $pct%", eta))
@@ -751,7 +972,20 @@ object VideoDownloadManager {
                             val audioTag = if (usedRuDub) "RU озвучка" else "Аудио"
                             updateTask(ActiveDownloadTask(taskId, cleanTitle, effectiveQ.label, 74, "$audioTag 0%", estimateEta(startedAtMs, 74)))
                             try {
-                                downloadStreamSmart(taskId, effectiveQ.audioUrl, audioUa, tmpAudio, forceSeq) { pct ->
+                                downloadStreamSmart(
+                                    taskId = taskId,
+                                    url = effectiveQ.audioUrl,
+                                    userAgent = audioUa,
+                                    dest = tmpAudio,
+                                    forceSeq = forceSeq,
+                                    expectedTotalBytes = curResumeRec.audioTotalBytes,
+                                    onTotalLengthKnown = { tot ->
+                                        if (tot > 0L && curResumeRec.audioTotalBytes != tot) {
+                                            curResumeRec = curResumeRec.copy(audioTotalBytes = tot)
+                                            saveResumeRecord(curResumeRec)
+                                        }
+                                    }
+                                ) { pct ->
                                     val mapped = 72 + (pct * 0.18f).toInt().coerceIn(0, 18)
                                     val eta = estimateEta(startedAtMs, mapped)
                                     updateTask(ActiveDownloadTask(taskId, cleanTitle, effectiveQ.label, mapped, "$audioTag $pct%", eta))
@@ -822,8 +1056,9 @@ object VideoDownloadManager {
                     var freshDetails: StreamDetails? = null
 
                     try {
-                        cleanTemps()
-                        updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 2, "Обновление ссылки потока..."))
+                        tmpTs.delete()
+                        outFile.delete()
+                        updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 2, "Обновление ссылки для докачки..."))
                         NetworkClient.log("DL 403/сбой — запрашиваю свежий поток ($videoId)")
                         freshDetails = InnerTubeFallback.fetchStreamDetailsFast("https://www.youtube.com/watch?v=$videoId")
                         val freshQ = if (isAudioOnly) {
@@ -835,6 +1070,8 @@ object VideoDownloadManager {
                                 ?: freshDetails.qualities.firstOrNull { it.height >= 144 }
                         }
                         if (freshQ != null) {
+                            curResumeRec = curResumeRec.copy(videoUrl = freshQ.videoUrl, audioUrl = freshQ.audioUrl, userAgent = freshQ.userAgent)
+                            saveResumeRecord(curResumeRec)
                             executeQuality(freshQ, freshQ.userAgent, ruAudioPair, forceSeq = true)
                             recovered = true
                         }
@@ -900,6 +1137,8 @@ object VideoDownloadManager {
                         durationSec = durationSec
                     )
                 }
+                finishedCleanly = true
+                removeResumeRecord(taskId, deletePartials = false)
                 updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 100, doneStatus))
                 NetworkClient.log("Скачано: $cleanTitle [${quality.label}] ($doneStatus)")
                 refreshSavedFiles(appCtx)
@@ -917,12 +1156,18 @@ object VideoDownloadManager {
                     updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 0, "Ошибка: $msg", isError = true))
                 }
             } finally {
+                val wasCancelled = cancelledIds.contains(taskId)
                 activeJobs.remove(taskId)
                 taskCalls.remove(taskId)
                 cancelledIds.remove(taskId)
                 lastTaskEmitMs.remove(taskId)
-                tmpVideo.delete()
-                tmpAudio.delete()
+                if (finishedCleanly || wasCancelled || quality.isHls) {
+                    tmpVideo.delete()
+                    tmpAudio.delete()
+                    removeResumeRecord(taskId, deletePartials = false)
+                } else {
+                    refreshResumableList()
+                }
                 tmpTs.delete()
                 tmpVotMp3.delete()
                 tmpVotM4a.delete()
@@ -1039,11 +1284,18 @@ object VideoDownloadManager {
         userAgent: String,
         dest: File,
         forceSeq: Boolean = false,
+        expectedTotalBytes: Long = -1L,
+        onTotalLengthKnown: ((Long) -> Unit)? = null,
         onProgress: (Int) -> Unit
     ) {
+        if (dest.exists() && dest.length() > 0L) {
+            val resumedOk = doDownloadResumableSequential(taskId, url, userAgent, dest, expectedTotalBytes, onTotalLengthKnown, onProgress)
+            if (resumedOk) return
+            dest.delete()
+        }
         if (!forceSeq) {
             try {
-                doDownloadParallelChunked(taskId, url, userAgent, dest, onProgress)
+                doDownloadParallelChunked(taskId, url, userAgent, dest, onTotalLengthKnown, onProgress)
                 return
             } catch (ce: CancellationException) {
                 throw ce
@@ -1057,7 +1309,7 @@ object VideoDownloadManager {
             }
         }
         try {
-            doDownloadSequentialChunked(taskId, url, userAgent, dest, onProgress)
+            doDownloadSequentialChunked(taskId, url, userAgent, dest, onTotalLengthKnown, onProgress)
         } catch (ce: CancellationException) {
             throw ce
         } catch (seqErr: Throwable) {
@@ -1072,11 +1324,86 @@ object VideoDownloadManager {
         }
     }
 
+    private fun doDownloadResumableSequential(
+        taskId: String,
+        url: String,
+        userAgent: String,
+        dest: File,
+        expectedTotalBytes: Long,
+        onTotalLengthKnown: ((Long) -> Unit)?,
+        onProgress: (Int) -> Unit
+    ): Boolean {
+        val buf = ByteArray(256 * 1024)
+        var downloaded = dest.length()
+        if (expectedTotalBytes > 0L && downloaded >= expectedTotalBytes) {
+            onProgress(100)
+            return true
+        }
+        var totalLength = expectedTotalBytes
+        var lastReported = if (totalLength > 0L) ((downloaded * 100L) / totalLength).toInt().coerceIn(0, 99) else -1
+        if (lastReported > 0) onProgress(lastReported)
+        FileOutputStream(dest, true).use { output ->
+            while (true) {
+                checkCancelled(taskId)
+                val endByte = if (totalLength > 0L) minOf(downloaded + SEQ_CHUNK_BYTES - 1L, totalLength - 1L) else downloaded + SEQ_CHUNK_BYTES - 1L
+                if (endByte < downloaded) break
+                val call = newTrackedCall(taskId, buildMediaRequest(url, userAgent, "bytes=$downloaded-$endByte"))
+                var chunkRead = 0L
+                try {
+                    call.execute().use { resp ->
+                        if (resp.code == 416) {
+                            onProgress(100)
+                            return true
+                        }
+                        if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
+                        if (resp.code != 206) return false
+                        val cr = resp.header("Content-Range") ?: ""
+                        val slash = cr.lastIndexOf('/')
+                        if (slash > 0) {
+                            val parsed = cr.substring(slash + 1).trim().toLongOrNull() ?: -1L
+                            if (parsed > 0L) {
+                                if (expectedTotalBytes > 0L && parsed != expectedTotalBytes) {
+                                    return false
+                                }
+                                totalLength = parsed
+                                onTotalLengthKnown?.invoke(parsed)
+                            }
+                        }
+                        val body = resp.body ?: throw IllegalStateException("Пустой поток")
+                        body.byteStream().use { input ->
+                            while (true) {
+                                checkCancelled(taskId)
+                                val n = input.read(buf)
+                                if (n <= 0) break
+                                output.write(buf, 0, n)
+                                downloaded += n
+                                chunkRead += n
+                                if (totalLength > 0L) {
+                                    val pct = ((downloaded * 100L) / totalLength).toInt().coerceIn(0, 100)
+                                    if (pct != lastReported && (pct - lastReported >= 2 || pct == 100)) {
+                                        lastReported = pct
+                                        onProgress(pct)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    untrackCall(taskId, call)
+                }
+                if (chunkRead <= 0L) break
+                if (totalLength > 0L && downloaded >= totalLength) break
+            }
+        }
+        return dest.length() > 0L
+    }
+
     private fun doDownloadSequentialChunked(
         taskId: String,
         url: String,
         userAgent: String,
         dest: File,
+        onTotalLengthKnown: ((Long) -> Unit)? = null,
         onProgress: (Int) -> Unit
     ) {
         val buf = ByteArray(256 * 1024)
@@ -1099,7 +1426,10 @@ object VideoDownloadManager {
                             val slash = cr.lastIndexOf('/')
                             if (slash > 0) {
                                 val parsed = cr.substring(slash + 1).trim().toLongOrNull()
-                                if (parsed != null && parsed > 0L) totalLength = parsed
+                                if (parsed != null && parsed > 0L) {
+                                    totalLength = parsed
+                                    onTotalLengthKnown?.invoke(parsed)
+                                }
                             }
                         } else {
                             fullResponse = true
@@ -1180,6 +1510,7 @@ object VideoDownloadManager {
         url: String,
         userAgent: String,
         dest: File,
+        onTotalLengthKnown: ((Long) -> Unit)? = null,
         onProgress: (Int) -> Unit
     ) {
         val chunkSize = if (AppSettings.liteModeEnabled.value) 2L * 1024L * 1024L else PARALLEL_CHUNK_BYTES
@@ -1200,6 +1531,7 @@ object VideoDownloadManager {
                         val slash = cr.lastIndexOf('/')
                         if (slash > 0) {
                             totalLength = cr.substring(slash + 1).trim().toLongOrNull() ?: -1L
+                            if (totalLength > 0L) onTotalLengthKnown?.invoke(totalLength)
                         }
                     } else {
                         fullResponse = true
