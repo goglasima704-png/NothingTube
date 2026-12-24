@@ -28,8 +28,11 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.QueueMusic
+import com.nothingtube.app.data.ContentFilterManager
 import androidx.compose.material.icons.rounded.Send
 import com.nothingtube.app.data.PlaybackQueueManager
 import androidx.compose.material.icons.rounded.Share
@@ -398,6 +401,20 @@ internal fun VideoCardQuickActionDialog(
                     }
                 }
 
+                if (wpState.isActive) {
+                    QuickMenuActionRow(
+                        icon = Icons.Rounded.PlaylistAdd,
+                        title = "В общую очередь комнаты ${wpState.roomCode}",
+                        accent = Color(0xFF30D158),
+                        highlight = true,
+                        onClick = {
+                            val added = WatchPartyManager.addToRoomQueue(video)
+                            NothingHaptics.confirm()
+                            isErr = false
+                            note = if (added) "Добавлено в очередь комнаты ${wpState.roomCode}" else "Уже есть в очереди комнаты"
+                        }
+                    )
+                }
                 QuickMenuActionRow(
                     icon = Icons.Rounded.Groups,
                     title = if (wpState.isActive) "Включить в комнате ${wpState.roomCode}" else "Создать комнату «Смотреть вместе»",
@@ -429,6 +446,18 @@ internal fun VideoCardQuickActionDialog(
                     }
                 )
 
+                QuickMenuActionRow(
+                    icon = Icons.Rounded.Block,
+                    title = "Скрыть канал «${video.channel.take(26)}» (Анти-спойлер)",
+                    accent = accent,
+                    highlight = false,
+                    onClick = {
+                        val ok = ContentFilterManager.addBlockedChannel(video.channel)
+                        NothingHaptics.confirm()
+                        isErr = false
+                        note = if (ok) "Канал скрыт из ленты (вернуть можно в Настройках)" else "Канал уже скрыт"
+                    }
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     QuickMenuMiniBtn(
                         icon = Icons.Rounded.Share,

@@ -1049,6 +1049,11 @@ fun NothingPlayerScreen(
     var settingsSubPage by remember(initialVideo.url) { mutableStateOf("main") }
     var showMoreMenuSheet by remember(initialVideo.url) { mutableStateOf(false) }
     var showQueueSheet by remember(initialVideo.url) { mutableStateOf(false) }
+    var showTranscriptSearchSheet by remember(initialVideo.url) { mutableStateOf(false) }
+    var showPeaksSheet by remember(initialVideo.url) { mutableStateOf(false) }
+    var isDigestMode by remember(initialVideo.url) { mutableStateOf(false) }
+    var digestPeakIndex by remember(initialVideo.url) { mutableStateOf(0) }
+    var digestRemainingSec by remember(initialVideo.url) { mutableStateOf(18) }
     val playbackQueue by com.nothingtube.app.data.PlaybackQueueManager.queue.collectAsState()
     var exoEndedNonce by remember(initialVideo.url) { mutableStateOf(0) }
 
@@ -1205,6 +1210,8 @@ fun NothingPlayerScreen(
             descriptionExpanded -> descriptionExpanded = false
             showWatchPartySheet -> showWatchPartySheet = false
             showCommentsSheet -> showCommentsSheet = false
+            showTranscriptSearchSheet -> showTranscriptSearchSheet = false
+            showPeaksSheet -> showPeaksSheet = false
             showQueueSheet -> showQueueSheet = false
             showMoreMenuSheet -> showMoreMenuSheet = false
             showSettingsSheet -> showSettingsSheet = false
@@ -1820,8 +1827,13 @@ fun NothingPlayerScreen(
     }
     LaunchedEffect(exoEndedNonce) {
         if (exoEndedNonce > 0 && sleepMinutes != -1) {
-            val nextFromQ = com.nothingtube.app.data.PlaybackQueueManager.popNext()
+            val wpNow = com.nothingtube.app.data.WatchPartyManager.state.value
+            val nextFromWp = if (wpNow.isActive && com.nothingtube.app.data.WatchPartyManager.canControl(wpNow)) {
+                com.nothingtube.app.data.WatchPartyManager.popNextFromRoomQueue()
+            } else null
+            val nextFromQ = nextFromWp ?: com.nothingtube.app.data.PlaybackQueueManager.popNext()
             if (nextFromQ != null) {
+                if (nextFromWp != null) com.nothingtube.app.data.WatchPartyManager.pushVideoChange(nextFromWp)
                 val endedSec = (exoPlayer.currentPosition.coerceAtLeast(0L) / 1000f)
                 onSelectVideo(nextFromQ, endedSec)
             }
@@ -1861,6 +1873,47 @@ fun NothingPlayerScreen(
     }
     val curSec = if (usingExo) exoPositionSec else webState.currentSec
     val durSec = if (usingExo) exoDurationSec else webState.durationSec
+    val heatmapPeaks = remember(metaState.heatmapPoints, durSec) {
+        com.nothingtube.app.data.HeatmapPeakHelper.extractTopPeaks(metaState.heatmapPoints, durSec)
+    }
+    val antiSpoilerEnabled by com.nothingtube.app.data.ContentFilterManager.enabled.collectAsState()
+    val antiSpoilerWords by com.nothingtube.app.data.ContentFilterManager.blockedWords.collectAsState()
+    val antiSpoilerChannels by com.nothingtube.app.data.ContentFilterManager.blockedChannels.collectAsState()
+    val filteredRelatedItems = remember(relatedItems, antiSpoilerEnabled, antiSpoilerWords, antiSpoilerChannels) {
+        relatedItems.filter { com.nothingtube.app.data.ContentFilterManager.isVideoAllowed(it, antiSpoilerEnabled, antiSpoilerWords, antiSpoilerChannels) }
+    }
+    LaunchedEffect(isDigestMode, digestPeakIndex, heatmapPeaks.size) {
+        if (!isDigestMode) return@LaunchedEffect
+        if (heatmapPeaks.isEmpty() || digestPeakIndex !in heatmapPeaks.indices) {
+            isDigestMode = false
+            return@LaunchedEffect
+        }
+        val pk = heatmapPeaks[digestPeakIndex]
+        if (usingExo) {
+            exoPlayer.seekTo((pk.startSec * 1000f).toLong())
+            if (!exoPlayer.isPlaying) exoPlayer.play()
+        } else {
+            webController.seekTo(pk.startSec)
+        }
+        var rem = 18
+        digestRemainingSec = rem
+        while (isDigestMode && rem > 0) {
+            delay(1_000L)
+            val playingNow = if (usingExo) exoPlayer.isPlaying else webState.isPlaying
+            if (playingNow) {
+                rem--
+                digestRemainingSec = rem
+            }
+        }
+        if (isDigestMode) {
+            if (digestPeakIndex + 1 < heatmapPeaks.size) {
+                digestPeakIndex++
+            } else {
+                isDigestMode = false
+                qualitySwitchToast = "Дайджест завершён"
+            }
+        }
+    }
 
     // Автосохранение позиции просмотра в историю (каждые 3с и при выходе)
     val latestCurSec by rememberUpdatedState(curSec)
@@ -3228,6 +3281,21 @@ fun NothingPlayerScreen(
                 )
                 }
                 if (!compactMini && !inPip) {
+                    WatchPartyFloatingReactionsOverlay(modifier = Modifier.fillMaxSize())
+                    if (isDigestMode && heatmapPeaks.isNotEmpty()) {
+                        DigestModeBanner(
+                            currentIdx = digestPeakIndex.coerceIn(0, heatmapPeaks.lastIndex),
+                            total = heatmapPeaks.size,
+                            secondsLeft = digestRemainingSec,
+                            onNextPeak = {
+                                if (digestPeakIndex + 1 < heatmapPeaks.size) digestPeakIndex++ else isDigestMode = false
+                            },
+                            onStop = { isDigestMode = false },
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = if (controlsVisible) 50.dp else 12.dp)
+                        )
+                    }
                     WatchPartyVideoBanner(
                         onClick = { showWatchPartySheet = true },
                         modifier = Modifier
@@ -3574,7 +3642,7 @@ fun NothingPlayerScreen(
                         commentsTotalCount = metaState.commentsTotalCount,
                         commentsDisabled = metaState.commentsDisabled,
                         commentsLoading = metaState.commentsLoading,
-                        relatedItems = if (isLocalFile) offlinePlaylist else relatedItems,
+                        relatedItems = if (isLocalFile) offlinePlaylist else filteredRelatedItems,
                         relatedLoading = relatedLoading,
                         relatedLoadingMore = relatedLoadingMore
                     ),
@@ -3959,6 +4027,10 @@ fun NothingPlayerScreen(
                 isLocalFile = isLocalFile,
                 localFileUrl = initialVideo.url,
                 queueCount = playbackQueue.size,
+                topMomentsCount = heatmapPeaks.size,
+                isDigestActive = isDigestMode,
+                onOpenTranscriptSearch = { showTranscriptSearchSheet = true },
+                onOpenTopMoments = { showPeaksSheet = true },
                 onOpenQueue = { showQueueSheet = true },
                 onCaptureScreenshot = {
                     scope.launch {
@@ -4016,6 +4088,50 @@ fun NothingPlayerScreen(
                 onRemoveItem = { idx -> com.nothingtube.app.data.PlaybackQueueManager.removeAt(idx) },
                 onClearQueue = { com.nothingtube.app.data.PlaybackQueueManager.clear() },
                 onDismiss = { showQueueSheet = false }
+            )
+        }
+
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showTranscriptSearchSheet && !compactMini && !inPip,
+            enter = slideInVertically(initialOffsetY = { it / 2 }, animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f)) + fadeIn(tween(170)),
+            exit = slideOutVertically(targetOffsetY = { it / 3 }, animationSpec = tween(170)) + fadeOut(tween(140)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            TranscriptSearchSheet(
+                videoId = videoId,
+                subtitles = directDetails?.subtitles.orEmpty(),
+                isFullscreen = isFullscreen,
+                onSeekTo = { target ->
+                    if (usingExo) exoPlayer.seekTo((target * 1000f).toLong()) else webController.seekTo(target)
+                },
+                onDismiss = { showTranscriptSearchSheet = false }
+            )
+        }
+
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showPeaksSheet && !compactMini && !inPip && heatmapPeaks.isNotEmpty(),
+            enter = slideInVertically(initialOffsetY = { it / 2 }, animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f)) + fadeIn(tween(170)),
+            exit = slideOutVertically(targetOffsetY = { it / 3 }, animationSpec = tween(170)) + fadeOut(tween(140)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            HeatmapPeaksSheet(
+                peaks = heatmapPeaks,
+                currentSec = curSec,
+                isDigestActive = isDigestMode,
+                isFullscreen = isFullscreen,
+                onSelectPeak = { pk ->
+                    isDigestMode = false
+                    if (usingExo) exoPlayer.seekTo((pk.startSec * 1000f).toLong()) else webController.seekTo(pk.startSec)
+                },
+                onToggleDigest = {
+                    if (isDigestMode) {
+                        isDigestMode = false
+                    } else {
+                        digestPeakIndex = 0
+                        isDigestMode = true
+                    }
+                },
+                onDismiss = { showPeaksSheet = false }
             )
         }
     }

@@ -129,6 +129,7 @@ fun SettingsScreen(
     var previewExpanded by remember { mutableStateOf(true) }
     var statusNote by remember { mutableStateOf<String?>(null) }
     var confirmLogout by remember { mutableStateOf(false) }
+    var showAntiSpoilerDialog by remember { mutableStateOf(false) }
     var cacheMb by remember { mutableStateOf(NothingImageLoader.getDiskCacheSizeBytes(context) / (1024.0 * 1024.0)) }
 
     BackHandler(enabled = page != "main") {
@@ -154,6 +155,9 @@ fun SettingsScreen(
         }
     }
 
+    if (showAntiSpoilerDialog) {
+        com.nothingtube.app.ui.player.AntiSpoilerSettingsDialog(onDismiss = { showAntiSpoilerDialog = false })
+    }
     AnimatedContent(
         targetState = page,
         transitionSpec = {
@@ -499,6 +503,9 @@ fun SettingsScreen(
                 val livePreviewOn by AppSettings.feedLivePreviewEnabled.collectAsState()
                 val autoDlFavOn by AppSettings.autoDownloadFavChannels.collectAsState()
                 val autoDlFavList by com.nothingtube.app.data.AutoDownloadChannelsManager.channels.collectAsState()
+                val spoilerEnabled by com.nothingtube.app.data.ContentFilterManager.enabled.collectAsState()
+                val spoilerWords by com.nothingtube.app.data.ContentFilterManager.blockedWords.collectAsState()
+                val spoilerChannels by com.nothingtube.app.data.ContentFilterManager.blockedChannels.collectAsState()
 
                 SettingsSubPageScaffold(
                     title = "Видео и звук",
@@ -618,6 +625,14 @@ fun SettingsScreen(
                                 subtitle = "Тихо сохраняет новые ролики каналов с кнопкой «Авто» в офлайн",
                                 checked = autoDlFavOn,
                                 onCheckedChange = { AppSettings.setAutoDownloadFavChannels(it) }
+                            )
+                            CleanDivider()
+                            CleanNavRow(
+                                icon = Icons.Rounded.Block,
+                                title = "Анти-спойлер (слова и каналы)",
+                                subtitle = "Скрывать спойлеры и ненужные каналы из ленты",
+                                value = if (!spoilerEnabled) "Выкл" else "${spoilerWords.size} / ${spoilerChannels.size}",
+                                onClick = { showAntiSpoilerDialog = true }
                             )
                             if (autoDlFavList.isNotEmpty()) {
                                 CleanDivider()

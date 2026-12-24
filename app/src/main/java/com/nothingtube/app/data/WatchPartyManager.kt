@@ -35,6 +35,25 @@ data class WatchPartyChatMessage(
     val timestampMs: Long
 )
 
+data class WatchPartyQueueItem(
+    val id: String,
+    val videoId: String,
+    val videoUrl: String,
+    val title: String,
+    val channel: String,
+    val thumbnailUrl: String,
+    val addedBy: String,
+    val addedAtMs: Long
+)
+
+data class WatchPartyFloatingReaction(
+    val id: String,
+    val emoji: String,
+    val senderName: String,
+    val createdAtMs: Long,
+    val laneFrac: Float
+)
+
 data class WatchPartyRoomState(
     val roomCode: String = "",
     val isActive: Boolean = false,
@@ -58,6 +77,7 @@ data class WatchPartyRoomState(
     val memberCount: Int = 0,
     val memberNames: List<String> = emptyList(),
     val messages: List<WatchPartyChatMessage> = emptyList(),
+    val queue: List<WatchPartyQueueItem> = emptyList(),
     val unreadChatCount: Int = 0,
     val lastChatText: String = "",
     val lastChatSender: String = "",
@@ -95,6 +115,10 @@ object WatchPartyManager {
 
     private val _bannerText = MutableStateFlow<String?>(null)
     val bannerText: StateFlow<String?> = _bannerText.asStateFlow()
+
+    private val _floatingReactions = MutableStateFlow<List<WatchPartyFloatingReaction>>(emptyList())
+    val floatingReactions: StateFlow<List<WatchPartyFloatingReaction>> = _floatingReactions.asStateFlow()
+    private val seenReactionIds = java.util.Collections.synchronizedSet(HashSet<String>())
 
     @Volatile private var bannerJob: Job? = null
 
@@ -362,6 +386,8 @@ object WatchPartyManager {
         try { activeSseCall?.cancel() } catch (_: Throwable) {}
         activeSseCall = null
         roomJsonCache = JSONObject()
+        seenReactionIds.clear()
+        _floatingReactions.value = emptyList()
         _state.value = WatchPartyRoomState()
         if (prev.isActive && prev.roomCode.isNotBlank()) {
             val code = prev.roomCode
@@ -506,7 +532,9 @@ object WatchPartyManager {
             val updatedMsgs = (st.messages.filterNot { it.id == msgId } + localMsg).sortedBy { it.timestampMs }.takeLast(80)
             _state.value = st.copy(messages = updatedMsgs)
         }
-        if (!isChatTabOpen) {
+        if (clean.length <= 6 && clean.none { it.isLetterOrDigit() }) {
+            sendFloatingReaction(clean)
+        } else if (!isChatTabOpen) {
             showBanner("${_nickname.value}: $clean")
         }
         scope.launch {
@@ -528,6 +556,133 @@ object WatchPartyManager {
             } catch (_: Throwable) {
             }
         }
+    }
+
+    fun sendFloatingReaction(emoji: String) {
+        val st = _state.value
+        val clean = emoji.trim().take(8)
+        if (!st.isActive || clean.isBlank()) return
+        val code = st.roomCode
+        val rid = "r_${System.currentTimeMillis()}_${generateToken(4)}"
+        seenReactionIds.add(rid)
+        spawnLocalReaction(rid, clean, _nickname.value)
+        scope.launch {
+            try {
+                val body = JSONObject().apply {
+                    put("emoji", clean)
+                    put("senderId", clientId)
+                    put("senderName", _nickname.value)
+                    put("ts", JSONObject().put(".sv", "timestamp"))
+                }
+                executeJson("PUT", "$DB_BASE_URL/rooms/$code/reactions/$rid.json", body)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun spawnLocalReaction(id: String, emoji: String, senderName: String) {
+        val lane = 0.14f + (random.nextInt(72) / 100f)
+        val item = WatchPartyFloatingReaction(id, emoji, senderName, System.currentTimeMillis(), lane)
+        _floatingReactions.value = (_floatingReactions.value + item).takeLast(14)
+        scope.launch {
+            delay(2_900L)
+            _floatingReactions.value = _floatingReactions.value.filterNot { it.id == id }
+        }
+    }
+
+    fun addToRoomQueue(video: VideoCardItem): Boolean {
+        val st = _state.value
+        if (!st.isActive) return false
+        val vid = InnerTubeFallback.extractVideoId(video.url) ?: return false
+        if (st.queue.any { it.videoId == vid }) return false
+        val code = st.roomCode
+        val nowMs = estimatedServerNowMs()
+        val qid = "q_${nowMs}_${generateToken(4)}"
+        val url = "https://www.youtube.com/watch?v=$vid"
+        val thumb = video.thumbnailUrl ?: "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
+        val newItem = WatchPartyQueueItem(qid, vid, url, video.title.take(120), video.channel.take(60), thumb, _nickname.value, nowMs)
+        synchronized(this) {
+            val qObj = roomJsonCache.optJSONObject("queue") ?: JSONObject().also { roomJsonCache.put("queue", it) }
+            qObj.put(qid, JSONObject().apply {
+                put("videoId", vid)
+                put("videoUrl", url)
+                put("title", newItem.title)
+                put("channel", newItem.channel)
+                put("thumbnailUrl", thumb)
+                put("addedBy", _nickname.value)
+                put("addedAtMs", nowMs)
+            })
+            _state.value = _state.value.copy(queue = (_state.value.queue + newItem).take(30))
+        }
+        showBanner("В очередь комнаты: ${newItem.title.take(36)}")
+        scope.launch {
+            try {
+                val body = JSONObject().apply {
+                    put("videoId", vid)
+                    put("videoUrl", url)
+                    put("title", newItem.title)
+                    put("channel", newItem.channel)
+                    put("thumbnailUrl", thumb)
+                    put("addedBy", _nickname.value)
+                    put("addedAtMs", JSONObject().put(".sv", "timestamp"))
+                }
+                executeJson("PUT", "$DB_BASE_URL/rooms/$code/queue/$qid.json", body)
+            } catch (_: Throwable) {
+            }
+        }
+        return true
+    }
+
+    fun removeFromRoomQueue(itemId: String) {
+        val st = _state.value
+        if (!st.isActive || itemId.isBlank()) return
+        val code = st.roomCode
+        synchronized(this) {
+            roomJsonCache.optJSONObject("queue")?.remove(itemId)
+            _state.value = _state.value.copy(queue = _state.value.queue.filterNot { it.id == itemId })
+        }
+        scope.launch {
+            try {
+                val req = Request.Builder().url("$DB_BASE_URL/rooms/$code/queue/$itemId.json").delete().build()
+                apiClient.newCall(req).execute().close()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    fun playFromRoomQueue(item: WatchPartyQueueItem) {
+        if (!canControl()) return
+        removeFromRoomQueue(item.id)
+        val card = VideoCardItem(
+            id = item.videoUrl,
+            url = item.videoUrl,
+            title = item.title,
+            channel = item.channel,
+            avatarUrl = null,
+            thumbnailUrl = item.thumbnailUrl,
+            durationText = "",
+            metaText = "ОЧЕРЕДЬ КОМНАТЫ",
+            isLive = false
+        )
+        pushVideoChange(card)
+    }
+
+    fun popNextFromRoomQueue(): VideoCardItem? {
+        val st = _state.value
+        if (!st.isActive || !canControl(st) || st.queue.isEmpty()) return null
+        val first = st.queue.first()
+        removeFromRoomQueue(first.id)
+        return VideoCardItem(
+            id = first.videoUrl,
+            url = first.videoUrl,
+            title = first.title,
+            channel = first.channel,
+            avatarUrl = null,
+            thumbnailUrl = first.thumbnailUrl,
+            durationText = "",
+            metaText = "ОЧЕРЕДЬ КОМНАТЫ",
+            isLive = false
+        )
     }
 
     private fun startLoops(code: String) {
@@ -723,6 +878,48 @@ object WatchPartyManager {
         }
         val nextUnread = if (isChatTabOpen) 0 else (prev.unreadChatCount + newlyArrivedForeign).coerceAtMost(99)
 
+        val queueObj = json.optJSONObject("queue")
+        val parsedQueue = ArrayList<WatchPartyQueueItem>()
+        if (queueObj != null) {
+            val qKeys = queueObj.keys()
+            while (qKeys.hasNext()) {
+                val qk = qKeys.next()
+                val qo = queueObj.optJSONObject(qk) ?: continue
+                val qVid = qo.optString("videoId", "").trim()
+                if (qVid.length != 11) continue
+                parsedQueue.add(
+                    WatchPartyQueueItem(
+                        id = qk,
+                        videoId = qVid,
+                        videoUrl = qo.optString("videoUrl", "https://www.youtube.com/watch?v=$qVid"),
+                        title = qo.optString("title", "Видео").ifBlank { "Видео" },
+                        channel = qo.optString("channel", "YouTube").ifBlank { "YouTube" },
+                        thumbnailUrl = qo.optString("thumbnailUrl", "https://i.ytimg.com/vi/$qVid/hqdefault.jpg"),
+                        addedBy = qo.optString("addedBy", "Зритель").ifBlank { "Зритель" },
+                        addedAtMs = qo.optLong("addedAtMs", 0L)
+                    )
+                )
+            }
+        }
+        val sortedQueue = parsedQueue.sortedBy { it.addedAtMs }.take(30)
+
+        val reactObj = json.optJSONObject("reactions")
+        if (reactObj != null) {
+            val rKeys = reactObj.keys()
+            while (rKeys.hasNext()) {
+                val rk = rKeys.next()
+                val ro = reactObj.optJSONObject(rk) ?: continue
+                if (!seenReactionIds.add(rk)) continue
+                if (!emitToast) continue
+                val rSender = ro.optString("senderId", "")
+                val rEmoji = ro.optString("emoji", "").trim()
+                val rTs = ro.optLong("ts", 0L)
+                if (rEmoji.isNotBlank() && rSender != clientId && (rTs <= 0L || kotlin.math.abs(nowServer - rTs) < 20_000L)) {
+                    spawnLocalReaction(rk, rEmoji, ro.optString("senderName", "").trim())
+                }
+            }
+        }
+
         val next = WatchPartyRoomState(
             roomCode = code,
             isActive = true,
@@ -746,6 +943,7 @@ object WatchPartyManager {
             memberCount = names.size.coerceAtLeast(1),
             memberNames = names,
             messages = sortedMsgs,
+            queue = sortedQueue,
             unreadChatCount = nextUnread,
             lastChatText = chatText,
             lastChatSender = chatSender,

@@ -48,6 +48,8 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Refresh
@@ -848,6 +850,10 @@ internal fun PlayerQuickMoreSheet(
     isLocalFile: Boolean,
     localFileUrl: String,
     queueCount: Int = 0,
+    topMomentsCount: Int = 0,
+    isDigestActive: Boolean = false,
+    onOpenTranscriptSearch: () -> Unit = {},
+    onOpenTopMoments: () -> Unit = {},
     onOpenQueue: () -> Unit = {},
     onCaptureScreenshot: () -> Unit = {},
     onExportBanner: (String) -> Unit,
@@ -903,6 +909,22 @@ internal fun PlayerQuickMoreSheet(
                         .background(if (isLight) Color(0xFFBEBECA) else Color(0x4DFFFFFF))
                         .clickable(onClick = onDismiss)
                 )
+                if (!isLocalFile) {
+                    YtQuickActionRow(Icons.Rounded.Search, "Поиск слов в видео", "Найти нужный момент по субтитрам") {
+                        onDismiss()
+                        onOpenTranscriptSearch()
+                    }
+                    if (topMomentsCount > 0) {
+                        YtQuickActionRow(
+                            Icons.Rounded.Whatshot,
+                            if (isDigestActive) "Топ-моменты (Дайджест активен)" else "Топ-моменты ($topMomentsCount)",
+                            "Прыжок по пикам и режим Дайджеста"
+                        ) {
+                            onDismiss()
+                            onOpenTopMoments()
+                        }
+                    }
+                }
                 YtQuickActionRow(Icons.Rounded.CameraAlt, "Скриншот чистого кадра", "Без интерфейса и рамок в Pictures/NothingTube") {
                     onDismiss()
                     onCaptureScreenshot()

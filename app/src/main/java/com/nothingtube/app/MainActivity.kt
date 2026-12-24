@@ -521,6 +521,7 @@ class MainActivity : ComponentActivity() {
         com.nothingtube.app.data.DevModeManager.init(applicationContext)
         com.nothingtube.app.data.WatchPartyManager.init(applicationContext)
         com.nothingtube.app.data.AutoDownloadChannelsManager.init(applicationContext)
+        com.nothingtube.app.data.ContentFilterManager.init(applicationContext)
         window?.decorView?.post {
             com.nothingtube.app.data.SocialFriendsManager.init(applicationContext)
             VideoDownloadManager.refreshSavedFiles(applicationContext)
@@ -636,6 +637,9 @@ private fun NothingTubeApp() {
     val isDevUnlocked by com.nothingtube.app.data.DevModeManager.isUnlocked.collectAsState()
     val feedLivePreviewEnabled by AppSettings.feedLivePreviewEnabled.collectAsState()
     var activePreviewUrl by remember { mutableStateOf<String?>(null) }
+    val antiSpoilerEnabled by com.nothingtube.app.data.ContentFilterManager.enabled.collectAsState()
+    val antiSpoilerWords by com.nothingtube.app.data.ContentFilterManager.blockedWords.collectAsState()
+    val antiSpoilerChannels by com.nothingtube.app.data.ContentFilterManager.blockedChannels.collectAsState()
     val turboScrollEnabled by com.nothingtube.app.data.DevModeManager.turboScrollEnabled.collectAsState()
     val updaterState by AppUpdater.state.collectAsState()
     LaunchedEffect(Unit) {
@@ -768,6 +772,7 @@ private fun NothingTubeApp() {
     var searchLoading by remember { mutableStateOf(false) }
     var searchLoadingMore by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
+    var searchFilter by remember { mutableStateOf(com.nothingtube.app.data.SearchFilterState()) }
     val searchFocusRequester = remember { FocusRequester() }
 
     var feedItems by remember { mutableStateOf<List<VideoCardItem>>(AppSessionCache.feedItems) }
@@ -1774,6 +1779,69 @@ private fun NothingTubeApp() {
                 val filteredSuggestions = remember(searchSuggestions, historyLowerSet) {
                     searchSuggestions.filter { it.lowercase() !in historyLowerSet }
                 }
+                if (!showSearchSuggestions && (searchItems.isNotEmpty() || !searchFilter.isDefault)) {
+                    val sortLabel = when (searchFilter.sort) {
+                        "views" -> "По просмотрам"
+                        "date" -> "Сначала новые"
+                        else -> "Сортировка"
+                    }
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
+                    ) {
+                        item {
+                            NothingPillTag(
+                                text = sortLabel,
+                                accent = searchFilter.sort != "relevance",
+                                onClick = {
+                                    NothingHaptics.tick()
+                                    val nextSort = when (searchFilter.sort) {
+                                        "relevance" -> "views"
+                                        "views" -> "date"
+                                        else -> "relevance"
+                                    }
+                                    searchFilter = searchFilter.copy(sort = nextSort)
+                                }
+                            )
+                        }
+                        items(listOf("today" to "Сегодня", "week" to "Неделя", "month" to "Месяц")) { (id, lbl) ->
+                            NothingPillTag(
+                                text = lbl,
+                                accent = searchFilter.date == id,
+                                onClick = {
+                                    NothingHaptics.tick()
+                                    searchFilter = searchFilter.copy(date = if (searchFilter.date == id) "any" else id)
+                                }
+                            )
+                        }
+                        items(listOf("short" to "< 4 мин", "medium" to "4–20 мин", "long" to "20+ мин", "live" to "Эфиры")) { (id, lbl) ->
+                            NothingPillTag(
+                                text = lbl,
+                                accent = searchFilter.duration == id,
+                                onClick = {
+                                    NothingHaptics.tick()
+                                    searchFilter = searchFilter.copy(duration = if (searchFilter.duration == id) "any" else id)
+                                }
+                            )
+                        }
+                        if (!searchFilter.isDefault) {
+                            item {
+                                NothingPillTag(
+                                    text = "Сброс",
+                                    accent = false,
+                                    onClick = {
+                                        NothingHaptics.tick()
+                                        searchFilter = com.nothingtube.app.data.SearchFilterState()
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+                val filteredSearchItems = remember(searchItems, searchFilter) {
+                    com.nothingtube.app.data.SearchFilterHelper.apply(searchItems, searchFilter)
+                }
 
                 LazyColumn(
                     state = searchListState,
@@ -1907,7 +1975,19 @@ private fun NothingTubeApp() {
                             )
                         }
                     } else if (searchItems.isNotEmpty()) {
-                        items(searchItems, key = { it.id }, contentType = { "video_card" }) { item ->
+                        if (filteredSearchItems.isEmpty()) {
+                            item {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp)
+                                ) {
+                                    Text("По выбранным фильтрам среди загруженных роликов ничего не найдено", color = NothingColors.TextSecondary, fontSize = 12.5.sp)
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    NothingPillTag(text = "СБРОСИТЬ ФИЛЬТРЫ", accent = true, onClick = { searchFilter = com.nothingtube.app.data.SearchFilterState() })
+                                }
+                            }
+                        }
+                        items(filteredSearchItems, key = { it.id }, contentType = { "video_card" }) { item ->
                             val key = WatchHistoryManager.canonicalKey(item.url)
                             NothingWatchedVideoCard(
                                 title = item.title,
@@ -2371,11 +2451,12 @@ private fun NothingTubeApp() {
                                 val localHistoryKeys = if (selectedCategory == "ИСТОРИЯ") {
                                     watchHistory.map { InnerTubeFallback.extractVideoId(it.video.url) ?: it.video.url }.toHashSet()
                                 } else emptySet()
-                                val displayFeed = if (localHistoryKeys.isEmpty()) {
+                                val displayFeed = (if (localHistoryKeys.isEmpty()) {
                                     feedItems
                                 } else {
                                     feedItems.filter { (InnerTubeFallback.extractVideoId(it.url) ?: it.url) !in localHistoryKeys }
-                                }
+                                }).filter { com.nothingtube.app.data.ContentFilterManager.isVideoAllowed(it, antiSpoilerEnabled, antiSpoilerWords, antiSpoilerChannels) }
+                                val visibleExtraFeed = extraFeedItems.filter { com.nothingtube.app.data.ContentFilterManager.isVideoAllowed(it, antiSpoilerEnabled, antiSpoilerWords, antiSpoilerChannels) }
                                 items(displayFeed, key = { it.id }, contentType = { "video_card" }) { item ->
                                     val key = WatchHistoryManager.canonicalKey(item.url)
                                     NothingWatchedVideoCard(
@@ -2396,7 +2477,7 @@ private fun NothingTubeApp() {
                                         }
                                     )
                                 }
-                                items(extraFeedItems, key = { "inf_${it.id}" }, contentType = { "video_card" }) { item ->
+                                items(visibleExtraFeed, key = { "inf_${it.id}" }, contentType = { "video_card" }) { item ->
                                     val key = WatchHistoryManager.canonicalKey(item.url)
                                     NothingWatchedVideoCard(
                                         title = item.title,

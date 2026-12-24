@@ -2,6 +2,9 @@ package com.nothingtube.app.ui.player
 
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -17,8 +20,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -63,8 +69,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -87,7 +95,9 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.nothingtube.app.data.WatchPartyFloatingReaction
 import kotlin.math.abs
+import kotlin.math.sin
 
 @Composable
 fun WatchPartyPlayerBridge(
@@ -349,12 +359,80 @@ fun GlobalWatchInviteBanner(
 }
 
 @Composable
+fun WatchPartyFloatingReactionsOverlay(
+    modifier: Modifier = Modifier
+) {
+    val reactions by WatchPartyManager.floatingReactions.collectAsState()
+    if (reactions.isEmpty()) return
+    BoxWithConstraints(modifier = modifier) {
+        val maxW = maxWidth
+        val maxH = maxHeight
+        reactions.forEach { reaction ->
+            FloatingReactionBubble(
+                reaction = reaction,
+                maxWidthDp = maxW,
+                maxHeightDp = maxH
+            )
+        }
+    }
+}
+
+@Composable
+private fun FloatingReactionBubble(
+    reaction: WatchPartyFloatingReaction,
+    maxWidthDp: androidx.compose.ui.unit.Dp,
+    maxHeightDp: androidx.compose.ui.unit.Dp
+) {
+    val prog = remember(reaction.id) { Animatable(0f) }
+    LaunchedEffect(reaction.id) {
+        prog.animateTo(1f, animationSpec = tween(durationMillis = 2_600, easing = LinearEasing))
+    }
+    val p = prog.value
+    val riseY = maxHeightDp * (0.78f - p * 0.68f)
+    val swayX = (sin(p * 6.28f) * 14f).dp
+    val baseX = (maxWidthDp * reaction.laneFrac).coerceIn(12.dp, (maxWidthDp - 72.dp).coerceAtLeast(12.dp))
+    val fade = when {
+        p < 0.12f -> p / 0.12f
+        p > 0.72f -> ((1f - p) / 0.28f).coerceIn(0f, 1f)
+        else -> 1f
+    }
+    val sc = if (p < 0.16f) 0.65f + (p / 0.16f) * 0.45f else 1.05f - (p * 0.1f)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .offset(x = baseX + swayX, y = riseY)
+            .alpha(fade)
+            .graphicsLayer { scaleX = sc; scaleY = sc }
+    ) {
+        Text(text = reaction.emoji, fontSize = 26.sp)
+        if (reaction.senderName.isNotBlank()) {
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color(0xA808080D))
+                    .padding(horizontal = 6.dp, vertical = 1.dp)
+            ) {
+                Text(
+                    text = reaction.senderName.take(12),
+                    color = Color.White,
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun WatchPartyVideoBanner(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val wp by WatchPartyManager.state.collectAsState()
     val banner by WatchPartyManager.bannerText.collectAsState()
+    var showQuickEmojis by remember { mutableStateOf(false) }
+    val emojis = remember { listOf("🔥", "😂", "😱", "❤️", "👍") }
     if (!wp.isActive && banner == null) return
 
     Column(
@@ -362,35 +440,75 @@ fun WatchPartyVideoBanner(
         modifier = modifier
     ) {
         if (wp.isActive) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(Color(0xCC0A0A0D))
-                    .border(
-                        1.dp,
-                        if (wp.isConnected) Color(0xFF30D158).copy(alpha = 0.8f) else Color(0xFFFFB300),
-                        CircleShape
-                    )
-                    .clickable(onClick = onClick)
-                    .padding(horizontal = 9.dp, vertical = 4.dp)
-            ) {
-                Box(
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
-                        .size(6.dp)
                         .clip(CircleShape)
-                        .background(if (wp.isConnected) Color(0xFF30D158) else Color(0xFFFFB300))
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                val unreadTag = if (wp.unreadChatCount > 0) " • +${wp.unreadChatCount}" else ""
-                Text(
-                    text = "${wp.roomCode} • ${wp.memberCount}$unreadTag",
-                    color = Color.White,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 9.sp,
-                    letterSpacing = 0.8.sp
-                )
+                        .background(Color(0xCC0A0A0D))
+                        .border(
+                            1.dp,
+                            if (wp.isConnected) Color(0xFF30D158).copy(alpha = 0.8f) else Color(0xFFFFB300),
+                            CircleShape
+                        )
+                        .clickable(onClick = onClick)
+                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(if (wp.isConnected) Color(0xFF30D158) else Color(0xFFFFB300))
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    val unreadTag = if (wp.unreadChatCount > 0) " • +${wp.unreadChatCount}" else ""
+                    Text(
+                        text = "${wp.roomCode} • ${wp.memberCount}$unreadTag",
+                        color = Color.White,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.sp,
+                        letterSpacing = 0.8.sp
+                    )
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color(0xCC0A0A0D))
+                        .border(1.dp, if (showQuickEmojis) NothingColors.Red else Color(0x40FFFFFF), CircleShape)
+                        .clickable {
+                            NothingHaptics.tick()
+                            showQuickEmojis = !showQuickEmojis
+                        }
+                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                ) {
+                    Text("🔥", fontSize = 11.sp)
+                }
+            }
+            AnimatedVisibility(visible = showQuickEmojis, enter = fadeIn(), exit = fadeOut()) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color(0xD80A0A0F))
+                        .border(0.8.dp, Color(0x38FFFFFF), CircleShape)
+                        .padding(horizontal = 6.dp, vertical = 3.dp)
+                ) {
+                    emojis.forEach { em ->
+                        Text(
+                            text = em,
+                            fontSize = 15.sp,
+                            modifier = Modifier
+                                .clickable {
+                                    NothingHaptics.tick()
+                                    WatchPartyManager.sendFloatingReaction(em)
+                                    showQuickEmojis = false
+                                }
+                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                        )
+                    }
+                }
             }
         }
         AnimatedVisibility(
@@ -581,9 +699,10 @@ fun WatchPartyDialog(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
                     val tabDefs = listOf(
                         Triple("room", "КОМНАТА", if (wp.isActive) wp.memberCount else 0),
+                        Triple("queue", "ОЧЕРЕДЬ", wp.queue.size),
                         Triple("chat", "ЧАТ", wp.unreadChatCount),
                         Triple("friends", "ДРУЗЬЯ", friendsBadgeCount)
                     )
@@ -602,15 +721,15 @@ fun WatchPartyDialog(
                                     err = null
                                     note = null
                                 }
-                                .padding(vertical = 8.dp, horizontal = 4.dp)
+                                .padding(vertical = 8.dp, horizontal = 3.dp)
                         ) {
-                            val textVal = if (badge > 0 && id != "room") "$lbl ($badge)" else lbl
+                            val textVal = if (badge > 0 && id != "room") "$lbl($badge)" else lbl
                             Text(
                                 text = textVal,
                                 color = Color.White,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 9.sp,
+                                fontSize = 8.5.sp,
                                 maxLines = 1
                             )
                         }
@@ -620,6 +739,107 @@ fun WatchPartyDialog(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 when (activeTab) {
+                    "queue" -> {
+                        if (!wp.isActive) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(NothingColors.SurfaceElevated)
+                                    .border(1.dp, NothingColors.Border, RoundedCornerShape(16.dp))
+                                    .padding(20.dp)
+                            ) {
+                                Text("Общая очередь комнаты", color = NothingColors.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text("Создай комнату или зайди к другу — все участники смогут накидывать следующие видео в общий список.", color = NothingColors.TextSecondary, fontSize = 11.sp)
+                            }
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                if (currentVideo != null && !currentVideo.url.startsWith("file://")) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(NothingColors.SurfaceElevated)
+                                            .border(1.dp, Color(0xFF30D158).copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                                            .clickable {
+                                                val ok = WatchPartyManager.addToRoomQueue(currentVideo)
+                                                note = if (ok) "Текущее видео добавлено в очередь" else "Видео уже в очереди"
+                                            }
+                                            .padding(vertical = 9.dp)
+                                    ) {
+                                        Text("+ ДОБАВИТЬ ТЕКУЩЕЕ ВИДЕО В ОЧЕРЕДЬ", color = Color(0xFF30D158), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.sp)
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(270.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(NothingColors.SurfaceElevated)
+                                        .border(1.dp, NothingColors.Border, RoundedCornerShape(16.dp))
+                                ) {
+                                    if (wp.queue.isEmpty()) {
+                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.matchParentSize().padding(16.dp)) {
+                                            Text(
+                                                text = "Очередь комнаты пуста. Нажми ⋮ на любой карточке в ленте -> «В очередь комнаты».",
+                                                color = NothingColors.TextMuted,
+                                                fontSize = 11.5.sp
+                                            )
+                                        }
+                                    } else {
+                                        LazyColumn(
+                                            contentPadding = PaddingValues(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            items(wp.queue, key = { it.id }) { qItem ->
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .background(NothingColors.Surface)
+                                                        .border(0.8.dp, NothingColors.Border, RoundedCornerShape(12.dp))
+                                                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(qItem.title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                        Text("${qItem.channel} • от ${qItem.addedBy}", color = NothingColors.TextMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    }
+                                                    if (WatchPartyManager.canControl(wp)) {
+                                                        Box(
+                                                            contentAlignment = Alignment.Center,
+                                                            modifier = Modifier
+                                                                .size(28.dp)
+                                                                .clip(CircleShape)
+                                                                .background(Color(0xFF30D158))
+                                                                .clickable {
+                                                                    NothingHaptics.confirm()
+                                                                    WatchPartyManager.playFromRoomQueue(qItem)
+                                                                    onDismiss()
+                                                                }
+                                                        ) {
+                                                            Icon(Icons.Rounded.PlayArrow, contentDescription = "Включить", tint = Color.Black, modifier = Modifier.size(16.dp))
+                                                        }
+                                                    }
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Delete,
+                                                        contentDescription = "Удалить",
+                                                        tint = NothingColors.Red,
+                                                        modifier = Modifier.size(17.dp).clickable { WatchPartyManager.removeFromRoomQueue(qItem.id) }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     "chat" -> {
                         if (!wp.isActive) {
                             Column(
