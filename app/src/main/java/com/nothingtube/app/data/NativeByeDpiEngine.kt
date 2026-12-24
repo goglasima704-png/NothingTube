@@ -134,6 +134,48 @@ object NativeByeDpiEngine {
             desc = "Фейк с невалидной MD5-подписью + Disorder + TLSRec",
             args = listOf("-f-1", "-S", "-d1", "-r1+s", "-a1"),
             mobilePriority = 10
+        ),
+        ByeDpiPreset(
+            id = "universal_cascade_26",
+            title = "Универсал Каскад",
+            desc = "3-ступенчатый автокаскад: TLSRec+Disorder -> OOB SNI-End -> Fake TTL4",
+            args = listOf("-r1+s", "-s1+s", "-d1", "-a1", "-At,r,s", "-o1", "-r-5+se", "-s-1+se", "-a1", "-At,r,s", "-f-1", "-t4", "-n", "www.google.com", "-d1", "-r1+s", "-a1"),
+            mobilePriority = 1
+        ),
+        ByeDpiPreset(
+            id = "deep_tlsrec_universal",
+            title = "Глубокий TLSRec",
+            desc = "Многослойная фрагментация TLS-записей (работает на любых ядрах Android)",
+            args = listOf("-r1+s", "-r2+s", "-r4+s", "-r8+s", "-s1+s", "-s3+s", "-a1", "-At,r,s", "-d1", "-r1+s", "-r5+s", "-s2+s", "-a1"),
+            mobilePriority = 1
+        ),
+        ByeDpiPreset(
+            id = "pure_userspace_sni",
+            title = "Чистый SNI-Срез",
+            desc = "Без OOB/TTL/MD5 — максимальная совместимость со всеми смартфонами и провайдерами",
+            args = listOf("-r1+s", "-s1+s", "-s3+s", "-s7+s", "-s14+s", "-s24+s", "-a1", "-At,r,s", "-r3+s", "-s2+s", "-s10+s", "-s20+s", "-a1"),
+            mobilePriority = 2
+        ),
+        ByeDpiPreset(
+            id = "ttl_ladder_auto",
+            title = "Авто-TTL 3/5/7",
+            desc = "Автоматический перебор TTL 3 -> 5 -> 7 с подменой SNI и Disorder",
+            args = listOf("-f-1", "-t3", "-n", "www.google.com", "-d1", "-r1+s", "-a1", "-At,r,s", "-f-1", "-t5", "-n", "www.google.com", "-d1", "-r1+s", "-a1", "-At,r,s", "-f-1", "-t7", "-n", "www.google.com", "-s1+s", "-r1+s", "-a1"),
+            mobilePriority = 2
+        ),
+        ByeDpiPreset(
+            id = "oob_disorder_cascade",
+            title = "OOB + DisOOB + MD5",
+            desc = "Каскад OOB+Disorder -> DisOOB -> Fake MD5 для жёсткого мобильного ТСПУ",
+            args = listOf("-o1", "-d1", "-r1+s", "-s2+s", "-a1", "-At,r,s", "-q1+s", "-r1+s", "-s1+s", "-a1", "-At,r,s", "-f-1", "-S", "-d1", "-r1+s", "-a1"),
+            mobilePriority = 3
+        ),
+        ByeDpiPreset(
+            id = "ggc_mega_split",
+            title = "GGC Мега-Сплит",
+            desc = "Нарезка начала и конца SNI + авто-откат на Fake TTL6 + OOB",
+            args = listOf("-r1+s", "-s1+s", "-s-1+se", "-d1", "-a1", "-At,r,s", "-f-1", "-t6", "-n", "www.google.com", "-o1", "-r-5+se", "-a1"),
+            mobilePriority = 3
         )
     )
 
@@ -535,7 +577,7 @@ object NativeByeDpiEngine {
             var partialWinner: CandidateEval? = null
             val doneCounter = AtomicInteger(0)
 
-            for (batch in candidates.chunked(2)) {
+            for (batch in candidates.chunked(3)) {
                 if (NothingDpiProxy.isVpnActive.value || AppSettings.dpiBypassMode.value == "off") {
                     return@withContext AutoPickResult(null, "Отменено (активен VPN или обход выключен)", false)
                 }
@@ -561,8 +603,12 @@ object NativeByeDpiEngine {
                                     val msg = outBuf.toString().trim().take(80)
                                     return@async CandidateEval(preset, if (msg.isNotBlank()) "$code ($msg)" else code, null, null, null)
                                 }
-                                val hasAuto = preset.args.any { it.startsWith("-A") || it.startsWith("--auto") }
-                                val tries = if (hasAuto) 2 else 1
+                                val autoCount = preset.args.count { it.startsWith("-A") || it.startsWith("--auto") }
+                                val tries = when {
+                                    autoCount >= 2 -> 3
+                                    autoCount == 1 -> 2
+                                    else -> 1
+                                }
                                 val ytRes = probeHttpsThroughSocks5(testPort, "www.youtube.com", ytIp, 3_600, tries)
                                 val gvRes = if (ytRes.ok) {
                                     probeHttpsThroughSocks5(testPort, "manifest.googlevideo.com", gvIp, 3_600, tries)

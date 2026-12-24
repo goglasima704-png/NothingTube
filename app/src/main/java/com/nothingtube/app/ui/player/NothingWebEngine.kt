@@ -328,8 +328,9 @@ object ActiveVideoWebHolder {
                     val aiMode = AppSettings.aiEnhanceMode.value
                     val aiStr = AppSettings.aiEnhanceStrength.value
                     val prefH = AppSettings.getPreferredQualityHeight(context)
+                    val bgAllow = (view as? BackgroundWebView)?.allowBackgroundAudio == true || AppSettings.backgroundPlaybackEnabled.value || AppSettings.screenOffPlaybackEnabled.value
                     view?.evaluateJavascript(
-                        "window.__ntAutoSkip=${AppSettings.autoSkipAds.value};window.__ntCaptionSize=${AppSettings.subtitleSizeSp.value};window.__ntCaptionAlign='$al';window.__ntStartSec=$safeStartSec;window.__ntAiMode='$aiMode';window.__ntAiStrength=$aiStr;window.__ntPrefHeight=$prefH;$SAFE_MOBILE_JS",
+                        "window.__ntBgAudio=$bgAllow;window.__ntAutoSkip=${AppSettings.autoSkipAds.value};window.__ntCaptionSize=${AppSettings.subtitleSizeSp.value};window.__ntCaptionAlign='$al';window.__ntStartSec=$safeStartSec;window.__ntAiMode='$aiMode';window.__ntAiStrength=$aiStr;window.__ntPrefHeight=$prefH;$SAFE_MOBILE_JS",
                         null
                     )
                 }
@@ -459,6 +460,19 @@ class NothingEngineController {
                 "window.__ntBgAudio=$enabled;if($enabled && window.__ntEnableBgSpoof) window.__ntEnableBgSpoof();",
                 null
             )
+        }
+    }
+
+    fun keepPlayingInBackground() {
+        val wv = webView ?: return
+        (wv as? BackgroundWebView)?.allowBackgroundAudio = true
+        wv.post {
+            try {
+                wv.onResume()
+                wv.resumeTimers()
+            } catch (_: Throwable) {
+            }
+            wv.evaluateJavascript("if(window.__ntKeepBgPlay) window.__ntKeepBgPlay();", null)
         }
     }
 
@@ -737,7 +751,7 @@ private const val SAFE_MOBILE_CSS =
 private const val SAFE_MOBILE_JS =
     "(function(){try{" +
     "if(!window.__ntPausePatched){window.__ntPausePatched=true;var origPause=HTMLMediaElement.prototype.pause;window.__ntOrigPause=origPause;HTMLMediaElement.prototype.pause=function(){if(!window.__ntUserPaused&&!window.__ntSoftBgPaused&&(!document.hidden||window.__ntBgAudio)&&!this.ended){return;}return origPause.apply(this,arguments);};}" +
-    "window.__ntEnableBgSpoof=function(){if(window.__ntVisSpoofed)return;window.__ntVisSpoofed=true;try{Object.defineProperty(document,'hidden',{configurable:true,get:function(){return window.__ntBgAudio?false:false;}});Object.defineProperty(document,'visibilityState',{configurable:true,get:function(){return 'visible';}});}catch(e){}document.addEventListener('visibilitychange',function(e){if(window.__ntBgAudio){e.stopImmediatePropagation();}},true);};" +
+    "window.__ntEnableBgSpoof=function(){if(window.__ntVisSpoofed)return;window.__ntVisSpoofed=true;try{Object.defineProperty(document,'hidden',{configurable:true,get:function(){return window.__ntBgAudio?false:false;}});Object.defineProperty(document,'visibilityState',{configurable:true,get:function(){return 'visible';}});}catch(e){}document.addEventListener('visibilitychange',function(e){if(window.__ntBgAudio){e.stopImmediatePropagation();}},true);};if(window.__ntBgAudio)window.__ntEnableBgSpoof();window.__ntKeepBgPlay=function(){window.__ntBgAudio=true;window.__ntSoftBgPaused=false;if(window.__ntEnableBgSpoof)window.__ntEnableBgSpoof();var v=document.querySelector('video');if(v&&v.paused&&!v.ended&&!window.__ntUserPaused){var pr=v.play();if(pr&&pr.catch)pr.catch(function(){});}};" +
     "function injectMobCss(){if(!document.getElementById('nt-safe-mob')){var s=document.createElement('style');s.id='nt-safe-mob';s.textContent='$SAFE_MOBILE_CSS';(document.head||document.documentElement).appendChild(s);}var vp=document.querySelector('meta[name=\"viewport\"]');if(vp){vp.setAttribute('content','width=device-width,initial-scale=1.0,minimum-scale=1.0,maximum-scale=1.0,user-scalable=no');}}" +
     "function ensureCcBox(){var b=document.getElementById('nt-cc-box');if(!b){b=document.createElement('div');b.id='nt-cc-box';var sp=document.createElement('span');b.appendChild(sp);document.documentElement.appendChild(b);}return b;}" +
     "function applyCapStyle(sz,al){var st=document.getElementById('nt-cap-style');if(!st){st=document.createElement('style');st.id='nt-cap-style';(document.head||document.documentElement).appendChild(st);}var posCss='';var jc='center',ta='center';if(al==='left'){jc='flex-start';ta='left';posCss='.caption-window,.ytp-caption-window-bottom{left:3%!important;right:auto!important;margin-left:0!important;transform:none!important;text-align:left!important;}.captions-text{text-align:left!important;}';}else if(al==='right'){jc='flex-end';ta='right';posCss='.caption-window,.ytp-caption-window-bottom{left:auto!important;right:3%!important;margin-left:0!important;transform:none!important;text-align:right!important;}.captions-text{text-align:right!important;}';}else{posCss='.caption-window,.ytp-caption-window-bottom{left:50%!important;right:auto!important;margin-left:0!important;transform:translateX(-50%)!important;text-align:center!important;}.captions-text{text-align:center!important;}';}st.textContent='.ytp-caption-segment,.captions-text,.caption-visual-line{font-size:'+sz+'px!important;line-height:1.25!important;}#nt-cc-box{justify-content:'+jc+'!important;text-align:'+ta+'!important;}#nt-cc-box span{font-size:'+sz+'px!important;text-align:'+ta+'!important;}'+posCss;}" +

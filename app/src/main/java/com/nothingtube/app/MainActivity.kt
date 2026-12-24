@@ -3,6 +3,7 @@ package com.nothingtube.app
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
+import android.app.KeyguardManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -418,8 +419,9 @@ class MainActivity : ComponentActivity() {
 
     private fun shouldKeepAudioOnStop(): Boolean {
         val pm = getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
-        val screenOn = pm?.isInteractive != false
-        return if (screenOn) AppSettings.backgroundPlaybackEnabled.value else AppSettings.screenOffPlaybackEnabled.value
+        val km = getSystemService(android.content.Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val screenOffOrLocked = (pm?.isInteractive == false) || (km?.isKeyguardLocked == true)
+        return if (screenOffOrLocked) AppSettings.screenOffPlaybackEnabled.value else AppSettings.backgroundPlaybackEnabled.value
     }
 
     override fun onStop() {
@@ -1279,6 +1281,14 @@ private fun NothingTubeApp() {
                 intensity = snowIntensity,
                 speed = snowSpeed
             )
+            if (!snowOverContent && !isSearchOpen) {
+                com.nothingtube.app.ui.components.NewYearSnowDriftsOverlay(
+                    liteMode = liteModeEnabled,
+                    intensity = snowIntensity,
+                    speed = snowSpeed,
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
+            }
         }
         AnimatedVisibility(
             visible = showNotificationsScreen,
@@ -3725,15 +3735,13 @@ private fun NothingTubeApp() {
             }
         }
 
-        if (newYearModeEnabled && selectedTab != "shorts" && !isSearchOpen) {
-            if (snowOverContent) {
-                com.nothingtube.app.ui.components.NewYearForegroundSnowOverlay(
-                    liteMode = liteModeEnabled,
-                    intensity = snowIntensity,
-                    speed = snowSpeed,
-                    modifier = Modifier.fillMaxSize().zIndex(35f)
-                )
-            }
+        if (newYearModeEnabled && selectedTab != "shorts" && !isSearchOpen && snowOverContent) {
+            com.nothingtube.app.ui.components.NewYearForegroundSnowOverlay(
+                liteMode = liteModeEnabled,
+                intensity = snowIntensity,
+                speed = snowSpeed,
+                modifier = Modifier.fillMaxSize().zIndex(35f)
+            )
             com.nothingtube.app.ui.components.NewYearSnowDriftsOverlay(
                 liteMode = liteModeEnabled,
                 intensity = snowIntensity,

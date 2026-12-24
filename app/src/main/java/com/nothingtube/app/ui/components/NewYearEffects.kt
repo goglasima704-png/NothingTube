@@ -48,7 +48,12 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.random.Random
+
+private object SnowDriftSessionState {
+    @Volatile var accumulatedSec: Float = 0f
+}
 
 private data class SnowFlakeSeed(
     val xFrac: Float,
@@ -284,40 +289,47 @@ fun NewYearSnowDriftsOverlay(
     modifier: Modifier = Modifier
 ) {
     val curSpeed by rememberUpdatedState(speed.coerceIn(0.35f, 2.0f))
+    val curIntensity by rememberUpdatedState(intensity.coerceIn(0.2f, 1.5f))
     val animIntensity by animateFloatAsState(
         targetValue = intensity.coerceIn(0.2f, 1.5f),
         animationSpec = tween(220),
         label = "snowDriftIntensity"
     )
-    var elapsedSec by remember(instantPreview) { mutableFloatStateOf(if (instantPreview) 40f else 0f) }
+    var accumSec by remember(instantPreview) {
+        mutableFloatStateOf(if (instantPreview) 220f else SnowDriftSessionState.accumulatedSec)
+    }
     LaunchedEffect(instantPreview) {
         if (instantPreview) return@LaunchedEffect
         var lastNs = 0L
-        while (elapsedSec < 40f) {
+        while (accumSec < 360f) {
             withFrameNanos { frameNs ->
                 if (lastNs != 0L) {
                     val dt = ((frameNs - lastNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                    elapsedSec += dt * curSpeed
+                    val rate = curSpeed * (0.55f + curIntensity * 0.65f)
+                    val next = (SnowDriftSessionState.accumulatedSec + dt * rate).coerceAtMost(360f)
+                    SnowDriftSessionState.accumulatedSec = next
+                    accumSec = next
                 }
                 lastNs = frameNs
             }
         }
     }
-    val growth = if (instantPreview) 1f else (0.22f + (elapsedSec / 30f)).coerceIn(0.22f, 1f)
-    val maxBoxDp = if (instantPreview) 46.dp else if (liteMode) 48.dp else 68.dp
+    val norm = (accumSec / 360f).coerceIn(0f, 1f)
+    val growth = if (instantPreview) 0.80f else (0.08f + 0.92f * sqrt(norm)).coerceIn(0.08f, 1f)
+    val maxBoxDp = if (instantPreview) 54.dp else if (liteMode) 88.dp else 132.dp
     val targetPeakDp = if (instantPreview) {
-        (6f + animIntensity * 24f).dp
+        (10f + animIntensity * 28f).dp
     } else if (liteMode) {
-        (8f + animIntensity * 24f).dp
+        (14f + animIntensity * 46f).dp
     } else {
-        (10f + animIntensity * 36f).dp
+        (20f + animIntensity * 72f).dp
     }
     Canvas(
         modifier = modifier
             .fillMaxWidth()
             .height(maxBoxDp)
     ) {
-        drawSnowDrifts(growth = growth, maxPeakPx = targetPeakDp.toPx().coerceAtMost(size.height * 0.94f))
+        drawSnowDrifts(growth = growth, maxPeakPx = targetPeakDp.toPx().coerceAtMost(size.height * 0.95f))
     }
 }
 
@@ -345,6 +357,15 @@ fun SnowSettingsPreviewCard(
             showDrifts = false,
             modifier = Modifier.fillMaxSize()
         )
+        if (!snowOverContent) {
+            NewYearSnowDriftsOverlay(
+                liteMode = liteMode,
+                intensity = intensity,
+                speed = speed,
+                instantPreview = true,
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
+        }
 
         // Мини-карточка видео для наглядного примера (наезжает ли снег на видео и обложки)
         Column(
@@ -411,15 +432,14 @@ fun SnowSettingsPreviewCard(
                 speed = speed,
                 modifier = Modifier.fillMaxSize()
             )
+            NewYearSnowDriftsOverlay(
+                liteMode = liteMode,
+                intensity = intensity,
+                speed = speed,
+                instantPreview = true,
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
         }
-
-        NewYearSnowDriftsOverlay(
-            liteMode = liteMode,
-            intensity = intensity,
-            speed = speed,
-            instantPreview = true,
-            modifier = Modifier.align(Alignment.BottomCenter)
-        )
 
         Box(
             modifier = Modifier

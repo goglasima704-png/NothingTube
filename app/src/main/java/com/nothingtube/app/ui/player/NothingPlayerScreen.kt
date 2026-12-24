@@ -11,7 +11,11 @@ import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
 import android.graphics.Typeface
 import android.net.Uri
+import android.app.KeyguardManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.Display
 import android.util.TypedValue
 import android.view.LayoutInflater
 import android.view.WindowManager
@@ -2030,6 +2034,29 @@ fun NothingPlayerScreen(
     val curChannelState by rememberUpdatedState(resolvedChannel)
     var wasPlayingBeforeStop by remember { mutableStateOf(false) }
     DisposableEffect(context) {
+        val lifecycleHandler = Handler(Looper.getMainLooper())
+        var pendingStopRunnable: Runnable? = null
+        var screenOffFlag = false
+        var videoTrackSuspended = false
+
+        fun cancelPendingStop() {
+            pendingStopRunnable?.let { lifecycleHandler.removeCallbacks(it) }
+            pendingStopRunnable = null
+        }
+
+        fun isScreenOffOrLocked(): Boolean {
+            if (screenOffFlag) return true
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+            if (pm != null && !pm.isInteractive) return true
+            val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+            if (km?.isKeyguardLocked == true) return true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val st = try { activity?.display?.state } catch (_: Throwable) { null }
+                if (st != null && st != Display.STATE_ON) return true
+            }
+            return false
+        }
+
         fun startBgAudioService() {
             if (curUsingWeb) webController.setBackgroundAudioMode(true)
             BackgroundAudioService.bindControls(
@@ -2062,7 +2089,43 @@ fun NothingPlayerScreen(
                 durationMs = (latestDurSec * 1000f).toLong()
             )
         }
+
+        fun enterBackgroundAudioMode() {
+            startBgAudioService()
+            if (curUsingExo) {
+                if (!videoTrackSuspended) {
+                    videoTrackSuspended = true
+                    try {
+                        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                            .buildUpon()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
+                            .build()
+                    } catch (_: Throwable) {
+                    }
+                }
+                if (!exoPlayer.playWhenReady) exoPlayer.playWhenReady = true
+                if (!exoPlayer.isPlaying) exoPlayer.play()
+            } else if (curUsingWeb) {
+                webController.keepPlayingInBackground()
+            }
+        }
+
+        fun restoreVideoTrackIfNeeded() {
+            if (videoTrackSuspended) {
+                videoTrackSuspended = false
+                try {
+                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                        .buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
+                        .build()
+                } catch (_: Throwable) {
+                }
+            }
+        }
+
         fun pauseForStop() {
+            cancelPendingStop()
+            restoreVideoTrackIfNeeded()
             if (curUsingExo) {
                 exoPlayer.pause()
             } else if (curUsingWeb) {
@@ -2074,15 +2137,27 @@ fun NothingPlayerScreen(
             }
             BackgroundAudioService.stop(context)
         }
+
         val screenOffReceiver = object : android.content.BroadcastReceiver() {
             override fun onReceive(c: Context?, intent: Intent?) {
                 if (intent?.action != Intent.ACTION_SCREEN_OFF || curRoadMode) return
-                val playingNow = curPlayingState || (curUsingExo && exoPlayer.playWhenReady)
-                if (curScreenOffPlay && playingNow) {
+                screenOffFlag = true
+                cancelPendingStop()
+                val shouldBePlaying = curPlayingState || wasPlayingBeforeStop || (curUsingExo && exoPlayer.playWhenReady)
+                if (curScreenOffPlay && shouldBePlaying) {
                     wasPlayingBeforeStop = true
-                    startBgAudioService()
+                    enterBackgroundAudioMode()
+                    lifecycleHandler.postDelayed({
+                        if (screenOffFlag && curScreenOffPlay && !curRoadMode) {
+                            if (curUsingExo && !exoPlayer.isPlaying && exoPlayer.playWhenReady) {
+                                exoPlayer.play()
+                            } else if (curUsingWeb) {
+                                webController.keepPlayingInBackground()
+                            }
+                        }
+                    }, 320L)
                 } else if (!curScreenOffPlay) {
-                    if (playingNow) wasPlayingBeforeStop = true
+                    if (shouldBePlaying) wasPlayingBeforeStop = true
                     pauseForStop()
                 }
             }
@@ -2092,13 +2167,22 @@ fun NothingPlayerScreen(
                 context,
                 screenOffReceiver,
                 android.content.IntentFilter(Intent.ACTION_SCREEN_OFF),
-                ContextCompat.RECEIVER_NOT_EXPORTED
+                ContextCompat.RECEIVER_EXPORTED
             )
         } catch (_: Throwable) {
         }
         val lifecycle = (context as? LifecycleOwner)?.lifecycle
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
+                Lifecycle.Event.ON_PAUSE -> {
+                    if (!curRoadMode && !curInPip) {
+                        val playingNow = curPlayingState || (curUsingExo && exoPlayer.playWhenReady)
+                        if (playingNow && (curBgPlay || curScreenOffPlay)) {
+                            wasPlayingBeforeStop = true
+                            startBgAudioService()
+                        }
+                    }
+                }
                 Lifecycle.Event.ON_STOP -> {
                     if (latestCurSec >= 1f) {
                         if (isLocalFile) {
@@ -2111,19 +2195,39 @@ fun NothingPlayerScreen(
                     }
                     com.nothingtube.app.data.AppSessionCache.saveActiveVideo(context, latestHistoryVideo, latestCurSec, curIsMinimized)
                     if (!curRoadMode) {
-                        val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
-                        val screenIsOn = pm?.isInteractive != false
-                        val allowKeep = if (screenIsOn) curBgPlay else curScreenOffPlay
-                        val playingBefore = curPlayingState || (curUsingExo && exoPlayer.playWhenReady)
+                        val playingBefore = curPlayingState || wasPlayingBeforeStop || (curUsingExo && exoPlayer.playWhenReady)
                         wasPlayingBeforeStop = playingBefore
-                        if (allowKeep && playingBefore) {
-                            startBgAudioService()
-                        } else {
-                            pauseForStop()
+                        val offOrLocked = isScreenOffOrLocked()
+                        when {
+                            offOrLocked && curScreenOffPlay && playingBefore -> {
+                                enterBackgroundAudioMode()
+                            }
+                            !offOrLocked && curBgPlay && playingBefore -> {
+                                enterBackgroundAudioMode()
+                            }
+                            !offOrLocked && curScreenOffPlay && playingBefore -> {
+                                cancelPendingStop()
+                                val checkRun = Runnable {
+                                    pendingStopRunnable = null
+                                    if (isScreenOffOrLocked()) {
+                                        enterBackgroundAudioMode()
+                                    } else if (!curBgPlay) {
+                                        pauseForStop()
+                                    }
+                                }
+                                pendingStopRunnable = checkRun
+                                lifecycleHandler.postDelayed(checkRun, 450L)
+                            }
+                            else -> {
+                                pauseForStop()
+                            }
                         }
                     }
                 }
                 Lifecycle.Event.ON_RESUME -> {
+                    screenOffFlag = false
+                    cancelPendingStop()
+                    restoreVideoTrackIfNeeded()
                     val shouldResume = wasPlayingBeforeStop
                     wasPlayingBeforeStop = false
                     val bgAny = curBgPlay || curScreenOffPlay
@@ -2160,6 +2264,8 @@ fun NothingPlayerScreen(
         }
         lifecycle?.addObserver(observer)
         onDispose {
+            cancelPendingStop()
+            restoreVideoTrackIfNeeded()
             lifecycle?.removeObserver(observer)
             try { context.unregisterReceiver(screenOffReceiver) } catch (_: Throwable) {}
         }
@@ -2474,6 +2580,14 @@ fun NothingPlayerScreen(
                     showDrifts = false,
                     modifier = Modifier.fillMaxSize()
                 )
+                if (!appCfg.snowOverContent) {
+                    com.nothingtube.app.ui.components.NewYearSnowDriftsOverlay(
+                        liteMode = appCfg.liteModeEnabled,
+                        intensity = appCfg.snowIntensity,
+                        speed = appCfg.snowSpeed,
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                    )
+                }
             }
         }
         Column(
@@ -3625,15 +3739,13 @@ fun NothingPlayerScreen(
             )
         )
 
-        if (!isFullscreen && !compactMini && !inPip && appCfg.newYearModeEnabled) {
-            if (appCfg.snowOverContent) {
-                com.nothingtube.app.ui.components.NewYearForegroundSnowOverlay(
-                    liteMode = appCfg.liteModeEnabled,
-                    intensity = appCfg.snowIntensity,
-                    speed = appCfg.snowSpeed,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
+        if (!isFullscreen && !compactMini && !inPip && appCfg.newYearModeEnabled && appCfg.snowOverContent) {
+            com.nothingtube.app.ui.components.NewYearForegroundSnowOverlay(
+                liteMode = appCfg.liteModeEnabled,
+                intensity = appCfg.snowIntensity,
+                speed = appCfg.snowSpeed,
+                modifier = Modifier.fillMaxSize()
+            )
             com.nothingtube.app.ui.components.NewYearSnowDriftsOverlay(
                 liteMode = appCfg.liteModeEnabled,
                 intensity = appCfg.snowIntensity,

@@ -445,10 +445,10 @@ object NothingDpiProxy {
     private fun onProxyConnectionFailure(host: String) {
         if (activeMode != "native_byedpi" || _isVpnActive.value || loginBypassPaused) return
         val fails = consecutiveFailures.incrementAndGet()
-        if (fails < 4) return
+        if (fails < 3) return
         val now = System.currentTimeMillis()
         val prev = lastAutoHealAtMs.get()
-        if (now - prev < 35_000L) return
+        if (now - prev < 18_000L) return
         if (!lastAutoHealAtMs.compareAndSet(prev, now)) return
         consecutiveFailures.set(0)
 
@@ -727,33 +727,39 @@ object NothingDpiProxy {
     }
 
     private fun resolveViaDoh(host: String): InetAddress? {
-        return try {
-            val conn = java.net.URL("https://8.8.8.8/resolve?name=$host&type=A")
-                .openConnection(Proxy.NO_PROXY) as javax.net.ssl.HttpsURLConnection
-            conn.connectTimeout = 2_200
-            conn.readTimeout = 2_200
-            conn.setRequestProperty("Accept", "application/dns-json")
+        val endpoints = listOf(
+            "https://8.8.8.8/resolve?name=$host&type=A",
+            "https://1.1.1.1/dns-query?name=$host&type=A",
+            "https://8.8.4.4/resolve?name=$host&type=A"
+        )
+        for (ep in endpoints) {
             try {
-                if (conn.responseCode !in 200..299) return null
-                val raw = conn.inputStream.bufferedReader().use { it.readText() }
-                val answers = org.json.JSONObject(raw).optJSONArray("Answer") ?: return null
-                for (i in 0 until answers.length()) {
-                    val item = answers.optJSONObject(i) ?: continue
-                    if (item.optInt("type", 0) == 1) {
-                        val ip = item.optString("data", "").trim()
-                        if (ip.isNotBlank()) {
-                            val parsed = InetAddress.getByName(ip)
-                            if (!isBogusIpv4(parsed)) return parsed
+                val conn = java.net.URL(ep)
+                    .openConnection(Proxy.NO_PROXY) as javax.net.ssl.HttpsURLConnection
+                conn.connectTimeout = 1_800
+                conn.readTimeout = 1_800
+                conn.setRequestProperty("Accept", "application/dns-json")
+                try {
+                    if (conn.responseCode !in 200..299) continue
+                    val raw = conn.inputStream.bufferedReader().use { it.readText() }
+                    val answers = org.json.JSONObject(raw).optJSONArray("Answer") ?: continue
+                    for (i in 0 until answers.length()) {
+                        val item = answers.optJSONObject(i) ?: continue
+                        if (item.optInt("type", 0) == 1) {
+                            val ip = item.optString("data", "").trim()
+                            if (ip.isNotBlank()) {
+                                val parsed = InetAddress.getByName(ip)
+                                if (!isBogusIpv4(parsed)) return parsed
+                            }
                         }
                     }
+                } finally {
+                    conn.disconnect()
                 }
-                null
-            } finally {
-                conn.disconnect()
+            } catch (_: Throwable) {
             }
-        } catch (_: Throwable) {
-            null
         }
+        return null
     }
 
     private fun resolveHostFast(host: String): InetAddress? {
