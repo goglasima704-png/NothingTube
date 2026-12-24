@@ -178,6 +178,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
@@ -263,7 +264,10 @@ private class YouTubeChunkedDataSource(
         val clen = extractClen(rawUrl)
         val shouldChunk = clen > 0L &&
             rawUrl.contains("googlevideo.com", ignoreCase = true) &&
-            !rawUrl.contains(".m3u8", ignoreCase = true) &&
+            !rawUrl.contains("m3u8", ignoreCase = true) &&
+            !rawUrl.contains("/hls", ignoreCase = true) &&
+            !rawUrl.contains("seg.ts", ignoreCase = true) &&
+            !rawUrl.contains("/sq/", ignoreCase = true) &&
             !rawUrl.contains("&range=", ignoreCase = true) &&
             !rawUrl.contains("?range=", ignoreCase = true)
 
@@ -1017,6 +1021,8 @@ fun NothingPlayerScreen(
     var selectedDirectSubtitle by remember(initialVideo.url) { mutableStateOf<SubtitleOption?>(null) }
     var lastPlayedUrl by remember { mutableStateOf<String?>(null) }
     var nativeErrorCount by remember(initialVideo.url) { mutableStateOf(0) }
+    var forceSkipHls by remember(initialVideo.url) { mutableStateOf(false) }
+    var retriedAfter403 by remember(initialVideo.url) { mutableStateOf(false) }
 
     val webController = remember(initialVideo.url) { NothingEngineController() }
     var webState by remember(initialVideo.url) { mutableStateOf(WebPlayerState()) }
@@ -1099,7 +1105,10 @@ fun NothingPlayerScreen(
     val nativeVideoQualities = remember(directDetails) {
         directDetails?.qualities?.filter { it.height >= 144 }.orEmpty()
     }
-    val useMasterHls = !playFromLocal && !useWebFallback && !directDetails?.hlsUrl.isNullOrBlank()
+    val useMasterHls = !playFromLocal && !useWebFallback && !forceSkipHls && !directDetails?.hlsUrl.isNullOrBlank()
+    val curDirectDetails by rememberUpdatedState(directDetails)
+    val curUseMasterHls by rememberUpdatedState(useMasterHls)
+    val curSelectedDirectQ by rememberUpdatedState(selectedDirectQuality)
     val hasNativePlayable = useMasterHls || nativeVideoQualities.isNotEmpty()
     val usingExo = playFromLocal || (!useWebFallback && hasNativePlayable)
     val usingWeb = !playFromLocal && useWebFallback && !videoId.isNullOrBlank()
@@ -1216,18 +1225,56 @@ fun NothingPlayerScreen(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                NetworkClient.log("EXO ERR: ${error.errorCodeName}")
-                com.nothingtube.app.data.CrashBugTracker.recordNonFatal("ExoPlayer", error, initialVideo.title)
+                var cause: Throwable? = error.cause
+                var httpCode = -1
+                var depth = 0
+                while (cause != null && depth < 5) {
+                    if (cause is HttpDataSource.InvalidResponseCodeException) {
+                        httpCode = cause.responseCode
+                        break
+                    }
+                    cause = cause.cause
+                    depth++
+                }
+                val isExpiredHttp = httpCode == 403 || httpCode == 410
+                val logTag = if (httpCode > 0) "${error.errorCodeName} (HTTP $httpCode)" else error.errorCodeName
+                NetworkClient.log("EXO ERR: $logTag")
                 if (!isLocalFile) {
-                    val vids = directDetails?.qualities?.filter { it.height >= 144 && !it.isHls }.orEmpty()
-                    val curIdx = vids.indexOfFirst { it.label == selectedDirectQuality?.label }
-                    val nextFallback = if (curIdx >= 0 && curIdx + 1 < vids.size) vids[curIdx + 1] else null
-                    if (nativeErrorCount < 1 && nextFallback != null && !useMasterHls) {
+                    val nonHlsVids = curDirectDetails?.qualities?.filter { it.height >= 144 && !it.isHls }.orEmpty()
+                    if (curUseMasterHls && nonHlsVids.isNotEmpty()) {
+                        NetworkClient.log("EXO HLS $logTag -> переход на MP4")
+                        forceSkipHls = true
+                        val curQ = curSelectedDirectQ
+                        if (curQ == null || curQ.isHls) {
+                            val prefH = AppSettings.getPreferredQualityHeight(context).let { if (it > 0) it else 720 }
+                            selectedDirectQuality = nonHlsVids.firstOrNull { it.height <= prefH } ?: nonHlsVids.last()
+                        }
+                        return
+                    }
+                    if (isExpiredHttp && !retriedAfter403) {
+                        retriedAfter403 = true
+                        NetworkClient.log("EXO $logTag -> авто-обновление ссылки")
+                        YouTubeRepository.invalidateStream(initialVideo.url)
+                        directDetails = null
+                        nativeErrorCount = 0
+                        useWebFallback = false
+                        exoFirstFrame = false
+                        streamReloadNonce++
+                        return
+                    }
+                    val curIdx = nonHlsVids.indexOfFirst { it.label == curSelectedDirectQ?.label }
+                    val nextFallback = if (curIdx >= 0 && curIdx + 1 < nonHlsVids.size) nonHlsVids[curIdx + 1] else null
+                    if (nativeErrorCount < 1 && nextFallback != null && !curUseMasterHls) {
                         nativeErrorCount++
                         selectedDirectQuality = nextFallback
-                    } else if (!videoId.isNullOrBlank()) {
+                        return
+                    }
+                    com.nothingtube.app.data.CrashBugTracker.recordNonFatal("ExoPlayer", error, initialVideo.title)
+                    if (!videoId.isNullOrBlank()) {
                         useWebFallback = true
                     }
+                } else {
+                    com.nothingtube.app.data.CrashBugTracker.recordNonFatal("ExoPlayer", error, initialVideo.title)
                 }
             }
         }
@@ -1357,11 +1404,13 @@ fun NothingPlayerScreen(
         try {
             val loaded = YouTubeRepository.loadStreamDetails(initialVideo.url, forceRefresh = force)
             directDetails = loaded
-            val vids = loaded.qualities.filter { it.height >= 144 }
+            val vidsAll = loaded.qualities.filter { it.height >= 144 }
+            val vids = if (forceSkipHls) vidsAll.filter { !it.isHls } else vidsAll
             val prefH = AppSettings.getPreferredQualityHeight(context)
             val targetH = if (prefH > 0) prefH else 720
             selectedDirectQuality = vids.firstOrNull { it.height <= targetH } ?: vids.lastOrNull() ?: vids.firstOrNull()
-            if (loaded.hlsUrl.isNullOrBlank() && vids.isEmpty() && !videoId.isNullOrBlank()) {
+            val canPlayHls = !forceSkipHls && !loaded.hlsUrl.isNullOrBlank()
+            if (!canPlayHls && vids.isEmpty() && !videoId.isNullOrBlank()) {
                 useWebFallback = true
             } else if (useWebFallback && !webHadReady) {
                 useWebFallback = false
@@ -1397,7 +1446,7 @@ fun NothingPlayerScreen(
     }
 
     val mp4QualityKey = if (useMasterHls) null else selectedDirectQuality
-    LaunchedEffect(initialVideo.url, directDetails, mp4QualityKey, selectedDirectSubtitle, useWebFallback, playFromLocal) {
+    LaunchedEffect(initialVideo.url, directDetails, mp4QualityKey, selectedDirectSubtitle, useWebFallback, playFromLocal, forceSkipHls) {
         if (playFromLocal) return@LaunchedEffect
         if (useWebFallback) {
             exoPlayer.pause()
@@ -1418,7 +1467,7 @@ fun NothingPlayerScreen(
         }
 
         val sources = ArrayList<MediaSource>()
-        val hlsMaster = currentDetails.hlsUrl
+        val hlsMaster = if (forceSkipHls) null else currentDetails.hlsUrl
         val ua = if (!hlsMaster.isNullOrBlank()) {
             currentDetails.streamUserAgent
         } else {
@@ -1426,7 +1475,11 @@ fun NothingPlayerScreen(
         }
         val httpFactory = OkHttpDataSource.Factory(NetworkClient.streamingHttpClient)
             .setUserAgent(ua)
-        val dataSourceFactory = DataSource.Factory { YouTubeChunkedDataSource(httpFactory.createDataSource()) }
+        val dataSourceFactory: DataSource.Factory = if (!hlsMaster.isNullOrBlank()) {
+            httpFactory
+        } else {
+            DataSource.Factory { YouTubeChunkedDataSource(httpFactory.createDataSource()) }
+        }
 
         if (!hlsMaster.isNullOrBlank()) {
             sources.add(
@@ -3268,6 +3321,8 @@ fun NothingPlayerScreen(
                         },
                         onReloadStream = {
                             nativeErrorCount = 0
+                            forceSkipHls = false
+                            retriedAfter403 = false
                             useWebFallback = false
                             exoFirstFrame = false
                             webHadReady = false
@@ -3455,6 +3510,8 @@ fun NothingPlayerScreen(
                 onReloadStream = {
                     showSettingsSheet = false
                     nativeErrorCount = 0
+                    forceSkipHls = false
+                    retriedAfter403 = false
                     useWebFallback = false
                     exoFirstFrame = false
                     webHadReady = false
@@ -3620,6 +3677,8 @@ fun NothingPlayerScreen(
                 onOpenWatchParty = { showWatchPartySheet = true },
                 onReloadStream = {
                     nativeErrorCount = 0
+                    forceSkipHls = false
+                    retriedAfter403 = false
                     useWebFallback = false
                     exoFirstFrame = false
                     webHadReady = false

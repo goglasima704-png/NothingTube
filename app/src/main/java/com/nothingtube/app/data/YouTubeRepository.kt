@@ -140,6 +140,11 @@ object YouTubeRepository {
         NetworkClient.log("Кэш потоков очищен")
     }
 
+    fun invalidateStream(videoUrl: String) {
+        if (videoUrl.isBlank()) return
+        synchronized(streamCache) { streamCache.remove(videoUrl) }
+    }
+
     fun getStreamCacheSize(): Int = synchronized(streamCache) { streamCache.size() }
 
     fun shouldStartWebImmediately(): Boolean {
@@ -462,7 +467,7 @@ object YouTubeRepository {
                 if (fast != null && (!fast.hlsUrl.isNullOrBlank() || fast.qualities.any { it.height >= 360 })) {
                     synchronized(streamCache) { streamCache.put(videoUrl, Pair(System.currentTimeMillis(), fast)) }
                     resolved = fast
-                    val warmUrl = fast.qualities.firstOrNull { it.height in 360..1080 }?.videoUrl
+                    val warmUrl = fast.qualities.firstOrNull { !it.isHls && it.height in 360..1080 }?.videoUrl
                     if (!warmUrl.isNullOrBlank()) {
                         try {
                             val sep = if (warmUrl.contains("?")) "&" else "?"
