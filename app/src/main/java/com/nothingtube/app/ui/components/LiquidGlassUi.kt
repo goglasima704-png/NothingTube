@@ -385,9 +385,23 @@ fun LiquidGlassFloatingNavBar(
             if (isLight) Color(0xFFD2D2DF) else Color(0x14FFFFFF)
         )
     )
-    val glassFillTop = if (isLight) accentColor.copy(alpha = 0.16f) else accentColor.copy(alpha = 0.28f)
-    val glassFillBottom = if (isLight) accentColor.copy(alpha = 0.08f) else Color(0x18FFFFFF)
-    val glassRim = if (isLight) accentColor.copy(alpha = 0.42f) else accentColor.copy(alpha = 0.62f)
+    val accentLum = 0.299f * accentColor.red + 0.587f * accentColor.green + 0.114f * accentColor.blue
+    val isDarkMutedAccent = !isLight && accentLum < 0.24f
+    val glassFillTop = when {
+        isLight -> accentColor.copy(alpha = 0.16f)
+        isDarkMutedAccent -> Color(0x2EFFFFFF)
+        else -> accentColor.copy(alpha = 0.30f)
+    }
+    val glassFillBottom = when {
+        isLight -> accentColor.copy(alpha = 0.08f)
+        isDarkMutedAccent -> Color(0x14FFFFFF)
+        else -> Color(0x16FFFFFF)
+    }
+    val glassRim = when {
+        isLight -> accentColor.copy(alpha = 0.42f)
+        isDarkMutedAccent -> Color(0x52FFFFFF)
+        else -> accentColor.copy(alpha = 0.65f)
+    }
     val barWidthDp = (count * 58).coerceIn(210, 326).dp
 
     Surface(

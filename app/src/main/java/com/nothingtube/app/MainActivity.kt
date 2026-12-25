@@ -1294,10 +1294,11 @@ private fun NothingTubeApp() {
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
+            val effWallDim = if (selectedTab == "system") wallpaperDim.coerceAtLeast(0.76f) else wallpaperDim
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background((if (NothingColors.isLightTheme) Color.White else Color.Black).copy(alpha = wallpaperDim))
+                    .background((if (NothingColors.isLightTheme) Color.White else Color.Black).copy(alpha = effWallDim))
             )
         }
         if (effectiveTopGlow && !turboScrollEnabled && !liteModeEnabled && !NothingColors.isLightTheme && selectedTab != "shorts") {
@@ -4007,15 +4008,18 @@ private fun NothingTubeApp() {
         if (!isSearchOpen && navBarPosition == "bottom") {
             val isEdgeBar = effectiveNavStyle == "dock" || effectiveNavStyle == "youtube"
             if (!isEdgeBar && selectedTab != "shorts") {
-                val scrimBase = if (NothingColors.isLightTheme) Color(0xF0F5F5FA) else Color(0xE808080D)
+                val scrimBase = if (NothingColors.isLightTheme) Color(0xFFF4F5F8) else Color(0xFF000000)
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .height(106.dp)
+                        .height(132.dp)
                         .background(
                             androidx.compose.ui.graphics.Brush.verticalGradient(
-                                listOf(Color.Transparent, scrimBase.copy(alpha = 0.72f), scrimBase)
+                                0f to Color.Transparent,
+                                0.34f to scrimBase.copy(alpha = 0.78f),
+                                0.70f to scrimBase.copy(alpha = 0.96f),
+                                1f to scrimBase
                             )
                         )
                 )
