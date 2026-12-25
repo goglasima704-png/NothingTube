@@ -75,6 +75,8 @@ import com.nothingtube.app.data.TranscriptSearchHelper
 import com.nothingtube.app.data.YouTubeRepository
 import com.nothingtube.app.ui.components.bounceClickable
 import com.nothingtube.app.ui.theme.NothingColors
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import kotlin.math.roundToInt
 
 private data class LocalTranscriptLine(val startSec: Float, val text: String)
@@ -181,7 +183,7 @@ private suspend fun loadTranscriptWithFallback(
         Triple("ANDROID", "19.29.37", "com.google.android.youtube/19.29.37 (Linux; U; Android 14) gzip"),
         Triple("WEB", "2.20251201.00.00", com.nothingtube.app.data.NetworkClient.USER_AGENT)
     )
-    val jsonMedia = okhttp3.MediaType.parse("application/json; charset=utf-8")
+    val jsonMedia = "application/json; charset=utf-8".toMediaType()
     for ((cName, cVer, ua) in clients) {
         try {
             val bodyObj = org.json.JSONObject().apply {
@@ -195,7 +197,7 @@ private suspend fun loadTranscriptWithFallback(
             }
             val req = okhttp3.Request.Builder()
                 .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
-                .post(okhttp3.RequestBody.create(jsonMedia, bodyObj.toString()))
+                .post(bodyObj.toString().toRequestBody(jsonMedia))
                 .header("User-Agent", ua)
                 .header("Content-Type", "application/json")
                 .build()
