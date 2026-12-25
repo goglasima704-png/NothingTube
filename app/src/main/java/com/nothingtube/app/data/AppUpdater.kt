@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -68,8 +69,7 @@ data class UpdaterUiState(
 object AppUpdater {
     private const val REPO_OWNER = "goglasima704-png"
     private const val REPO_NAME = "NothingTube"
-    private const val LATEST_API_URL = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/latest"
-    private const val RELEASES_API_URL = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases?per_page=12"
+    private const val RELEASES_API_URL = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases?per_page=25"
     private const val PREFS_NAME = "nothingtube_updater_v1"
     private const val KEY_LAST_CHECK_MS = "last_check_ms"
     private const val KEY_SKIPPED_TAG = "skipped_tag"
@@ -200,29 +200,32 @@ object AppUpdater {
         scope.launch {
             try {
                 val currentVer = getCurrentVersionName(appCtx)
-                val release = fetchLatestRelease()
+                val includeBeta = DevModeManager.betaChannelEnabled.value || isBetaTag(currentVer)
+                val release = fetchLatestRelease(includeBeta)
                 sp.edit().putLong(KEY_LAST_CHECK_MS, System.currentTimeMillis()).apply()
 
                 if (release == null) {
+                    NetworkClient.log("OTA: опубликованных релизов не найдено (beta=$includeBeta)")
                     _state.value = _state.value.copy(
                         isChecking = false,
-                        statusMessage = if (manual) "На GitHub пока нет опубликованных релизов" else null
+                        availableRelease = null,
+                        statusMessage = if (manual) "На GitHub нет опубликованных релизов" else null
                     )
                     return@launch
                 }
 
-                val isNewer = compareVersions(release.tagName, currentVer) > 0
-                if (isNewer) {
+                val cmp = compareVersions(release.tagName, currentVer)
+                NetworkClient.log("OTA: канал=${if (includeBeta) "BETA" else "STABLE"}, текущая=v$currentVer, GitHub=${release.tagName}, cmp=$cmp")
+                if (cmp > 0) {
                     val skippedTag = sp.getString(KEY_SKIPPED_TAG, null)
                     val cachedApk = findCachedApk(appCtx, release.tagName)
                     val shouldOpen = manual || skippedTag != release.tagName
-                    NetworkClient.log("Найдено обновление: ${release.tagName} (текущая v$currentVer)")
                     _state.value = _state.value.copy(
                         isChecking = false,
                         availableRelease = release,
                         showDialog = shouldOpen,
                         downloadedApkPath = cachedApk?.absolutePath,
-                        statusMessage = "Доступна версия ${release.tagName}",
+                        statusMessage = "Доступна ${release.tagName}",
                         errorMessage = null
                     )
                 } else {
@@ -230,17 +233,17 @@ object AppUpdater {
                         isChecking = false,
                         availableRelease = null,
                         showDialog = false,
-                        statusMessage = if (manual) "Установлена последняя версия (v$currentVer)" else null,
+                        statusMessage = if (manual) "Актуально (GitHub: ${release.tagName})" else null,
                         errorMessage = null
                     )
                 }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                NetworkClient.log("Проверка обновлений: ${t.javaClass.simpleName}")
+                NetworkClient.log("Проверка обновлений: ${t.javaClass.simpleName}: ${t.message}")
                 _state.value = _state.value.copy(
                     isChecking = false,
-                    errorMessage = if (manual) "Не удалось проверить обновления: ${t.message ?: t.javaClass.simpleName}" else null,
+                    errorMessage = if (manual) "Ошибка проверки: ${t.message ?: t.javaClass.simpleName}" else null,
                     statusMessage = if (manual) null else _state.value.statusMessage
                 )
             }
@@ -461,41 +464,57 @@ object AppUpdater {
         )
     }
 
-    private fun fetchLatestRelease(): UpdateReleaseInfo? {
-        val includeBeta = DevModeManager.betaChannelEnabled.value
+    private fun pickBestRelease(list: List<UpdateReleaseInfo>): UpdateReleaseInfo? {
+        if (list.isEmpty()) return null
+        val withApk = list.filter { !it.apkUrl.isNullOrBlank() }
+        val pool = if (withApk.isNotEmpty()) withApk else list
+        return pool.maxWithOrNull { a, b -> compareVersions(a.tagName, b.tagName) }
+    }
+
+    private fun fetchLatestRelease(includeBeta: Boolean): UpdateReleaseInfo? {
         var apiError: Throwable? = null
         try {
-            val targetUrl = if (includeBeta) RELEASES_API_URL else LATEST_API_URL
             val req = Request.Builder()
-                .url(targetUrl)
+                .url(RELEASES_API_URL)
                 .header("Accept", "application/vnd.github+json")
                 .header("User-Agent", "NothingTube-Android")
+                .header("Cache-Control", "no-cache")
                 .get()
                 .build()
             NetworkClient.okHttpClient.newCall(req).execute().use { resp ->
                 if (resp.code == 404) return null
                 val raw = resp.body?.string().orEmpty()
-                if (resp.isSuccessful && includeBeta && raw.startsWith("[")) {
-                    val arr = org.json.JSONArray(raw)
+                if (resp.isSuccessful && raw.startsWith("[")) {
+                    val arr = JSONArray(raw)
+                    val candidates = ArrayList<UpdateReleaseInfo>()
                     for (i in 0 until arr.length()) {
                         val obj = arr.optJSONObject(i) ?: continue
-                        val info = parseReleaseJson(obj)
-                        if (info != null) return info
+                        val info = parseReleaseJson(obj) ?: continue
+                        if (includeBeta || !info.isPrerelease) {
+                            candidates.add(info)
+                        }
                     }
-                    return null
-                } else if (resp.isSuccessful && !includeBeta && raw.startsWith("{")) {
-                    val info = parseReleaseJson(JSONObject(raw))
-                    if (info != null && !info.isPrerelease) return info
+                    val best = pickBestRelease(candidates)
+                    if (best != null) return best
                     return null
                 }
                 apiError = IllegalStateException("GitHub API HTTP ${resp.code}")
-                NetworkClient.log("Обновления: GitHub API HTTP ${resp.code} -> веб-фолбэк")
+                NetworkClient.log("Обновления: GitHub API HTTP ${resp.code} -> Atom/Web фолбэк")
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
             apiError = t
-            NetworkClient.log("Обновления: GitHub API сбой (${t.javaClass.simpleName}) -> веб-фолбэк")
+            NetworkClient.log("Обновления: GitHub API сбой (${t.javaClass.simpleName}) -> Atom/Web фолбэк")
+        }
+
+        try {
+            val fromAtom = fetchLatestReleaseViaAtom(includeBeta)
+            if (fromAtom != null) return fromAtom
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (atomErr: Throwable) {
+            NetworkClient.log("Обновления: Atom сбой (${atomErr.javaClass.simpleName}) -> Web фолбэк")
         }
 
         return try {
@@ -507,38 +526,90 @@ object AppUpdater {
         }
     }
 
+    private fun fetchLatestReleaseViaAtom(includeBeta: Boolean): UpdateReleaseInfo? {
+        val atomUrl = "https://github.com/$REPO_OWNER/$REPO_NAME/releases.atom"
+        val req = Request.Builder()
+            .url(atomUrl)
+            .header("User-Agent", NetworkClient.USER_AGENT)
+            .header("Accept", "application/atom+xml, application/xml, text/xml")
+            .header("Cache-Control", "no-cache")
+            .get()
+            .build()
+        val xml = NetworkClient.okHttpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw IllegalStateException("GitHub Atom HTTP ${resp.code}")
+            resp.body?.string().orEmpty()
+        }
+        if (xml.isBlank()) return null
+        val tags = Regex("/releases/tag/([^\\s/?#<>'\\x22]+)")
+            .findAll(xml)
+            .map { m ->
+                val raw = m.groupValues[1]
+                try {
+                    java.net.URLDecoder.decode(raw, "UTF-8").trim()
+                } catch (_: Throwable) {
+                    raw.trim()
+                }
+            }
+            .filter { it.isNotBlank() && (includeBeta || !isBetaTag(it)) }
+            .distinct()
+            .toList()
+        val bestTag = tags.maxWithOrNull { a, b -> compareVersions(a, b) } ?: return null
+        return fetchReleaseDetailsViaWebTag(bestTag, includeBeta)
+    }
+
     private fun fetchLatestReleaseViaWeb(includeBeta: Boolean = false): UpdateReleaseInfo? {
-        var latestWebUrl = "https://github.com/$REPO_OWNER/$REPO_NAME/releases/latest"
         if (includeBeta) {
-            try {
-                val listReq = Request.Builder()
-                    .url("https://github.com/$REPO_OWNER/$REPO_NAME/releases")
-                    .header("User-Agent", NetworkClient.USER_AGENT)
-                    .header("Accept", "text/html,application/xhtml+xml")
-                    .get()
-                    .build()
-                NetworkClient.okHttpClient.newCall(listReq).execute().use { r ->
-                    if (r.isSuccessful) {
-                        val html = r.body?.string().orEmpty()
-                        val firstTag = Regex("/releases/tag/([^/?#\\s]+)").find(html)
-                            ?.groupValues?.get(1)?.substringBefore('"')?.trim().orEmpty()
-                        if (firstTag.isNotBlank()) {
-                            latestWebUrl = "https://github.com/$REPO_OWNER/$REPO_NAME/releases/tag/$firstTag"
-                        }
+            val listReq = Request.Builder()
+                .url("https://github.com/$REPO_OWNER/$REPO_NAME/releases")
+                .header("User-Agent", NetworkClient.USER_AGENT)
+                .header("Accept", "text/html,application/xhtml+xml")
+                .header("Cache-Control", "no-cache")
+                .get()
+                .build()
+            val html = NetworkClient.okHttpClient.newCall(listReq).execute().use { r ->
+                if (!r.isSuccessful) throw IllegalStateException("GitHub Web HTTP ${r.code}")
+                r.body?.string().orEmpty()
+            }
+            val tags = Regex("/releases/tag/([^\\s/?#<>'\\x22]+)")
+                .findAll(html)
+                .map { m ->
+                    val raw = m.groupValues[1]
+                    try {
+                        java.net.URLDecoder.decode(raw, "UTF-8").trim()
+                    } catch (_: Throwable) {
+                        raw.trim()
                     }
                 }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .toList()
+            val bestTag = tags.maxWithOrNull { a, b -> compareVersions(a, b) } ?: return null
+            return fetchReleaseDetailsViaWebTag(bestTag, true)
+        }
+        return fetchReleaseDetailsViaWebTag(null, false)
+    }
+
+    private fun fetchReleaseDetailsViaWebTag(explicitTag: String?, includeBeta: Boolean): UpdateReleaseInfo? {
+        val targetUrl = if (!explicitTag.isNullOrBlank()) {
+            val enc = try {
+                java.net.URLEncoder.encode(explicitTag, "UTF-8").replace("+", "%20")
             } catch (_: Throwable) {
+                explicitTag
             }
+            "https://github.com/$REPO_OWNER/$REPO_NAME/releases/tag/$enc"
+        } else {
+            "https://github.com/$REPO_OWNER/$REPO_NAME/releases/latest"
         }
         val req = Request.Builder()
-            .url(latestWebUrl)
+            .url(targetUrl)
             .header("User-Agent", NetworkClient.USER_AGENT)
             .header("Accept", "text/html,application/xhtml+xml")
+            .header("Cache-Control", "no-cache")
             .get()
             .build()
 
-        var tag = ""
-        var finalUrl = latestWebUrl
+        var tag = explicitTag.orEmpty()
+        var finalUrl = targetUrl
         var pageHtml = ""
         NetworkClient.okHttpClient.newCall(req).execute().use { resp ->
             if (resp.code == 404) return null
@@ -547,21 +618,23 @@ object AppUpdater {
             }
             finalUrl = resp.request.url.toString()
             pageHtml = resp.body?.string().orEmpty()
-            val rawTag = Regex("/releases/tag/([^/?#]+)").find(finalUrl)?.groupValues?.get(1).orEmpty()
-            tag = if (rawTag.isNotBlank()) {
-                try {
-                    java.net.URLDecoder.decode(rawTag, "UTF-8").trim()
-                } catch (_: Throwable) {
-                    rawTag.trim()
+            if (tag.isBlank()) {
+                val rawTag = Regex("/releases/tag/([^/?#]+)").find(finalUrl)?.groupValues?.get(1).orEmpty()
+                tag = if (rawTag.isNotBlank()) {
+                    try {
+                        java.net.URLDecoder.decode(rawTag, "UTF-8").trim()
+                    } catch (_: Throwable) {
+                        rawTag.trim()
+                    }
+                } else {
+                    ""
                 }
-            } else {
-                ""
             }
         }
         if (tag.isBlank()) return null
 
-        val publishedAt = Regex("datetime=\"(\\d{4}-\\d{2}-\\d{2})").find(pageHtml)?.groupValues?.get(1).orEmpty()
-        val rawBody = Regex("<div[^>]*class=\"[^\"]*markdown-body[^\"]*\"[^>]*>([\\s\\S]*?)</div>", RegexOption.IGNORE_CASE)
+        val publishedAt = Regex("datetime=\\x22(\\d{4}-\\d{2}-\\d{2})").find(pageHtml)?.groupValues?.get(1).orEmpty()
+        val rawBody = Regex("<div[^>]*class=\\x22[^\\x22]*markdown-body[^\\x22]*\\x22[^>]*>([\\s\\S]*?)</div>", RegexOption.IGNORE_CASE)
             .find(pageHtml)?.groupValues?.get(1).orEmpty()
         val changelog = rawBody
             .replace(Regex("(?i)<br\\s*/?>"), "\n")
@@ -576,7 +649,7 @@ object AppUpdater {
             .replace(Regex("\\n{3,}"), "\n\n")
             .trim()
 
-        val apkRegex = Regex("href=\"(/[^\"]+/releases/download/[^\"]+\\.apk)\"", RegexOption.IGNORE_CASE)
+        val apkRegex = Regex("href=\\x22(/[^\\x22]+/releases/download/[^\\x22]+\\.apk)\\x22", RegexOption.IGNORE_CASE)
         var apkPath = apkRegex.find(pageHtml)?.groupValues?.get(1)
 
         if (apkPath.isNullOrBlank()) {
@@ -591,6 +664,7 @@ object AppUpdater {
                 .header("User-Agent", NetworkClient.USER_AGENT)
                 .header("Accept", "text/html")
                 .header("X-Requested-With", "XMLHttpRequest")
+                .header("Cache-Control", "no-cache")
                 .get()
                 .build()
             try {
@@ -606,7 +680,7 @@ object AppUpdater {
 
         val apkUrl = apkPath?.let { "https://github.com$it" }
         val apkName = apkPath?.substringAfterLast('/')
-        NetworkClient.log("Обновления (веб): $tag${if (apkUrl != null) " • APK найден" else ""}")
+        NetworkClient.log("Обновления (Atom/Web): $tag${if (apkUrl != null) " • APK найден" else ""}")
         val isPre = isBetaTag(tag)
         if (!includeBeta && isPre) return null
         return UpdateReleaseInfo(
@@ -687,7 +761,7 @@ object AppUpdater {
                 if (!resp.isSuccessful || !raw.startsWith("[")) {
                     throw IllegalStateException("GitHub API HTTP ${resp.code}")
                 }
-                val arr = org.json.JSONArray(raw)
+                val arr = JSONArray(raw)
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
                     if (obj.optBoolean("draft", false)) continue

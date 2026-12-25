@@ -1051,9 +1051,16 @@ private fun YouTubeOfficialSettingsMainPage(
                     val updSub = when {
                         updaterState.isChecking -> "Проверка..."
                         updaterState.availableRelease != null -> "Доступна ${updaterState.availableRelease!!.tagName}"
+                        !updaterState.errorMessage.isNullOrBlank() -> updaterState.errorMessage
+                        !updaterState.statusMessage.isNullOrBlank() -> updaterState.statusMessage
                         else -> null
                     }
-                    YtFlatRow(Icons.Rounded.Refresh, "Обновление приложения", updSub, primaryFg, if (updaterState.availableRelease != null) Color(0xFF30D158) else secondaryFg, onClick = onUpdateClick)
+                    val updTint = when {
+                        updaterState.availableRelease != null -> Color(0xFF30D158)
+                        !updaterState.errorMessage.isNullOrBlank() -> Color(0xFFFF453A)
+                        else -> secondaryFg
+                    }
+                    YtFlatRow(Icons.Rounded.Refresh, "Обновление приложения", updSub, primaryFg, updTint, onClick = onUpdateClick)
                 }
                 item { YtFlatRow(Icons.Rounded.Info, "О приложении", "NothingTube v$appVersion", primaryFg, secondaryFg) { onOpenPage("system") } }
             }
@@ -1332,11 +1339,17 @@ private fun OfficialNothingSettingsMainPage(
                         when {
                             updaterState.isChecking -> "Поиск..."
                             hasUpd -> updaterState.availableRelease!!.tagName
+                            !updaterState.errorMessage.isNullOrBlank() -> "Ошибка"
                             else -> "Актуально"
                         },
                         primaryFg,
                         secondaryFg,
-                        valueTint = if (hasUpd) Color(0xFF30D158) else secondaryFg,
+                        valueTint = when {
+                            hasUpd -> Color(0xFF30D158)
+                            !updaterState.errorMessage.isNullOrBlank() -> Color(0xFFFF453A)
+                            else -> secondaryFg
+                        },
+                        subtitle = updaterState.errorMessage ?: updaterState.statusMessage,
                         isLight = isLight,
                         onClick = onUpdateClick
                     )
