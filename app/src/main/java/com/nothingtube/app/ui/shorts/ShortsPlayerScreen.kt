@@ -63,8 +63,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -984,7 +987,7 @@ fun ShortsPlayerScreen(
                             else -> "Лайк"
                         }
                         ShortCleanAction(
-                            icon = if (isYtShorts) (if (reaction == 1) Icons.Rounded.Favorite else androidx.compose.material.icons.Icons.Rounded.FavoriteBorder) else Icons.Rounded.ThumbUp,
+                            icon = if (isYtShorts) (if (reaction == 1) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder) else Icons.Rounded.ThumbUp,
                             label = displayLikes,
                             active = reaction == 1,
                             onClick = {
@@ -1018,7 +1021,7 @@ fun ShortsPlayerScreen(
                         if (isYtShorts) {
                             val isSavedShort = WatchHistoryManager.canonicalKey(item.url) in watchLaterKeys
                             ShortCleanAction(
-                                icon = if (isSavedShort) androidx.compose.material.icons.Icons.Rounded.Bookmark else androidx.compose.material.icons.Icons.Rounded.BookmarkBorder,
+                                icon = if (isSavedShort) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
                                 label = if (isSavedShort) "Сохранено" else "Сохр.",
                                 active = isSavedShort,
                                 onClick = {
