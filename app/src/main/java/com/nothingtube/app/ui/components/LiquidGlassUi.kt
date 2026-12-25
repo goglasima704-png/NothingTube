@@ -127,9 +127,10 @@ fun CustomMainNavBar(
             val divCol = if (isLight) Color(0xFFE5E5E5) else Color(0x1EFFFFFF)
             val activeFg = if (isLight) Color(0xFF0F0F0F) else Color.White
             val inactiveFg = if (isLight) Color(0xFF404040) else Color(0xFFD8D8D8)
-            val nick by com.nothingtube.app.data.WatchPartyManager.nickname.collectAsState()
-            val avatarLetter = remember(nick) {
-                nick.trim().firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "N"
+            val activeAcc by com.nothingtube.app.data.YouTubeAuthManager.activeAccount.collectAsState()
+            val avatarUrl = activeAcc?.avatarUrl
+            val avatarLetter = remember(activeAcc) {
+                activeAcc?.name?.trim()?.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "G"
             }
             Column(modifier = modifier.fillMaxWidth().background(bg)) {
                 if (!isTopBar) {
@@ -243,12 +244,21 @@ fun CustomMainNavBar(
                                             .clip(CircleShape)
                                             .background(Color(0xFF1A5A4A))
                                     ) {
-                                        Text(
-                                            text = avatarLetter,
-                                            color = Color.White,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 11.5.sp
-                                        )
+                                        if (!avatarUrl.isNullOrBlank()) {
+                                            coil.compose.AsyncImage(
+                                                model = avatarUrl,
+                                                contentDescription = "Профиль",
+                                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                                modifier = Modifier.matchParentSize()
+                                            )
+                                        } else {
+                                            Text(
+                                                text = avatarLetter,
+                                                color = Color.White,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 11.5.sp
+                                            )
+                                        }
                                     }
                                 }
                                 else -> {

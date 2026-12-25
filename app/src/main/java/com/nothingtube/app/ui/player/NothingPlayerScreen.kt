@@ -481,8 +481,9 @@ internal fun VideoLikeDislikePill(
         (likesCount.toFloat() / (likesCount + dislikesCount).toFloat()).coerceIn(0f, 1f)
     } else 1f
 
-    val pillFill = if (NothingColors.isLightTheme) Color(0xFFF1F1F6) else Color(0xCC1E1E24)
-    val pillBorder = if (NothingColors.isLightTheme) Color(0xFFE0E0EA) else Color(0x18FFFFFF)
+    val isYtPill = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
+    val pillFill = if (isYtPill) (if (NothingColors.isLightTheme) Color(0xFFF2F2F2) else Color(0xFF272727)) else if (NothingColors.isLightTheme) Color(0xFFF1F1F6) else Color(0xCC1E1E24)
+    val pillBorder = if (isYtPill) Color.Transparent else if (NothingColors.isLightTheme) Color(0xFFE0E0EA) else Color(0x18FFFFFF)
     Column(
         modifier = Modifier
             .width(androidx.compose.foundation.layout.IntrinsicSize.Max)
@@ -490,7 +491,7 @@ internal fun VideoLikeDislikePill(
             .background(pillFill)
             .border(
                 0.75.dp,
-                if (videoReaction != 0) NothingColors.Red.copy(alpha = 0.7f) else pillBorder,
+                if (!isYtPill && videoReaction != 0) NothingColors.Red.copy(alpha = 0.7f) else pillBorder,
                 CircleShape
             )
     ) {
@@ -544,7 +545,7 @@ internal fun VideoLikeDislikePill(
                 }
             }
         }
-        if (hasRatio) {
+        if (hasRatio && !isYtPill) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2851,7 +2852,7 @@ fun NothingPlayerScreen(
                 )
         }
     ) {
-        if (!isFullscreen && !compactMini && !inPip) {
+        if (!isFullscreen && !compactMini && !inPip && !isYtUiMode) {
             PlayerAmbientGlowBackdrop(
                 thumbnailUrl = initialVideo.thumbnailUrl,
                 isPlaying = currentlyPlaying,
@@ -3134,27 +3135,36 @@ fun NothingPlayerScreen(
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.52f))
-                                .nothingDotGrid(spacing = 16.dp, dotRadius = 0.8.dp)
-                        )
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (isYtUiMode) {
+                            Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.42f)))
                             CircularProgressIndicator(
-                                color = NothingColors.Red,
-                                strokeWidth = 2.5.dp,
-                                modifier = Modifier.size(34.dp)
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text(
-                                text = "ЗАГРУЗКА...",
                                 color = Color.White,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 10.sp,
-                                letterSpacing = 1.6.sp
+                                strokeWidth = 3.dp,
+                                modifier = Modifier.size(38.dp)
                             )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.52f))
+                                    .nothingDotGrid(spacing = 16.dp, dotRadius = 0.8.dp)
+                            )
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                CircularProgressIndicator(
+                                    color = NothingColors.Red,
+                                    strokeWidth = 2.5.dp,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text(
+                                    text = "ЗАГРУЗКА...",
+                                    color = Color.White,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp,
+                                    letterSpacing = 1.6.sp
+                                )
+                            }
                         }
                     }
                 }
@@ -3165,7 +3175,152 @@ fun NothingPlayerScreen(
                 val storyboardLevel = remember(metaState.ruMeta?.storyboardSpec, durSec) {
                     parseStoryboardSpec(metaState.ruMeta?.storyboardSpec.orEmpty(), durSec)
                 }
-                if (!compactMini && !inPip) {
+                if (!compactMini && !inPip && isYtUiMode) {
+                    YouTubeNativePlayerHud(
+                        visible = controlsVisible && isVideoReady,
+                        swipeGesturesEnabled = hudCfg.swipeGesturesEnabled,
+                        brightnessOnLeft = hudCfg.brightnessOnLeft,
+                        brightnessZonePercent = hudCfg.brightnessZonePercent,
+                        volumeZonePercent = hudCfg.volumeZonePercent,
+                        doubleTapSeekEnabled = hudCfg.doubleTapSeekEnabled,
+                        doubleTapSeekSec = hudCfg.doubleTapSeekSec,
+                        safeDoubleTapZone = hudCfg.safeDoubleTapZone,
+                        holdSpeedEnabled = hudCfg.holdSpeedEnabled,
+                        pinchZoomEnabled = hudCfg.pinchZoomEnabled,
+                        chapters = videoChapters,
+                        isPlaying = currentlyPlaying,
+                        isBuffering = isBufferingNow && isVideoReady,
+                        isMuted = isMutedNow,
+                        isFullscreen = isFullscreen,
+                        isZoomFill = isZoomFill,
+                        isScreenLocked = isScreenLocked,
+                        isCaptionsActive = isCaptionsActive,
+                        showCaptionsQuickBtn = !isLocalFile,
+                        canGoPrevious = canGoPrevious,
+                        canGoNext = canGoNext,
+                        videoReaction = videoReaction,
+                        showFullscreenActions = !isLocalFile,
+                        title = resolvedTitle,
+                        channel = resolvedChannel,
+                        currentSec = curSec,
+                        durationSec = durSec,
+                        getBufferedSec = { if (usingExo) (exoPlayer.bufferedPosition.coerceAtLeast(0L) / 1000f) else webState.bufferedSec },
+                        sponsorSegments = sponsorSegments,
+                        sponsorToast = sponsorToast,
+                        manualSkipSponsor = if (!appCfg.autoSkipAds && appCfg.sbEnabled && isVideoReady) activeSponsor else null,
+                        onManualSkipSponsor = { seg ->
+                            skippedSponsorIds = skippedSponsorIds + seg.uuid
+                            val targetSec = (seg.endSec + 0.15f)
+                            if (usingExo) {
+                                exoPlayer.setSeekParameters(SeekParameters.NEXT_SYNC)
+                                exoPlayer.seekTo((targetSec * 1000f).toLong())
+                                exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                                if (!exoPlayer.playWhenReady) exoPlayer.playWhenReady = true
+                            } else {
+                                webController.fastSkipTo(targetSec)
+                            }
+                            NothingHaptics.tick()
+                            com.nothingtube.app.data.UsageStatsManager.recordSponsorSkip((seg.endSec - seg.startSec).coerceAtLeast(0f))
+                            sponsorToast = "${SponsorBlockApi.categoryLabel(seg.category)} пропущено"
+                        },
+                        onUnlockScreen = {
+                            isScreenLocked = false
+                            controlsVisible = true
+                            hudTouchNonce++
+                        },
+                        onQuickToggleCaptions = {
+                            hudTouchNonce++
+                            if (usingExo) {
+                                val subs = directDetails?.subtitles.orEmpty()
+                                if (selectedDirectSubtitle != null) selectedDirectSubtitle = null
+                                else if (subs.isNotEmpty()) selectedDirectSubtitle = subs.first()
+                                else { settingsSubPage = "subtitles"; showSettingsSheet = true }
+                            } else {
+                                captionsEnabled = !captionsEnabled
+                                webController.setCaptions(captionsEnabled)
+                            }
+                        },
+                        onOpenSettings = {
+                            hudTouchNonce++
+                            settingsSubPage = "main"
+                            showSettingsSheet = true
+                        },
+                        onOpenChapters = { showChaptersSheet = true },
+                        onScrubChange = { dragging, sec, frac ->
+                            scrubDragging = dragging
+                            scrubSec = sec
+                            scrubFraction = frac
+                        },
+                        onSpeedBoostChange = { boosted ->
+                            isSpeedBoost = boosted
+                            val targetRate = if (boosted) hudCfg.holdSpeedRate else playbackRate
+                            if (usingExo) exoPlayer.setPlaybackSpeed(targetRate) else webController.setPlaybackRate(targetRate)
+                        },
+                        onGestureOverlay = { lbl, frac, isBr ->
+                            gestureLabel = lbl
+                            gestureFraction = frac
+                            gestureIsBrightness = isBr
+                        },
+                        onSetZoomFill = { fill -> hudTouchNonce++; isZoomFill = fill },
+                        onToggleHud = { controlsVisible = !controlsVisible; hudTouchNonce++ },
+                        onCollapse = { controlsVisible = false; dismissDragPx = 0f; handleCollapse() },
+                        onPrevious = { if (canGoPrevious) { hudTouchNonce++; onPreviousVideo(curSec) } },
+                        onNext = {
+                            if (canGoNext) {
+                                hudTouchNonce++
+                                val fromQ = if (!hasForwardHistory) com.nothingtube.app.data.PlaybackQueueManager.popNext() else null
+                                onNextVideo(curSec, fromQ ?: nextCandidate)
+                            }
+                        },
+                        onPlayPause = {
+                            if (isBufferingNow) return@YouTubeNativePlayerHud
+                            hudTouchNonce++
+                            if (usingExo) { if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() } else webController.togglePlayPause()
+                        },
+                        onSeekTo = {
+                            hudTouchNonce++
+                            if (usingExo) exoPlayer.seekTo((it * 1000f).toLong()) else { webState = webState.copy(isBuffering = true, isPlaying = false); webController.seekTo(it) }
+                        },
+                        onSeekBy = { delta ->
+                            hudTouchNonce++
+                            if (usingExo) exoPlayer.seekTo((exoPlayer.currentPosition + (delta * 1000f).toLong()).coerceAtLeast(0L)) else { webState = webState.copy(isBuffering = true, isPlaying = false); webController.seekBy(delta) }
+                        },
+                        onToggleMute = {
+                            hudTouchNonce++
+                            if (usingExo) { exoMuted = !exoMuted; exoPlayer.volume = if (exoMuted) 0f else 1f } else webController.toggleMute()
+                        },
+                        onToggleZoomFill = { hudTouchNonce++; isZoomFill = !isZoomFill },
+                        onToggleFullscreen = { hudTouchNonce++; if (isFullscreen) exitFullscreen() else isFullscreen = true },
+                        onLike = {
+                            hudTouchNonce++
+                            val next = if (videoReaction == 1) 0 else 1
+                            WatchHistoryManager.setVideoReaction(videoReactionKey, next)
+                            UserLibraryManager.setLikedVideo(initialVideo.copy(title = resolvedTitle, channel = resolvedChannel, avatarUrl = directDetails?.avatarUrl ?: initialVideo.avatarUrl, channelUrl = resolvedChannelUrl), next == 1)
+                            if (!videoId.isNullOrBlank()) scope.launch { YouTubeInteractionsApi.sendVideoReaction(videoId, next) }
+                        },
+                        onDislike = {
+                            hudTouchNonce++
+                            val next = if (videoReaction == -1) 0 else -1
+                            WatchHistoryManager.setVideoReaction(videoReactionKey, next)
+                            if (next == -1) UserLibraryManager.setLikedVideo(initialVideo, false)
+                            if (!videoId.isNullOrBlank()) scope.launch { YouTubeInteractionsApi.sendVideoReaction(videoId, next) }
+                        },
+                        onOpenComments = { hudTouchNonce++; showCommentsSheet = true },
+                        onShare = {
+                            hudTouchNonce++
+                            (activity as? MainActivity)?.suppressPipTemporarily()
+                            try {
+                                val shareUrl = videoId?.let { "https://youtu.be/$it" } ?: initialVideo.url
+                                context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, shareUrl) }, "Поделиться видео"))
+                            } catch (_: Throwable) {}
+                        },
+                        onSwipeDownProgress = { px -> if (!isFullscreen) dismissDragPx = px },
+                        onSwipeDownDismiss = {
+                            dismissDragPx = 0f
+                            if (isFullscreen) exitFullscreen() else if (android.os.SystemClock.elapsedRealtime() - playerOpenedAtMs >= 800L) { controlsVisible = false; handleCollapse() }
+                        }
+                    )
+                } else if (!compactMini && !inPip) {
                 NothingPlayerHud(
                     visible = controlsVisible && isVideoReady,
                     swipeGesturesEnabled = hudCfg.swipeGesturesEnabled,

@@ -376,14 +376,19 @@ fun SettingsScreen(
                         AdaptiveGroupContainer(isYtMode, isLight) {
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(14.dp)) {
                                 SmoothSegmentedControl(
-                                    options = listOf("youtube" to "YouTube", "custom" to "Свой (NothingTube)"),
-                                    selectedId = if (isYtMode) "youtube" else "custom",
+                                    options = listOf("youtube" to "YouTube", "nothing" to "NothingTube", "custom" to "Свой"),
+                                    selectedId = uiPreset,
                                     onSelect = { UiStyleManager.setUiPreset(it) }
                                 )
                                 Text(
-                                    text = if (isYtMode) "Включён чистый интерфейс оригинального YouTube." else "Включён официальный интерфейс NothingTube с полной настройкой.",
+                                    text = when (uiPreset) {
+                                        "youtube" -> "Включён чистый официальный интерфейс YouTube (свои лента, плеер, профиль и настройки)."
+                                        "nothing" -> "Включён официальный интерфейс NothingTube со стеклом, обоями и эффектами."
+                                        else -> "Отдельная вкладка «Свой» — заготовка для будущих индивидуальных настроек."
+                                    },
                                     color = secondaryFg,
-                                    fontSize = 12.sp
+                                    fontSize = 12.sp,
+                                    lineHeight = 16.sp
                                 )
                                 Text("Тема", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
                                 SmoothSegmentedControl(
@@ -400,9 +405,20 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    if (!isYtMode) {
+                    if (uiPreset == "custom") {
                         item {
-                            GroupLabel("Наш интерфейс (детали)", secondaryFg, isYtMode)
+                            GroupLabel("Свой интерфейс", secondaryFg, isYtMode)
+                            AdaptiveGroupContainer(isYtMode, isLight) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(16.dp)) {
+                                    Text("Раздел «Свой» подготовлен", color = primaryFg, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                    Text("Эта вкладка отделена от YouTube и NothingTube — сюда можно будет добавлять собственные параметры интерфейса.", color = secondaryFg, fontSize = 12.5.sp, lineHeight = 17.sp)
+                                }
+                            }
+                        }
+                    }
+                    if (uiPreset == "nothing") {
+                        item {
+                            GroupLabel("NothingTube (детали)", secondaryFg, isYtMode)
                             AdaptiveGroupContainer(isYtMode, isLight) {
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(14.dp)) {
                                     Text("Карточки в ленте", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
@@ -558,11 +574,11 @@ fun SettingsScreen(
                             AdaptiveGroupContainer(isYtMode, isLight) {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
                                     SmoothSegmentedControl(
-                                        options = listOf("youtube" to "YouTube", "custom" to "Свой (NothingTube)"),
-                                        selectedId = "youtube",
+                                        options = listOf("youtube" to "YouTube", "nothing" to "NothingTube", "custom" to "Свой"),
+                                        selectedId = uiPreset,
                                         onSelect = { UiStyleManager.setUiPreset(it) }
                                     )
-                                    Text("Переключи на «Свой», чтобы вернуть официальный интерфейс NothingTube с обоями, стеклом и конструкторами.", color = secondaryFg, fontSize = 12.sp, lineHeight = 16.sp)
+                                    Text("Выбери YouTube, официальный интерфейс NothingTube или отдельную вкладку «Свой».", color = secondaryFg, fontSize = 12.sp, lineHeight = 16.sp)
                                 }
                             }
                         }
@@ -1209,9 +1225,15 @@ private fun OfficialNothingSettingsMainPage(
 
                 if (q.isEmpty()) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val curPreset by UiStyleManager.uiPreset.collectAsState()
                         item {
-                            QuickStatusPill("Режим · Свой", true, switchAccent, primaryFg, secondaryFg, isLight) {
-                                UiStyleManager.setUiPreset("youtube")
+                            QuickStatusPill("Режим · ${UiStyleManager.presetLabel(curPreset)}", true, switchAccent, primaryFg, secondaryFg, isLight) {
+                                val next = when (curPreset) {
+                                    "youtube" -> "nothing"
+                                    "nothing" -> "custom"
+                                    else -> "youtube"
+                                }
+                                UiStyleManager.setUiPreset(next)
                             }
                         }
                         item {
@@ -1253,7 +1275,8 @@ private fun OfficialNothingSettingsMainPage(
             item {
                 GroupLabel("Клиент и обход", secondaryFg, false)
                 InsetGroupCard(isLight) {
-                    PremiumNavRow(Icons.Rounded.Palette, Color(0xFF5E5CE6), "Оформление и стиль", "Свой", primaryFg, secondaryFg, swatchColor = liveAccent, isLight = isLight) { onOpenPage("appearance") }
+                    val curPresetRow by UiStyleManager.uiPreset.collectAsState()
+                    PremiumNavRow(Icons.Rounded.Palette, Color(0xFF5E5CE6), "Оформление и стиль", UiStyleManager.presetLabel(curPresetRow), primaryFg, secondaryFg, swatchColor = liveAccent, isLight = isLight) { onOpenPage("appearance") }
                     InsetDivider(isLight)
                     PremiumNavRow(Icons.Rounded.Public, Color(0xFF30D158), "Обход DPI", dpiLabel, primaryFg, secondaryFg, valueTint = if (dpiOn) Color(0xFF30D158) else secondaryFg, isLight = isLight, onClick = onOpenDpi)
                     InsetDivider(isLight)

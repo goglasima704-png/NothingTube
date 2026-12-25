@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.nothingtube.app.data.AppSettings
 import com.nothingtube.app.data.NothingDpiProxy
+import com.nothingtube.app.data.UiStyleManager
 import com.nothingtube.app.data.YouTubeAuthManager
 import com.nothingtube.app.ui.theme.NothingColors
 
@@ -64,9 +65,11 @@ private const val LOGIN_URL = "https://accounts.google.com/ServiceLogin?service=
 fun GoogleLoginScreen(
     onClose: () -> Unit,
     onSuccess: () -> Unit,
-    mandatory: Boolean = true
+    mandatory: Boolean = true,
+    addAdditionalAccount: Boolean = false
 ) {
-    var statusHint by remember { mutableStateOf("Войди в Google — окно закроется само") }
+    val isYtMode = UiStyleManager.uiPreset.collectAsState().value == "youtube"
+    var statusHint by remember { mutableStateOf(if (addAdditionalAccount) "Войди в новый аккаунт Google" else "Войди в Google — окно закроется само") }
     var errorText by remember { mutableStateOf<String?>(null) }
     var failedUrl by remember { mutableStateOf<String?>(null) }
     var progress by remember { mutableIntStateOf(10) }
@@ -114,13 +117,16 @@ fun GoogleLoginScreen(
         } else if (!mandatory) {
             onClose()
         } else {
-            statusHint = "Для работы NothingTube необходим вход в аккаунт Google"
+            statusHint = "Для работы клиента необходим вход в аккаунт Google"
         }
     }
 
     DisposableEffect(Unit) {
         onDispose {
             NothingDpiProxy.setLoginBypassPaused(false)
+            if (!completed && addAdditionalAccount) {
+                YouTubeAuthManager.cancelAddAccount()
+            }
             try {
                 webViewRef?.stopLoading()
                 webViewRef?.destroy()
@@ -130,10 +136,13 @@ fun GoogleLoginScreen(
         }
     }
 
+    val screenBg = if (isYtMode) (if (NothingColors.isLightTheme) Color.White else Color(0xFF0F0F0F)) else NothingColors.Black
+    val accentCol = if (isYtMode) Color(0xFFFF0033) else NothingColors.Red
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(NothingColors.Black)
+            .background(screenBg)
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
@@ -146,16 +155,20 @@ fun GoogleLoginScreen(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (mandatory) "ВХОД ОБЯЗАТЕЛЕН" else "ВХОД В GOOGLE",
+                    text = when {
+                        addAdditionalAccount -> if (isYtMode) "Добавить аккаунт" else "ДОБАВИТЬ АККАУНТ"
+                        mandatory -> if (isYtMode) "Вход в Google" else "ВХОД ОБЯЗАТЕЛЕН"
+                        else -> if (isYtMode) "Вход в аккаунт Google" else "ВХОД В GOOGLE"
+                    },
                     color = NothingColors.White,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = if (isYtMode) FontFamily.Default else FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp
+                    fontSize = if (isYtMode) 17.sp else 13.sp
                 )
                 Text(
                     text = statusHint,
                     color = NothingColors.TextSecondary,
-                    fontSize = 11.sp,
+                    fontSize = 11.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -166,7 +179,7 @@ fun GoogleLoginScreen(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
-                        .background(NothingColors.SurfaceElevated)
+                        .background(if (isYtMode) Color.Transparent else NothingColors.SurfaceElevated)
                         .clickable {
                             errorText = null
                             failedUrl = null
@@ -178,7 +191,7 @@ fun GoogleLoginScreen(
                         imageVector = Icons.Rounded.Refresh,
                         contentDescription = "Обновить",
                         tint = NothingColors.White,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
                 if (!mandatory) {
@@ -187,14 +200,14 @@ fun GoogleLoginScreen(
                         modifier = Modifier
                             .size(36.dp)
                             .clip(CircleShape)
-                            .background(NothingColors.SurfaceElevated)
+                            .background(if (isYtMode) Color.Transparent else NothingColors.SurfaceElevated)
                             .clickable(onClick = onClose)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = "Закрыть",
                             tint = NothingColors.White,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
@@ -209,10 +222,10 @@ fun GoogleLoginScreen(
                 .padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
         ) {
             val transportLabel = when {
-                vpnActive -> "СЕТЬ: VPN АКТИВЕН"
-                effDpiMode != "off" -> "СЕТЬ: DPI (${AppSettings.dpiModeLabel(effDpiMode).uppercase()})"
-                loginDpiPaused -> "СЕТЬ: ПРЯМАЯ (DPI НА ПАУЗЕ)"
-                else -> "СЕТЬ: ПРЯМОЕ СОЕДИНЕНИЕ"
+                vpnActive -> "Сеть: VPN активен"
+                effDpiMode != "off" -> "Сеть: DPI (${AppSettings.dpiModeLabel(effDpiMode)})"
+                loginDpiPaused -> "Сеть: прямая (DPI на паузе)"
+                else -> "Сеть: прямое соединение"
             }
             val transportColor = when {
                 vpnActive -> Color(0xFF30D158)
@@ -222,9 +235,8 @@ fun GoogleLoginScreen(
             Text(
                 text = transportLabel,
                 color = transportColor,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-                fontSize = 10.sp
+                fontWeight = FontWeight.Medium,
+                fontSize = 11.sp
             )
             if (!vpnActive && (effDpiMode != "off" || loginDpiPaused)) {
                 Box(
@@ -241,11 +253,10 @@ fun GoogleLoginScreen(
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = if (loginDpiPaused) "ВКЛ DPI" else "ПАУЗА DPI",
+                        text = if (loginDpiPaused) "Вкл. DPI" else "Пауза DPI",
                         color = NothingColors.White,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 9.sp
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 10.sp
                     )
                 }
             }
@@ -253,7 +264,7 @@ fun GoogleLoginScreen(
 
         LinearProgressIndicator(
             progress = { (progress / 100f).coerceIn(0f, 1f) },
-            color = NothingColors.Red,
+            color = accentCol,
             trackColor = NothingColors.SurfaceElevated,
             modifier = Modifier.fillMaxWidth().height(3.dp)
         )
@@ -261,6 +272,9 @@ fun GoogleLoginScreen(
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             AndroidView(
                 factory = { ctx ->
+                    if (addAdditionalAccount) {
+                        YouTubeAuthManager.prepareForAddAccount()
+                    }
                     WebView(ctx).apply {
                         setBackgroundColor(android.graphics.Color.BLACK)
                         settings.javaScriptEnabled = true
@@ -269,6 +283,10 @@ fun GoogleLoginScreen(
                         settings.cacheMode = WebSettings.LOAD_DEFAULT
                         CookieManager.getInstance().setAcceptCookie(true)
                         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                        if (addAdditionalAccount) {
+                            clearCache(true)
+                            clearHistory()
+                        }
 
                         webChromeClient = object : WebChromeClient() {
                             override fun onProgressChanged(view: WebView?, newProgress: Int) {
@@ -280,7 +298,7 @@ fun GoogleLoginScreen(
                             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                 errorText = null
                                 failedUrl = null
-                                statusHint = "Загрузка: ${url.orEmpty()}"
+                                statusHint = "Загрузка..."
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
@@ -326,22 +344,17 @@ fun GoogleLoginScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(NothingColors.Black)
+                        .background(screenBg)
                         .padding(20.dp)
                 ) {
                     Text(
-                        text = "СБОЙ ПРИ ВХОДЕ В АККАУНТ",
-                        color = NothingColors.Red,
-                        fontFamily = FontFamily.Monospace,
+                        text = "Сбой при входе в аккаунт",
+                        color = accentCol,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
+                        fontSize = 15.sp
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = errorText.orEmpty(),
-                        color = NothingColors.White,
-                        fontSize = 13.sp
-                    )
+                    Text(text = errorText.orEmpty(), color = NothingColors.White, fontSize = 13.sp)
                     if (!failedUrl.isNullOrBlank()) {
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
@@ -358,7 +371,7 @@ fun GoogleLoginScreen(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(NothingColors.Red)
+                                .background(accentCol)
                                 .clickable {
                                     if (checkAndFinish()) return@clickable
                                     errorText = null
@@ -366,7 +379,7 @@ fun GoogleLoginScreen(
                                 }
                                 .padding(horizontal = 16.dp, vertical = 11.dp)
                         ) {
-                            Text("ПРОВЕРИТЬ ВХОД", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text("Проверить вход", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
                         }
                         Box(
                             modifier = Modifier
@@ -376,7 +389,7 @@ fun GoogleLoginScreen(
                                 .clickable { resetSessionAndReload() }
                                 .padding(horizontal = 16.dp, vertical = 11.dp)
                         ) {
-                            Text("СБРОСИТЬ СЕССИЮ", color = NothingColors.White, fontSize = 12.sp)
+                            Text("Сбросить сессию", color = NothingColors.White, fontSize = 12.5.sp)
                         }
                     }
                     if (!vpnActive && (effDpiMode != "off" || loginDpiPaused)) {
@@ -395,11 +408,10 @@ fun GoogleLoginScreen(
                                 .padding(horizontal = 16.dp, vertical = 10.dp)
                         ) {
                             Text(
-                                text = if (loginDpiPaused) "ВЕРНУТЬ DPI И ПОВТОРИТЬ" else "ОТКЛЮЧИТЬ DPI НА ВРЕМЯ ВХОДА",
+                                text = if (loginDpiPaused) "Вернуть DPI и повторить" else "Отключить DPI на время входа",
                                 color = NothingColors.White,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp
                             )
                         }
                     }

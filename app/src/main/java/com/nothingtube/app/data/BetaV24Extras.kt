@@ -102,7 +102,7 @@ object UiStyleManager {
     private const val KEY_CUSTOM_NAV = "custom_nav_style"
     private const val KEY_CUSTOM_DOTS = "custom_dot_grid"
     private const val KEY_CUSTOM_GLOW = "custom_top_glow"
-    private const val KEY_OFFICIAL_MIGRATED = "custom_official_defaults_v2"
+    private const val KEY_THREE_MODES_MIGRATED = "three_modes_migrated_v3"
 
     @Volatile private var prefs: SharedPreferences? = null
 
@@ -128,32 +128,24 @@ object UiStyleManager {
             val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             prefs = sp
             val rawPreset = sp.getString(KEY_PRESET, "youtube") ?: "youtube"
-            val normPreset = if (rawPreset == "youtube") "youtube" else "custom"
-            _uiPreset.value = normPreset
-            if (!sp.getBoolean(KEY_OFFICIAL_MIGRATED, false)) {
-                sp.edit()
-                    .putString(KEY_PRESET, normPreset)
-                    .putString(KEY_CUSTOM_FEED, "cards")
-                    .putString(KEY_CUSTOM_NAV, "liquid")
-                    .putBoolean(KEY_CUSTOM_DOTS, true)
-                    .putBoolean(KEY_CUSTOM_GLOW, true)
-                    .putBoolean(KEY_OFFICIAL_MIGRATED, true)
-                    .apply()
-                _customFeedStyle.value = "cards"
-                _customNavStyle.value = "liquid"
-                _customDotGrid.value = true
-                _customTopGlow.value = true
+            val migrated = sp.getBoolean(KEY_THREE_MODES_MIGRATED, false)
+            val resolvedPreset = if (!migrated && rawPreset == "custom") {
+                sp.edit().putString(KEY_PRESET, "nothing").putBoolean(KEY_THREE_MODES_MIGRATED, true).apply()
+                "nothing"
             } else {
-                _customFeedStyle.value = sp.getString(KEY_CUSTOM_FEED, "cards") ?: "cards"
-                _customNavStyle.value = sp.getString(KEY_CUSTOM_NAV, "liquid") ?: "liquid"
-                _customDotGrid.value = sp.getBoolean(KEY_CUSTOM_DOTS, true)
-                _customTopGlow.value = sp.getBoolean(KEY_CUSTOM_GLOW, true)
+                if (!migrated) sp.edit().putBoolean(KEY_THREE_MODES_MIGRATED, true).apply()
+                if (rawPreset in listOf("youtube", "nothing", "custom")) rawPreset else "youtube"
             }
+            _uiPreset.value = resolvedPreset
+            _customFeedStyle.value = sp.getString(KEY_CUSTOM_FEED, "cards") ?: "cards"
+            _customNavStyle.value = sp.getString(KEY_CUSTOM_NAV, "liquid") ?: "liquid"
+            _customDotGrid.value = sp.getBoolean(KEY_CUSTOM_DOTS, true)
+            _customTopGlow.value = sp.getBoolean(KEY_CUSTOM_GLOW, true)
         }
     }
 
     fun setUiPreset(preset: String) {
-        val safe = if (preset == "youtube") "youtube" else "custom"
+        val safe = if (preset in listOf("youtube", "nothing", "custom")) preset else "youtube"
         _uiPreset.value = safe
         prefs?.edit()?.putString(KEY_PRESET, safe)?.apply()
     }
@@ -180,11 +172,23 @@ object UiStyleManager {
         prefs?.edit()?.putBoolean(KEY_CUSTOM_GLOW, enabled)?.apply()
     }
 
-    fun presetLabel(preset: String): String = if (preset == "youtube") "YouTube" else "Свой (NothingTube)"
+    fun presetLabel(preset: String): String = when (preset) {
+        "nothing" -> "NothingTube"
+        "custom" -> "Свой"
+        else -> "YouTube"
+    }
 
-    fun effectiveFeedStyle(preset: String = _uiPreset.value, customFeed: String = _customFeedStyle.value): String = if (preset == "youtube") "youtube" else customFeed
+    fun effectiveFeedStyle(preset: String = _uiPreset.value, customFeed: String = _customFeedStyle.value): String = when (preset) {
+        "youtube" -> "youtube"
+        "nothing" -> customFeed
+        else -> customFeed
+    }
 
-    fun effectiveNavStyle(preset: String = _uiPreset.value, customNav: String = _customNavStyle.value, legacyNav: String = "liquid"): String = if (preset == "youtube") "youtube" else customNav
+    fun effectiveNavStyle(preset: String = _uiPreset.value, customNav: String = _customNavStyle.value, legacyNav: String = "liquid"): String = when (preset) {
+        "youtube" -> "youtube"
+        "nothing" -> customNav
+        else -> customNav
+    }
 
     fun effectiveDotGrid(preset: String = _uiPreset.value, customDots: Boolean = _customDotGrid.value): Boolean = if (preset == "youtube") false else customDots
 

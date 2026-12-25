@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -127,6 +128,128 @@ internal fun VideoCardQuickActionDialog(
     }
     var showFriendsRow by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    val isYtSheet = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
+
+    if (isYtSheet) {
+        val isLight = NothingColors.isLightTheme
+        val ytSheetBg = if (isLight) Color.White else Color(0xFF212121)
+        val ytFg = if (isLight) Color(0xFF0F0F0F) else Color.White
+        val ytSub = if (isLight) Color(0xFF606060) else Color(0xFFAAAAAA)
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+        ) {
+            Box(
+                contentAlignment = Alignment.BottomCenter,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x88000000))
+                    .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null, onClick = onDismiss)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+                    color = ytSheetBg,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null, onClick = {})
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 10.dp, bottom = 22.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .width(38.dp)
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(ytSub.copy(alpha = 0.4f))
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        YtMenuSheetRow(Icons.Rounded.PlaylistPlay, "Воспроизвести следующим", ytFg) {
+                            PlaybackQueueManager.playNext(video)
+                            NothingHaptics.confirm()
+                            onDismiss()
+                        }
+                        YtMenuSheetRow(Icons.Rounded.QueueMusic, "Добавить в очередь", ytFg) {
+                            PlaybackQueueManager.enqueue(video)
+                            NothingHaptics.confirm()
+                            onDismiss()
+                        }
+                        YtMenuSheetRow(
+                            if (inWatchLater) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                            if (inWatchLater) "Удалить из «Смотреть позже»" else "Сохранить в «Смотреть позже»",
+                            ytFg
+                        ) {
+                            UserLibraryManager.toggleWatchLater(video)
+                            NothingHaptics.confirm()
+                            onDismiss()
+                        }
+                        YtMenuSheetRow(Icons.Rounded.Download, if (showDownloadPicker) "Скрыть качества" else "Скачать видео", ytFg) {
+                            NothingHaptics.tick()
+                            showDownloadPicker = !showDownloadPicker
+                            if (showDownloadPicker && qualityChoices.isEmpty() && !loadingStreams) {
+                                loadingStreams = true
+                                scope.launch {
+                                    try { qualityChoices = YouTubeRepository.loadDownloadQualities(video.url).take(7) }
+                                    catch (_: Throwable) {}
+                                    finally { loadingStreams = false }
+                                }
+                            }
+                        }
+                        if (showDownloadPicker) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).horizontalScroll(rememberScrollState())
+                            ) {
+                                if (loadingStreams) {
+                                    CircularProgressIndicator(color = ytFg, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                                } else {
+                                    qualityChoices.forEach { opt ->
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(if (isLight) Color(0xFFEEEEEE) else Color(0xFF383838))
+                                                .clickable {
+                                                    VideoDownloadManager.startDownload(context, video.title, opt, opt.userAgent, videoId, wantRuDub)
+                                                    NothingHaptics.confirm()
+                                                    onDismiss()
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                                        ) {
+                                            Text(opt.label, color = ytFg, fontWeight = FontWeight.Medium, fontSize = 12.5.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        YtMenuSheetRow(Icons.Rounded.Share, "Поделиться", ytFg) {
+                            try {
+                                val shareUrl = videoId?.let { "https://youtu.be/$it" } ?: video.url
+                                val i = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, shareUrl) }
+                                context.startActivity(Intent.createChooser(i, "Поделиться видео"))
+                            } catch (_: Throwable) {}
+                            onDismiss()
+                        }
+                        YtMenuSheetRow(Icons.Rounded.ContentCopy, "Копировать ссылку", ytFg) {
+                            val shareUrl = videoId?.let { "https://youtu.be/$it" } ?: video.url
+                            clipboard.setText(AnnotatedString(shareUrl))
+                            NothingHaptics.confirm()
+                            onDismiss()
+                        }
+                        YtMenuSheetRow(Icons.Rounded.Block, "Не рекомендовать видео с этого канала", ytFg) {
+                            ContentFilterManager.addBlockedChannel(video.channel)
+                            NothingHaptics.confirm()
+                            onDismiss()
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -609,6 +732,26 @@ internal fun VideoCardQuickActionDialog(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun YtMenuSheetRow(
+    icon: ImageVector,
+    title: String,
+    fg: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 14.dp)
+    ) {
+        Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(22.dp))
+        Spacer(modifier = Modifier.width(18.dp))
+        Text(title, color = fg, fontSize = 15.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

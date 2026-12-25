@@ -772,7 +772,9 @@ private fun NothingTubeApp() {
     var extraFeedStep by remember { mutableStateOf(AppSessionCache.extraFeedStep) }
     var extraFeedGoogleCont by remember { mutableStateOf<String?>(AppSessionCache.extraFeedGoogleCont) }
     var isLoggedIn by remember { mutableStateOf(YouTubeAuthManager.isLoggedIn()) }
+    val activeAccountId by YouTubeAuthManager.activeAccountId.collectAsState()
     var showLoginScreen by remember { mutableStateOf(false) }
+    var isAddingExtraAccount by remember { mutableStateOf(false) }
 
     var isSearchOpen by remember { mutableStateOf(false) }
     var searchInput by remember { mutableStateOf("") }
@@ -1149,8 +1151,14 @@ private fun NothingTubeApp() {
         }
     }
 
-    LaunchedEffect(isLoggedIn) {
+    LaunchedEffect(isLoggedIn, activeAccountId) {
         if (isLoggedIn) {
+            launch {
+                val info = YouTubeAccountApi.fetchAccountProfile()
+                if (info != null) {
+                    YouTubeAuthManager.updateActiveAccountProfile(info.name, info.handle, info.avatarUrl)
+                }
+            }
             val googleSubs = GoogleSyncApi.fetchGoogleSubscriptions()
             if (googleSubs.isNotEmpty()) {
                 WatchHistoryManager.mergeCloudSubscriptions(googleSubs)
@@ -1217,11 +1225,24 @@ private fun NothingTubeApp() {
         Box(modifier = Modifier.fillMaxSize().background(NothingColors.Black)) {
             GoogleLoginScreen(
                 mandatory = false,
-                onClose = { showLoginScreen = false },
+                addAdditionalAccount = isAddingExtraAccount,
+                onClose = {
+                    showLoginScreen = false
+                    isAddingExtraAccount = false
+                },
                 onSuccess = {
                     isLoggedIn = YouTubeAuthManager.isLoggedIn()
                     showLoginScreen = false
+                    isAddingExtraAccount = false
+                    AppSessionCache.feedItems = emptyList()
                     feedRefreshNonce++
+                    notifRefreshNonce++
+                    scope.launch {
+                        val info = YouTubeAccountApi.fetchAccountProfile()
+                        if (info != null) {
+                            YouTubeAuthManager.updateActiveAccountProfile(info.name, info.handle, info.avatarUrl)
+                        }
+                    }
                 }
             )
             if (updaterState.showDialog && updaterState.availableRelease != null) {
@@ -3308,12 +3329,23 @@ private fun NothingTubeApp() {
                                     showSearchSuggestions = true
                                 },
                                 onOpenSettings = { selectedTab = "system" },
-                                onOpenLogin = { showLoginScreen = true },
-                                onLogout = {
-                                    YouTubeAuthManager.logout()
-                                    isLoggedIn = false
+                                onAddAccount = {
+                                    isAddingExtraAccount = true
+                                    showLoginScreen = true
+                                },
+                                onSwitchAccount = { accId ->
+                                    YouTubeAuthManager.switchToAccount(accId)
+                                    isLoggedIn = YouTubeAuthManager.isLoggedIn()
+                                    AppSessionCache.feedItems = emptyList()
                                     feedRefreshNonce++
-                                    logLines = NetworkClient.getLogs()
+                                    notifRefreshNonce++
+                                },
+                                onRemoveAccount = { accId ->
+                                    YouTubeAuthManager.removeAccount(accId)
+                                    isLoggedIn = YouTubeAuthManager.isLoggedIn()
+                                    AppSessionCache.feedItems = emptyList()
+                                    feedRefreshNonce++
+                                    notifRefreshNonce++
                                 },
                                 onClearHistory = { WatchHistoryManager.clearHistory() },
                                 onOpenDownloads = { selectedTab = "downloads" },
@@ -3324,8 +3356,7 @@ private fun NothingTubeApp() {
                                     } else {
                                         openVideoFull(video, startSec, true)
                                     }
-                                },
-                                legacyLibraryContent = renderLegacyProfile
+                                }
                             )
                         } else {
                             renderLegacyProfile()

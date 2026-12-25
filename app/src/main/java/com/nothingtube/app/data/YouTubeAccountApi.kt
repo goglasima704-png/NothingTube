@@ -14,6 +14,12 @@ data class AccountFeedPage(
     val continuation: String?
 )
 
+data class AccountProfileInfo(
+    val name: String,
+    val handle: String,
+    val avatarUrl: String?
+)
+
 object YouTubeAccountApi {
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     private const val WEB_VERSION = "2.20251201.00.00"
@@ -39,6 +45,62 @@ object YouTubeAccountApi {
                 continuation = continuation
             )
             parseFeedResponse(root)
+        }
+    }
+
+    suspend fun fetchBrowseFeed(browseId: String, continuation: String? = null): AccountFeedPage = withTimeout(22_000L) {
+        withContext(Dispatchers.IO) {
+            val root = postInnerTube(
+                endpoint = "browse",
+                browseId = if (continuation == null) browseId else null,
+                videoId = null,
+                continuation = continuation
+            )
+            parseFeedResponse(root)
+        }
+    }
+
+    suspend fun fetchAccountProfile(): AccountProfileInfo? = withTimeout(15_000L) {
+        withContext(Dispatchers.IO) {
+            if (!YouTubeAuthManager.isLoggedIn()) return@withContext null
+            try {
+                val root = postInnerTube(
+                    endpoint = "account/account_menu",
+                    browseId = null,
+                    videoId = null,
+                    continuation = null
+                )
+                var found: AccountProfileInfo? = null
+                fun scan(node: Any?) {
+                    if (found != null) return
+                    when (node) {
+                        is JSONObject -> {
+                            val hdr = node.optJSONObject("activeAccountHeaderRenderer")
+                            if (hdr != null) {
+                                val name = extractText(hdr.optJSONObject("accountName"))
+                                val handle = extractText(hdr.optJSONObject("channelHandle"))
+                                    .ifBlank { extractText(hdr.optJSONObject("email")) }
+                                val avatar = lastImageUrl(hdr.optJSONObject("accountPhoto")?.optJSONArray("thumbnails"))
+                                if (name.isNotBlank() || handle.isNotBlank()) {
+                                    found = AccountProfileInfo(name, handle, avatar)
+                                    return
+                                }
+                            }
+                            val keys = node.keys()
+                            while (keys.hasNext()) {
+                                scan(node.opt(keys.next()))
+                            }
+                        }
+                        is JSONArray -> {
+                            for (i in 0 until node.length()) scan(node.opt(i))
+                        }
+                    }
+                }
+                scan(root)
+                found
+            } catch (_: Throwable) {
+                null
+            }
         }
     }
 
