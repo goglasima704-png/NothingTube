@@ -523,6 +523,7 @@ class MainActivity : ComponentActivity() {
         com.nothingtube.app.data.AutoDownloadChannelsManager.init(applicationContext)
         com.nothingtube.app.data.ContentFilterManager.init(applicationContext)
         com.nothingtube.app.data.MenuCustomizationManager.init(applicationContext)
+        com.nothingtube.app.data.UiStyleManager.init(applicationContext)
         window?.decorView?.post {
             com.nothingtube.app.data.SocialFriendsManager.init(applicationContext)
             VideoDownloadManager.refreshSavedFiles(applicationContext)
@@ -609,6 +610,15 @@ private fun NothingTubeApp() {
     val nightAudioEnabled = AppSettings.nightAudioEnabled.value
     val showWhatsNewDialog = false
     val topGlowEnabled by AppSettings.topGlowEnabled.collectAsState()
+    val uiPreset by com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState()
+    val customFeedStyle by com.nothingtube.app.data.UiStyleManager.customFeedStyle.collectAsState()
+    val customNavStyle by com.nothingtube.app.data.UiStyleManager.customNavStyle.collectAsState()
+    val customDotGrid by com.nothingtube.app.data.UiStyleManager.customDotGrid.collectAsState()
+    val customTopGlow by com.nothingtube.app.data.UiStyleManager.customTopGlow.collectAsState()
+    val effectiveFeedIsYt = com.nothingtube.app.data.UiStyleManager.effectiveFeedStyle(uiPreset, customFeedStyle) == "youtube"
+    val effectiveNavStyle = com.nothingtube.app.data.UiStyleManager.effectiveNavStyle(uiPreset, customNavStyle, navBarStyle)
+    val effectiveDotGrid = com.nothingtube.app.data.UiStyleManager.effectiveDotGrid(uiPreset, customDotGrid)
+    val effectiveTopGlow = com.nothingtube.app.data.UiStyleManager.effectiveTopGlow(uiPreset, customTopGlow, topGlowEnabled)
     val wallpaperPath by AppSettings.wallpaperPath.collectAsState()
     val wallpaperDim by AppSettings.wallpaperDim.collectAsState()
     val liteModeEnabled by AppSettings.liteModeEnabled.collectAsState()
@@ -1271,7 +1281,7 @@ private fun NothingTubeApp() {
         modifier = Modifier
             .fillMaxSize()
             .background(NothingColors.Black)
-            .then(if (turboScrollEnabled || liteModeEnabled || hasCustomWall) Modifier else Modifier.nothingDotGrid(spacing = 24.dp, dotRadius = 0.8.dp))
+            .then(if (turboScrollEnabled || liteModeEnabled || hasCustomWall || !effectiveDotGrid) Modifier else Modifier.nothingDotGrid(spacing = 24.dp, dotRadius = 0.8.dp))
     ) {
         if (hasCustomWall && selectedTab != "shorts") {
             coil.compose.AsyncImage(
@@ -1286,7 +1296,7 @@ private fun NothingTubeApp() {
                     .background((if (NothingColors.isLightTheme) Color.White else Color.Black).copy(alpha = wallpaperDim))
             )
         }
-        if (topGlowEnabled && !turboScrollEnabled && !liteModeEnabled && !NothingColors.isLightTheme && selectedTab != "shorts") {
+        if (effectiveTopGlow && !turboScrollEnabled && !liteModeEnabled && !NothingColors.isLightTheme && selectedTab != "shorts") {
             androidx.compose.foundation.Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2205,7 +2215,7 @@ private fun NothingTubeApp() {
                             activeTab = selectedTab,
                             tabOrder = navTabOrder,
                             hiddenTabs = hiddenNavTabs,
-                            style = navBarStyle,
+                            style = effectiveNavStyle,
                             isTopBar = true,
                             onSelectTab = { selectedTab = it },
                             chatsBadgeCount = chatsBadgeCount
@@ -2372,16 +2382,51 @@ private fun NothingTubeApp() {
                                         "ДИЗАЙН" -> "Дизайн"
                                         else -> cat
                                     }
-                                    NothingPillTag(
-                                        text = niceLabel,
-                                        accent = cat == selectedCategory,
-                                        onClick = {
-                                            if (selectedCategory != cat) {
-                                                NothingHaptics.tick()
-                                                selectedCategory = cat
-                                            }
+                                    if (effectiveFeedIsYt) {
+                                        val sel = cat == selectedCategory
+                                        val isLightT = NothingColors.isLightTheme
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(
+                                                    when {
+                                                        sel && isLightT -> Color(0xFF0F0F0F)
+                                                        sel -> Color.White
+                                                        isLightT -> Color(0xFFF2F2F2)
+                                                        else -> Color(0xFF272727)
+                                                    }
+                                                )
+                                                .clickable {
+                                                    if (selectedCategory != cat) {
+                                                        NothingHaptics.tick()
+                                                        selectedCategory = cat
+                                                    }
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                                        ) {
+                                            Text(
+                                                text = niceLabel,
+                                                color = when {
+                                                    sel && isLightT -> Color.White
+                                                    sel -> Color(0xFF0F0F0F)
+                                                    else -> NothingColors.White
+                                                },
+                                                fontWeight = FontWeight.Medium,
+                                                fontSize = 13.sp
+                                            )
                                         }
-                                    )
+                                    } else {
+                                        NothingPillTag(
+                                            text = niceLabel,
+                                            accent = cat == selectedCategory,
+                                            onClick = {
+                                                if (selectedCategory != cat) {
+                                                    NothingHaptics.tick()
+                                                    selectedCategory = cat
+                                                }
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -2389,10 +2434,11 @@ private fun NothingTubeApp() {
                             renderFeedQuickBar()
                         }
 
+                        val feedHorizPad = if (effectiveFeedIsYt) 0.dp else 16.dp
                         LazyColumn(
                             state = feedListState,
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = if (activeVideo != null && isPlayerMinimized) 186.dp else 108.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            contentPadding = PaddingValues(start = feedHorizPad, end = feedHorizPad, bottom = if (activeVideo != null && isPlayerMinimized) 186.dp else 108.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (effectiveFeedIsYt) 16.dp else 14.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
                             if (selectedCategory == "ИСТОРИЯ" && watchHistory.isNotEmpty()) {
@@ -3955,14 +4001,14 @@ private fun NothingTubeApp() {
                 activeTab = selectedTab,
                 tabOrder = navTabOrder,
                 hiddenTabs = hiddenNavTabs,
-                style = navBarStyle,
+                style = effectiveNavStyle,
                 isTopBar = false,
                 onSelectTab = { selectedTab = it },
                 chatsBadgeCount = chatsBadgeCount,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(bottom = if (navBarStyle == "dock") 0.dp else 14.dp)
+                    .padding(bottom = if (effectiveNavStyle == "dock" || effectiveNavStyle == "youtube") 0.dp else 14.dp)
                     .staggeredEntrance(startupAnimationEnabled && !liteModeEnabled, 3, 48f, 560, 0, startWhen = splashContentRevealed)
             )
         }

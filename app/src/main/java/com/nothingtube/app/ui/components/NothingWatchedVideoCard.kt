@@ -89,6 +89,9 @@ fun NothingWatchedVideoCard(
 ) {
     val context = LocalContext.current
     val compactCards by AppSettings.compactFeedCards.collectAsState()
+    val uiPreset by com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState()
+    val customFeedStyle by com.nothingtube.app.data.UiStyleManager.customFeedStyle.collectAsState()
+    val isYtEdgeCard = !compactCards && com.nothingtube.app.data.UiStyleManager.effectiveFeedStyle(uiPreset, customFeedStyle) == "youtube"
     val antiClickbaitEnabled by AppSettings.antiClickbaitEnabled.collectAsState()
     val turboScroll by com.nothingtube.app.data.DevModeManager.turboScrollEnabled.collectAsState()
     val liteMode by AppSettings.liteModeEnabled.collectAsState()
@@ -140,9 +143,21 @@ fun NothingWatchedVideoCard(
             .allowHardware(true)
             .build()
     }
-    val cardShape = if (compactCards) CompactCardShape else FullCardShape
-    val cardFill = if (isLight) NothingColors.Surface else Color(0xE8101015)
-    val cardBorder = if (isLight) LightCardBorder else DarkCardBorder
+    val cardShape = when {
+        compactCards -> CompactCardShape
+        isYtEdgeCard -> RoundedCornerShape(0.dp)
+        else -> FullCardShape
+    }
+    val cardFill = when {
+        isYtEdgeCard -> Color.Transparent
+        isLight -> NothingColors.Surface
+        else -> Color(0xE8101015)
+    }
+    val cardBorder = when {
+        isYtEdgeCard -> null
+        isLight -> LightCardBorder
+        else -> DarkCardBorder
+    }
     val resolvedQuickUrl = remember(videoUrl, thumbnailUrl) {
         videoUrl?.takeIf { it.isNotBlank() && !it.startsWith("file://") }
             ?: DeArrowManager.extractVideoId(videoUrl, thumbnailUrl)?.let { "https://www.youtube.com/watch?v=$it" }
@@ -349,11 +364,11 @@ fun NothingWatchedVideoCard(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 6.dp, end = 6.dp, top = 6.dp)
+                        .then(if (isYtEdgeCard) Modifier else Modifier.padding(start = 6.dp, end = 6.dp, top = 6.dp))
                         .aspectRatio(16f / 9f)
-                        .clip(InnerThumbShape)
+                        .then(if (isYtEdgeCard) Modifier else Modifier.clip(InnerThumbShape))
                         .background(NothingColors.SurfaceElevated)
-                        .border(0.75.dp, if (isLight) Color(0x16000000) else Color(0x20FFFFFF), InnerThumbShape)
+                        .then(if (isYtEdgeCard) Modifier else Modifier.border(0.75.dp, if (isLight) Color(0x16000000) else Color(0x20FFFFFF), InnerThumbShape))
                 ) {
                     if (thumbRequest != null) {
                         AsyncImage(

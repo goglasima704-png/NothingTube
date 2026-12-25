@@ -14,7 +14,9 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,6 +36,10 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -112,6 +118,71 @@ fun CustomMainNavBar(
     val isLight = NothingColors.isLightTheme
     val accentColor = rememberLiquidGlassAccentColor()
     when (style) {
+        "youtube" -> {
+            val bg = if (isLight) Color(0xFFFFFFFF) else Color(0xFF0F0F0F)
+            val divCol = if (isLight) Color(0xFFE4E4EC) else Color(0x1EFFFFFF)
+            val activeFg = if (isLight) Color(0xFF0F0F0F) else Color.White
+            val inactiveFg = if (isLight) Color(0xFF606060) else Color(0xFFAAAAAA)
+            Column(modifier = modifier.fillMaxWidth().background(bg)) {
+                if (!isTopBar) {
+                    Box(modifier = Modifier.fillMaxWidth().height(0.6.dp).background(divCol))
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp, horizontal = 4.dp)
+                ) {
+                    items.forEach { (id, rawLabel, icon) ->
+                        val selected = id == activeTab
+                        val ytLabel = when (id) {
+                            "feed" -> "Главная"
+                            "profile" -> "Вы"
+                            else -> rawLabel
+                        }
+                        val fg by animateColorAsState(
+                            targetValue = if (selected) activeFg else inactiveFg,
+                            animationSpec = tween(160),
+                            label = "ytNavFg"
+                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable {
+                                    if (id != activeTab) NothingHaptics.tick()
+                                    onSelectTab(id)
+                                }
+                                .padding(vertical = 2.dp)
+                        ) {
+                            Box {
+                                Icon(icon, contentDescription = ytLabel, tint = fg, modifier = Modifier.size(23.dp))
+                                if (id == "chats" && chatsBadgeCount > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFFFF0033))
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = ytLabel,
+                                color = fg,
+                                fontSize = 9.5.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+                if (isTopBar) {
+                    Box(modifier = Modifier.fillMaxWidth().height(0.6.dp).background(divCol))
+                }
+            }
+        }
         "dock" -> {
             val bg = if (isLight) Color(0xFAFFFFFF) else Color(0xF50E0E13)
             val border = if (isLight) Color(0xFFE0E0EA) else Color(0x1EFFFFFF)

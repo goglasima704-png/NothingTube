@@ -1400,6 +1400,13 @@ fun NothingPlayerScreen(
 
     LaunchedEffect(initialVideo.url, offlineLocalFile?.absolutePath) {
         if (playFromLocal) {
+            try {
+                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
+                    .clearVideoSizeConstraints()
+                    .build()
+            } catch (_: Throwable) {
+            }
             val file = if (isLocalFile) {
                 val rawPath = Uri.parse(initialVideo.url).path ?: initialVideo.url.removePrefix("file://")
                 File(rawPath)
@@ -1484,7 +1491,7 @@ fun NothingPlayerScreen(
     }
     LaunchedEffect(swapFreezeFrame) {
         if (swapFreezeFrame != null) {
-            delay(1_400L)
+            delay(3_500L)
             swapFreezeFrame = null
         }
     }
@@ -1648,14 +1655,34 @@ fun NothingPlayerScreen(
         }
 
         val finalSource = if (sources.size == 1) sources[0] else MergingMediaSource(*sources.toTypedArray())
+        if (sameVideo && swapFreezeFrame == null && exoFirstFrame) {
+            swapFreezeFrame = captureSwapFreezeFrame(playerViewRef)
+        }
         lastPlayedUrl = initialVideo.url
-        if (appCfg.aiEnhanceMode != "off") {
+        try {
+            val tsBuilder = exoPlayer.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
+                .setPreferredAudioLanguage("ru")
+            if (!hlsMaster.isNullOrBlank()) {
+                if (hlsTargetHeight > 0) {
+                    tsBuilder.setMaxVideoSize(Int.MAX_VALUE, hlsTargetHeight).setForceHighestSupportedBitrate(true)
+                } else {
+                    tsBuilder.clearVideoSizeConstraints().setForceHighestSupportedBitrate(false)
+                }
+            } else {
+                tsBuilder.clearVideoSizeConstraints().setForceHighestSupportedBitrate(false)
+            }
+            exoPlayer.trackSelectionParameters = tsBuilder.build()
+        } catch (_: Throwable) {
+        }
+        if (!sameVideo && appCfg.aiEnhanceMode != "off") {
             try {
                 val initEffs = buildExoVideoEffects(appCfg.aiEnhanceMode, appCfg.aiEnhanceStrength)
                 if (initEffs.isNotEmpty()) exoPlayer.setVideoEffects(initEffs)
             } catch (_: Throwable) {
             }
         }
+        playerViewRef?.let { pv -> if (pv.player !== exoPlayer) pv.player = exoPlayer }
         val resumePlayNow = if (sameVideo) (keepPlaying || exoPlayer.isPlaying || seamlessSwitchInProgress) else true
         if (resumeMs > 500L) {
             exoPlayer.setMediaSource(finalSource, resumeMs)
@@ -1882,7 +1909,7 @@ fun NothingPlayerScreen(
         ?: webChannelId.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/channel/$it" }
         ?: initialVideo.channelUrl?.takeIf { it.isNotBlank() }
 
-    if (webState.isReady && !webState.isAd && (webState.playerState == 1 || webState.currentSec > 0.08f)) {
+    if (webState.isReady && !webState.isAd && ((webState.actualHeight > 0 && webState.currentSec > 0.12f) || webState.currentSec > 0.65f)) {
         webHadReady = true
     }
     val isVideoReady = when {
@@ -2157,16 +2184,13 @@ fun NothingPlayerScreen(
         }
         if (usingExo && !useMasterHls) {
             try {
-                val builder = exoPlayer.trackSelectionParameters
+                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
                     .buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
                     .setPreferredAudioLanguage("ru")
-                    .setForceHighestSupportedBitrate(prefH > 0)
-                if (prefH > 0) {
-                    builder.setMaxVideoSize(Int.MAX_VALUE, prefH)
-                } else {
-                    builder.clearVideoSizeConstraints()
-                }
-                exoPlayer.trackSelectionParameters = builder.build()
+                    .clearVideoSizeConstraints()
+                    .setForceHighestSupportedBitrate(false)
+                    .build()
             } catch (_: Throwable) {
             }
         }

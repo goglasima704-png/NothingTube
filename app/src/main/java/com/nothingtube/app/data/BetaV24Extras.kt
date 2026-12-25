@@ -65,8 +65,8 @@ object MenuCustomizationManager {
             if (prefs != null) return
             val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             prefs = sp
-            _hiddenPlayerItems.value = decodeSet(sp.getString(KEY_HIDDEN_PLAYER, null))
-            _hiddenCardItems.value = decodeSet(sp.getString(KEY_HIDDEN_CARD, null))
+            _hiddenPlayerItems.value = MenuCustomizationCodec.decodeSet(sp.getString(KEY_HIDDEN_PLAYER, null))
+            _hiddenCardItems.value = MenuCustomizationCodec.decodeSet(sp.getString(KEY_HIDDEN_CARD, null))
         }
     }
 
@@ -74,14 +74,14 @@ object MenuCustomizationManager {
         val cur = _hiddenPlayerItems.value
         val next = if (id in cur) cur - id else cur + id
         _hiddenPlayerItems.value = next
-        prefs?.edit()?.putString(KEY_HIDDEN_PLAYER, encodeSet(next))?.apply()
+        prefs?.edit()?.putString(KEY_HIDDEN_PLAYER, MenuCustomizationCodec.encodeSet(next))?.apply()
     }
 
     fun toggleCardItem(id: String) {
         val cur = _hiddenCardItems.value
         val next = if (id in cur) cur - id else cur + id
         _hiddenCardItems.value = next
-        prefs?.edit()?.putString(KEY_HIDDEN_CARD, encodeSet(next))?.apply()
+        prefs?.edit()?.putString(KEY_HIDDEN_CARD, MenuCustomizationCodec.encodeSet(next))?.apply()
     }
 
     fun resetPlayerMenu() {
@@ -93,14 +93,116 @@ object MenuCustomizationManager {
         _hiddenCardItems.value = emptySet()
         prefs?.edit()?.remove(KEY_HIDDEN_CARD)?.apply()
     }
+}
 
-    private fun encodeSet(set: Set<String>): String {
+object UiStyleManager {
+    private const val PREFS_NAME = "nothingtube_ui_style_v1"
+    private const val KEY_PRESET = "ui_preset"
+    private const val KEY_CUSTOM_FEED = "custom_feed_style"
+    private const val KEY_CUSTOM_NAV = "custom_nav_style"
+    private const val KEY_CUSTOM_DOTS = "custom_dot_grid"
+    private const val KEY_CUSTOM_GLOW = "custom_top_glow"
+
+    @Volatile private var prefs: SharedPreferences? = null
+
+    private val _uiPreset = MutableStateFlow("youtube")
+    val uiPreset: StateFlow<String> = _uiPreset.asStateFlow()
+
+    private val _customFeedStyle = MutableStateFlow("youtube")
+    val customFeedStyle: StateFlow<String> = _customFeedStyle.asStateFlow()
+
+    private val _customNavStyle = MutableStateFlow("youtube")
+    val customNavStyle: StateFlow<String> = _customNavStyle.asStateFlow()
+
+    private val _customDotGrid = MutableStateFlow(false)
+    val customDotGrid: StateFlow<Boolean> = _customDotGrid.asStateFlow()
+
+    private val _customTopGlow = MutableStateFlow(false)
+    val customTopGlow: StateFlow<Boolean> = _customTopGlow.asStateFlow()
+
+    fun init(context: Context) {
+        if (prefs != null) return
+        synchronized(this) {
+            if (prefs != null) return
+            val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs = sp
+            _uiPreset.value = sp.getString(KEY_PRESET, "youtube") ?: "youtube"
+            _customFeedStyle.value = sp.getString(KEY_CUSTOM_FEED, "youtube") ?: "youtube"
+            _customNavStyle.value = sp.getString(KEY_CUSTOM_NAV, "youtube") ?: "youtube"
+            _customDotGrid.value = sp.getBoolean(KEY_CUSTOM_DOTS, false)
+            _customTopGlow.value = sp.getBoolean(KEY_CUSTOM_GLOW, false)
+        }
+    }
+
+    fun setUiPreset(preset: String) {
+        val safe = if (preset in listOf("youtube", "nothing", "custom")) preset else "youtube"
+        _uiPreset.value = safe
+        prefs?.edit()?.putString(KEY_PRESET, safe)?.apply()
+    }
+
+    fun setCustomFeedStyle(style: String) {
+        val safe = if (style in listOf("youtube", "cards")) style else "youtube"
+        _customFeedStyle.value = safe
+        prefs?.edit()?.putString(KEY_CUSTOM_FEED, safe)?.apply()
+    }
+
+    fun setCustomNavStyle(style: String) {
+        val safe = if (style in listOf("youtube", "liquid", "dock", "compact")) style else "youtube"
+        _customNavStyle.value = safe
+        prefs?.edit()?.putString(KEY_CUSTOM_NAV, safe)?.apply()
+    }
+
+    fun setCustomDotGrid(enabled: Boolean) {
+        _customDotGrid.value = enabled
+        prefs?.edit()?.putBoolean(KEY_CUSTOM_DOTS, enabled)?.apply()
+    }
+
+    fun setCustomTopGlow(enabled: Boolean) {
+        _customTopGlow.value = enabled
+        prefs?.edit()?.putBoolean(KEY_CUSTOM_GLOW, enabled)?.apply()
+    }
+
+    fun presetLabel(preset: String): String = when (preset) {
+        "nothing" -> "NothingTube Glass"
+        "custom" -> "Свой интерфейс"
+        else -> "Оригинальный YouTube"
+    }
+
+    fun effectiveFeedStyle(preset: String = _uiPreset.value, customFeed: String = _customFeedStyle.value): String = when (preset) {
+        "nothing" -> "cards"
+        "custom" -> customFeed
+        else -> "youtube"
+    }
+
+    fun effectiveNavStyle(preset: String = _uiPreset.value, customNav: String = _customNavStyle.value, legacyNav: String = "liquid"): String = when (preset) {
+        "nothing" -> legacyNav
+        "custom" -> customNav
+        else -> "youtube"
+    }
+
+    fun effectiveDotGrid(preset: String = _uiPreset.value, customDots: Boolean = _customDotGrid.value): Boolean = when (preset) {
+        "nothing" -> true
+        "custom" -> customDots
+        else -> false
+    }
+
+    fun effectiveTopGlow(preset: String = _uiPreset.value, customGlow: Boolean = _customTopGlow.value, legacyGlow: Boolean = true): Boolean = when (preset) {
+        "nothing" -> legacyGlow
+        "custom" -> customGlow
+        else -> false
+    }
+
+    private fun encodeSet_unused_placeholder() {}
+}
+
+private object MenuCustomizationCodec {
+    fun encodeSet(set: Set<String>): String {
         val arr = JSONArray()
         set.forEach { arr.put(it) }
         return arr.toString()
     }
 
-    private fun decodeSet(raw: String?): Set<String> {
+    fun decodeSet(raw: String?): Set<String> {
         if (raw.isNullOrBlank()) return emptySet()
         return try {
             val arr = JSONArray(raw)
