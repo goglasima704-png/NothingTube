@@ -878,9 +878,15 @@ internal fun PlayerQuickMoreSheet(
     val watchPartyState by WatchPartyManager.state.collectAsState()
     val hiddenIds by MenuCustomizationManager.hiddenPlayerItems.collectAsState()
     var editMode by remember { mutableStateOf(false) }
+    val isYtMore = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
     val isLight = NothingColors.isLightTheme
     val accent = NothingColors.Red
-    val sheetFill = if (isLight) NothingColors.Surface else Color(0xF5121219)
+    val sheetFill = when {
+        isYtMore && isLight -> Color.White
+        isYtMore -> Color(0xFF212121)
+        isLight -> NothingColors.Surface
+        else -> Color(0xF5121219)
+    }
     val sheetBorder = androidx.compose.ui.graphics.Brush.verticalGradient(
         listOf(accent.copy(alpha = 0.55f), if (isLight) NothingColors.Border else Color(0x1EFFFFFF))
     )
@@ -895,13 +901,12 @@ internal fun PlayerQuickMoreSheet(
                 onClick = onDismiss
             )
             .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 18.dp)
+            .then(if (isYtMore) Modifier else Modifier.navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 18.dp))
     ) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = if (isYtMore) RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp) else RoundedCornerShape(24.dp),
             color = sheetFill,
-            border = BorderStroke(1.dp, sheetBorder),
+            border = if (isYtMore) null else BorderStroke(1.dp, sheetBorder),
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 520.dp)
@@ -923,7 +928,7 @@ internal fun PlayerQuickMoreSheet(
                         .background(if (isLight) Color(0xFFBEBECA) else Color(0x4DFFFFFF))
                         .clickable(onClick = onDismiss)
                 )
-                Row(
+                if (!isYtMore) Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
@@ -975,6 +980,7 @@ internal fun PlayerQuickMoreSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(if (isYtMore) Modifier.navigationBarsPadding() else Modifier)
                         .verticalScroll(rememberScrollState())
                 ) {
                     if (editMode) {

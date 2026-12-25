@@ -2021,6 +2021,19 @@ fun NothingPlayerScreen(
     )
 
     LaunchedEffect(initialVideo.url) {
+        if (lastPlayedUrl != null && lastPlayedUrl != initialVideo.url) {
+            try {
+                exoPlayer.stop()
+                exoPlayer.clearMediaItems()
+            } catch (_: Throwable) {
+            }
+            exoReady = false
+            exoFirstFrame = false
+            exoBuffering = true
+            swapFreezeFrame = null
+            awaitingSwapFrame = false
+            seamlessSwitchInProgress = false
+        }
         SeamlessQualityCache.clear()
         com.nothingtube.app.ui.components.FeedPreviewPlayerManager.stop()
         com.nothingtube.app.data.UsageStatsManager.recordVideoOpened(initialVideo.url)
@@ -3076,7 +3089,7 @@ fun NothingPlayerScreen(
                         modifier = Modifier.fillMaxSize()
                     )
                 }
-                if (usingExo) {
+                if (!usingWeb) {
                     AndroidView(
                         factory = { ctx ->
                             val view = LayoutInflater.from(ctx)
@@ -3126,6 +3139,10 @@ fun NothingPlayerScreen(
                                     else -> sv.setPadding(16, 0, 16, 0)
                                 }
                             }
+                        },
+                        onRelease = { view ->
+                            view.player = null
+                            if (playerViewRef === view) playerViewRef = null
                         },
                         modifier = Modifier.fillMaxSize()
                     )

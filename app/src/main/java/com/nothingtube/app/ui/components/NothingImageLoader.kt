@@ -34,26 +34,26 @@ object NothingImageLoader {
                 val appCtx = context.applicationContext
                 val lowEnd = isLowEndDevice(appCtx)
                 val imgDispatcher = Dispatcher().apply {
-                    maxRequests = if (lowEnd) 24 else 64
-                    maxRequestsPerHost = if (lowEnd) 10 else 24
+                    maxRequests = if (lowEnd) 32 else 96
+                    maxRequestsPerHost = if (lowEnd) 14 else 36
                 }
                 val imgClient = NetworkClient.okHttpClient.newBuilder()
                     .dispatcher(imgDispatcher)
-                    .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
-                    .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
-                    .callTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                    .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+                    .readTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+                    .callTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
                     .build()
                 val loader = ImageLoader.Builder(appCtx)
                     .okHttpClient(imgClient)
                     .memoryCache {
                         MemoryCache.Builder(appCtx)
-                            .maxSizePercent(if (lowEnd) 0.18 else 0.30)
+                            .maxSizePercent(if (lowEnd) 0.20 else 0.32)
                             .build()
                     }
                     .diskCache {
                         DiskCache.Builder()
                             .directory(File(appCtx.cacheDir, "nothing_thumb_cache"))
-                            .maxSizeBytes(if (lowEnd) 80L * 1024L * 1024L else 140L * 1024L * 1024L)
+                            .maxSizeBytes(if (lowEnd) 100L * 1024L * 1024L else 200L * 1024L * 1024L)
                             .build()
                     }
                     .allowHardware(true)
@@ -104,6 +104,7 @@ object NothingImageLoader {
                         .data(url)
                         .size(w, h)
                         .precision(coil.size.Precision.INEXACT)
+                        .allowRgb565(true)
                         .allowHardware(true)
                         .build()
                     loader.enqueue(req)

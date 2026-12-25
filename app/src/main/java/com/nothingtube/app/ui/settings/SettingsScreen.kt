@@ -1237,24 +1237,44 @@ private fun UnifiedYouTubeSettingsMainPage(
                     }
                 }
             } else {
-                // В САМОМ ВЕРХУ — НАСТРОЙКИ МОДА
+                // В САМОМ ВЕРХУ — НАСТРОЙКИ МОДА (в стиле TikTok++ / ReVanced)
                 item {
-                    Surface(
-                        shape = RoundedCornerShape(if (isYtMode) 14.dp else 22.dp),
-                        color = when {
-                            isYtMode && isLight -> Color(0xFFF0F6FF)
-                            isYtMode -> Color(0xFF1A222C)
-                            isLight -> Color(0xFAFFFFFF)
-                            else -> Color(0xEB151822)
-                        },
-                        border = BorderStroke(
-                            width = if (isYtMode) 0.8.dp else 0.9.dp,
-                            color = modBadgeCol.copy(alpha = if (isYtMode) 0.45f else 0.55f)
-                        ),
+                    if (isYtMode) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        NothingHaptics.tick()
+                                        onOpenPage("mod")
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                            ) {
+                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color(0xFF3EA6FF), modifier = Modifier.size(22.dp))
+                                Spacer(modifier = Modifier.width(20.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Настройки мода", color = primaryFg, fontWeight = FontWeight.Medium, fontSize = 16.sp)
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = "DPI: $dpiShort · ${if (sbEnabled) "SponsorBlock" else "Без SB"} · Стиль",
+                                        color = secondaryFg,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = secondaryFg, modifier = Modifier.size(20.dp))
+                            }
+                            Box(modifier = Modifier.fillMaxWidth().height(0.8.dp).background(ytDiv))
+                        }
+                    } else Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = if (isLight) Color(0xFAFFFFFF) else Color(0xEB151822),
+                        border = BorderStroke(0.9.dp, modBadgeCol.copy(alpha = 0.55f)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .then(if (isYtMode) Modifier.padding(horizontal = 14.dp, vertical = 8.dp) else Modifier)
-                            .clip(RoundedCornerShape(if (isYtMode) 14.dp else 22.dp))
+                            .clip(RoundedCornerShape(22.dp))
                             .bounceClickable(scaleDown = 0.98f) { onOpenPage("mod") }
                     ) {
                         Row(

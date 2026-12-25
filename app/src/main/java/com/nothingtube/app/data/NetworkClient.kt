@@ -53,14 +53,14 @@ object NetworkClient {
 
     val okHttpClient: OkHttpClient by lazy {
         val dispatcher = Dispatcher().apply {
-            maxRequests = 96
-            maxRequestsPerHost = 24
+            maxRequests = 128
+            maxRequestsPerHost = 36
         }
         OkHttpClient.Builder()
             .dispatcher(dispatcher)
             .dns(ipv4FirstDns)
             .proxySelector(NothingDpiProxy.dynamicProxySelector)
-            .connectionPool(ConnectionPool(32, 5, TimeUnit.MINUTES))
+            .connectionPool(ConnectionPool(48, 5, TimeUnit.MINUTES))
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(10, TimeUnit.SECONDS)
             .writeTimeout(12, TimeUnit.SECONDS)
@@ -229,7 +229,9 @@ object NetworkClient {
             "https://m.youtube.com/generate_204",
             "https://youtubei.googleapis.com/generate_204",
             "https://i.ytimg.com/generate_204",
+            "https://i9.ytimg.com/generate_204",
             "https://yt3.ggpht.com/generate_204",
+            "https://yt3.googleusercontent.com/generate_204",
             "https://manifest.googlevideo.com/generate_204"
         )
         targets.forEach { target ->
