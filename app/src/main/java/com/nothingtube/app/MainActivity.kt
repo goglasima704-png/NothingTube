@@ -4006,6 +4006,20 @@ private fun NothingTubeApp() {
         }
         if (!isSearchOpen && navBarPosition == "bottom") {
             val isEdgeBar = effectiveNavStyle == "dock" || effectiveNavStyle == "youtube"
+            if (!isEdgeBar && selectedTab != "shorts") {
+                val scrimBase = if (NothingColors.isLightTheme) Color(0xF0F5F5FA) else Color(0xE808080D)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(106.dp)
+                        .background(
+                            androidx.compose.ui.graphics.Brush.verticalGradient(
+                                listOf(Color.Transparent, scrimBase.copy(alpha = 0.72f), scrimBase)
+                            )
+                        )
+                )
+            }
             CustomMainNavBar(
                 activeTab = selectedTab,
                 tabOrder = navTabOrder,
