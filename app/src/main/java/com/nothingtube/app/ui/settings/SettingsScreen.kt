@@ -167,13 +167,8 @@ fun SettingsScreen(
     val isLight = NothingColors.isLightTheme
     val primaryFg = if (isLight) Color(0xFF0F0F0F) else Color(0xFFF5F5F7)
     val secondaryFg = if (isLight) Color(0xFF606060) else Color(0xFF9A9AA4)
-    val switchAccent = remember(liveAccent, isLight, isYtMode) {
-        when {
-            isYtMode -> Color(0xFF3EA6FF)
-            !isLight && liveAccent.luminance() < 0.18f -> Color(0xFF0A84FF)
-            isLight && liveAccent.luminance() > 0.78f -> Color(0xFF111116)
-            else -> liveAccent
-        }
+    val switchAccent = remember(liveAccent, isYtMode) {
+        if (isYtMode) Color(0xFF3EA6FF) else liveAccent
     }
 
     var page by remember { mutableStateOf("main") }
@@ -1591,8 +1586,9 @@ private fun AdaptiveSwitchRow(
                 onCheckedChange(it)
             },
             colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
+                checkedThumbColor = if (accent.luminance() > 0.72f) Color(0xFF111116) else Color.White,
                 checkedTrackColor = accent,
+                checkedBorderColor = if (accent.luminance() < 0.16f) Color(0x70FFFFFF) else Color.Transparent,
                 uncheckedThumbColor = Color.White.copy(alpha = 0.85f),
                 uncheckedTrackColor = secondaryFg.copy(alpha = 0.25f),
                 uncheckedBorderColor = Color.Transparent

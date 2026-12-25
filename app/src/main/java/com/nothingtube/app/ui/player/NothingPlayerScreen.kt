@@ -315,7 +315,11 @@ private class YouTubeChunkedDataSource(
     private fun openNextChunk(): Boolean {
         closeChunk()
         if (currentPos >= endPos) return false
-        val step = if (chunkIndex == 0) 512L * 1024L else 2L * 1024L * 1024L
+        val step = when (chunkIndex) {
+            0 -> 256L * 1024L
+            1 -> 1024L * 1024L
+            else -> 2L * 1024L * 1024L
+        }
         val chunkEnd = minOf(currentPos + step - 1L, endPos - 1L)
         if (chunkEnd < currentPos) return false
         val sep = if (baseUrl.contains("?")) "&" else "?"
@@ -1116,7 +1120,12 @@ fun NothingPlayerScreen(
             .build()
         val isLite = AppSettings.liteModeEnabled.value
         val fastLoadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(if (isLite) 5_000 else 12_000, if (isLite) 20_000 else 50_000, 50, 150)
+            .setBufferDurationsMs(
+                if (isLite) 8_000 else 15_000,
+                if (isLite) 25_000 else 50_000,
+                1_000,
+                2_000
+            )
             .setBackBuffer(if (isLite) 6_000 else 14_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
@@ -1171,8 +1180,9 @@ fun NothingPlayerScreen(
         MainActivity.isPlayerFullscreenNow = isFullscreen
         if (usingWeb) webController.protectRotation()
         val shouldResumeExo = usingExo && exoPlayer.playWhenReady
+        val ytPresetNow = com.nothingtube.app.data.UiStyleManager.uiPreset.value == "youtube"
         if (isFullscreen) {
-            if (hudCfg.defaultZoomFill) isZoomFill = true
+            isZoomFill = if (ytPresetNow) false else hudCfg.defaultZoomFill
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             activity?.window?.let { win ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -1192,9 +1202,16 @@ fun NothingPlayerScreen(
             delay(280L)
             webController.protectRotation()
         }
-        if (shouldResumeExo) {
-            delay(250L)
-            if (!exoPlayer.isPlaying) exoPlayer.play()
+        if (usingExo) {
+            delay(180L)
+            playerViewRef?.let { pv ->
+                if (pv.player !== exoPlayer) pv.player = exoPlayer
+                pv.requestLayout()
+            }
+            if (shouldResumeExo) {
+                if (exoPlayer.playbackState == Player.STATE_IDLE) exoPlayer.prepare()
+                if (!exoPlayer.isPlaying) exoPlayer.play()
+            }
         }
     }
 
@@ -1341,7 +1358,7 @@ fun NothingPlayerScreen(
 
     LaunchedEffect(initialVideo.url, directLoading, directDetails, useWebFallback, playFromLocal) {
         if (!playFromLocal && directLoading && directDetails == null && !useWebFallback && !videoId.isNullOrBlank()) {
-            delay(3_200L)
+            delay(4_800L)
             if (directDetails == null && !useWebFallback) {
                 NetworkClient.log("Быстрый старт: запуск WebView без ожидания")
                 useWebFallback = true
@@ -1538,12 +1555,13 @@ fun NothingPlayerScreen(
         if (!isAutoQualityMode || !usingExo || useMasterHls || playFromLocal) return@LaunchedEffect
         val pool = directDetails?.qualities?.filter { it.height >= 144 && !it.isHls }.orEmpty()
         if (pool.size <= 1) return@LaunchedEffect
-        delay(5_000L)
+        delay(16_000L)
         while (true) {
             val now = android.os.SystemClock.elapsedRealtime()
             val playing = exoPlayer.isPlaying && !exoBuffering && !seamlessSwitchInProgress && pendingDirectQuality == null
-            val cooldownOk = (now - lastAutoSwitchAtMs) >= 18_000L
-            val stallForced = recentBufferingStalls >= 2 && (now - lastAutoSwitchAtMs) >= 7_000L
+            val bufAheadMs = (exoPlayer.bufferedPosition - exoPlayer.currentPosition).coerceAtLeast(0L)
+            val cooldownOk = (now - lastAutoSwitchAtMs) >= 45_000L
+            val stallForced = recentBufferingStalls >= 3 && (now - lastAutoSwitchAtMs) >= 20_000L
             if ((playing && cooldownOk) || (stallForced && pendingDirectQuality == null)) {
                 val isWifi = AppSettings.isWifiConnected(context)
                 val bps = bandwidthMeter.bitrateEstimate
@@ -1557,16 +1575,18 @@ fun NothingPlayerScreen(
                 )
                 if (target != null && cur != null && target.height != cur.height) {
                     val steppingUp = target.height > cur.height
-                    if (!steppingUp || recentBufferingStalls == 0) {
+                    val allowUp = steppingUp && recentBufferingStalls == 0 && bufAheadMs >= 10_000L && playing
+                    val allowDown = !steppingUp && (stallForced || bufAheadMs < 2_500L)
+                    if (allowUp || allowDown) {
                         lastAutoSwitchAtMs = now
                         recentBufferingStalls = 0
                         pendingDirectQuality = target
                     }
-                } else if (recentBufferingStalls > 0 && playing) {
+                } else if (recentBufferingStalls > 0 && playing && bufAheadMs >= 5_000L) {
                     recentBufferingStalls = 0
                 }
             }
-            delay(6_000L)
+            delay(10_000L)
         }
     }
     LaunchedEffect(useMasterHls, hlsTargetHeight) {
@@ -2755,7 +2775,7 @@ fun NothingPlayerScreen(
     val uiPresetNow by com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState()
     val isYtUiMode = uiPresetNow == "youtube"
     val compactMini = isMinimized && !inPip
-    val isDockedMini = compactMini && (isYtUiMode || appCfg.miniPlayerStyle == "docked")
+    val isDockedMini = compactMini && !isYtUiMode && appCfg.miniPlayerStyle == "docked"
     var miniSettled by remember { mutableStateOf(false) }
     LaunchedEffect(compactMini) {
         if (compactMini) {
@@ -2921,9 +2941,12 @@ fun NothingPlayerScreen(
                         onExpand()
                     }
                 compactMini -> Modifier
-                    .align(floatMiniAlign)
-                    .then(if (isMiniTop) Modifier.statusBarsPadding().padding(top = 66.dp) else Modifier.navigationBarsPadding().padding(bottom = 86.dp))
-                    .padding(start = if (isMiniLeft) 12.dp else 0.dp, end = if (isMiniLeft) 0.dp else 12.dp)
+                    .align(if (isYtUiMode) Alignment.BottomEnd else floatMiniAlign)
+                    .then(
+                        if (!isYtUiMode && isMiniTop) Modifier.statusBarsPadding().padding(top = 66.dp)
+                        else Modifier.navigationBarsPadding().padding(bottom = if (isYtUiMode) 60.dp else 86.dp)
+                    )
+                    .padding(start = if (!isYtUiMode && isMiniLeft) 12.dp else 0.dp, end = if (isYtUiMode || !isMiniLeft) 12.dp else 0.dp)
                     .offset { IntOffset(kotlin.math.round(miniOffsetX).toInt(), kotlin.math.round(miniOffsetY).toInt()) }
                     .pointerInput(maxMiniW) {
                         awaitEachGesture {
@@ -2953,9 +2976,13 @@ fun NothingPlayerScreen(
                         scaleX = miniEnterScale
                         scaleY = miniEnterScale
                     }
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(if (isYtUiMode) 12.dp else 18.dp))
                     .background(Color.Black)
-                    .border(1.2.dp, Brush.verticalGradient(listOf(NothingColors.Red.copy(alpha = 0.72f), Color(0x40FFFFFF))), RoundedCornerShape(18.dp))
+                    .border(
+                        if (isYtUiMode) 0.7.dp else 1.2.dp,
+                        if (isYtUiMode) Brush.verticalGradient(listOf(Color(0x33FFFFFF), Color(0x18FFFFFF))) else Brush.verticalGradient(listOf(NothingColors.Red.copy(alpha = 0.72f), Color(0x40FFFFFF))),
+                        RoundedCornerShape(if (isYtUiMode) 12.dp else 18.dp)
+                    )
                 else -> Modifier
                     .fillMaxSize()
                     .graphicsLayer {
@@ -3016,7 +3043,7 @@ fun NothingPlayerScreen(
                     1f
                 }
 
-                if (!initialVideo.thumbnailUrl.isNullOrBlank()) {
+                if (!isVideoReady && !initialVideo.thumbnailUrl.isNullOrBlank()) {
                     AsyncImage(
                         model = initialVideo.thumbnailUrl,
                         contentDescription = null,
@@ -3059,6 +3086,7 @@ fun NothingPlayerScreen(
                             }
                             if (view.resizeMode != targetResize) {
                                 view.resizeMode = targetResize
+                                view.requestLayout()
                             }
                             view.subtitleView?.let { sv ->
                                 sv.visibility = if (inPip || compactMini) android.view.View.GONE else android.view.View.VISIBLE
@@ -3802,7 +3830,92 @@ fun NothingPlayerScreen(
                             }
                     )
                 }
-                if (compactMini && !isDockedMini) {
+                if (compactMini && !isDockedMini && isYtUiMode) {
+                    val ytMiniFrac = if (durSec > 1f) (curSec / durSec).coerceIn(0f, 1f) else 0f
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) {
+                                if (miniControlsVisible) {
+                                    NothingHaptics.tick()
+                                    onExpand()
+                                } else {
+                                    miniControlsVisible = true
+                                    miniTouchNonce++
+                                }
+                            }
+                    ) {
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = miniControlsVisible || !currentlyPlaying,
+                            enter = fadeIn(tween(130)),
+                            exit = fadeOut(tween(180)),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            Box(modifier = Modifier.fillMaxSize().background(Color(0x52000000))) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(6.dp)
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            miniTouchNonce++
+                                            NothingHaptics.tap()
+                                            if (usingExo) {
+                                                if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                            } else {
+                                                webController.togglePlayPause()
+                                            }
+                                        }
+                                ) {
+                                    Icon(
+                                        imageVector = if (currentlyPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                        contentDescription = if (currentlyPlaying) "Пауза" else "Пуск",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(6.dp)
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            NothingHaptics.tick()
+                                            onClose()
+                                        }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Закрыть",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .fillMaxWidth()
+                                .height(2.5.dp)
+                                .background(Color(0x40FFFFFF))
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(ytMiniFrac)
+                                    .height(2.5.dp)
+                                    .background(Color(0xFFFF0033))
+                            )
+                        }
+                    }
+                } else if (compactMini && !isDockedMini) {
                     CompactMiniPlayerOverlay(
                         title = resolvedTitle,
                         curSec = curSec,

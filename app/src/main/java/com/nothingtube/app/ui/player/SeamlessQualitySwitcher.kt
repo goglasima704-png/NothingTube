@@ -39,7 +39,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 
 internal object SeamlessQualityCache {
-    private fun maxUrlBytes(): Long = if (AppSettings.liteModeEnabled.value) 8L * 1024L * 1024L else 18L * 1024L * 1024L
+    private fun maxUrlBytes(): Long = if (AppSettings.liteModeEnabled.value) 12L * 1024L * 1024L else 28L * 1024L * 1024L
 
     internal class UrlByteEntry {
         @Volatile var totalLength: Long = -1L
@@ -285,10 +285,10 @@ internal suspend fun preloadQualityForSeamlessSwap(
     quality: VideoQualityOption,
     getCurrentPosMs: () -> Long,
     createUpstream: (String) -> DataSource,
-    timeoutMs: Long = 6_000L
+    timeoutMs: Long = 8_000L
 ): Boolean = withContext(Dispatchers.Main) {
     val loadControl = DefaultLoadControl.Builder()
-        .setBufferDurationsMs(4_500, 10_000, 1_500, 2_000)
+        .setBufferDurationsMs(7_000, 15_000, 2_000, 2_500)
         .setPrioritizeTimeOverSizeThresholds(true)
         .build()
     val staging = ExoPlayer.Builder(context.applicationContext)
@@ -297,7 +297,7 @@ internal suspend fun preloadQualityForSeamlessSwap(
         .apply {
             volume = 0f
             playWhenReady = false
-            setSeekParameters(SeekParameters.CLOSEST_SYNC)
+            setSeekParameters(SeekParameters.PREVIOUS_SYNC)
         }
     try {
         val ready = withTimeoutOrNull(timeoutMs) {
@@ -342,11 +342,11 @@ internal suspend fun preloadQualityForSeamlessSwap(
             }
         } ?: false
         if (ready) {
-            val extraDeadline = System.currentTimeMillis() + 1_300L
+            val extraDeadline = System.currentTimeMillis() + 3_500L
             while (System.currentTimeMillis() < extraDeadline) {
                 val livePos = getCurrentPosMs().coerceAtLeast(0L)
-                if (staging.bufferedPosition >= livePos + 2_600L) break
-                delay(80L)
+                if (staging.bufferedPosition >= livePos + 5_200L) break
+                delay(90L)
             }
         }
         ready
@@ -369,24 +369,26 @@ internal fun pickAutoTargetQuality(
     val vids = qualities.filter { it.height >= 144 && !it.isHls }.sortedByDescending { it.height }
         .ifEmpty { qualities.filter { it.height >= 144 }.sortedByDescending { it.height } }
     if (vids.size <= 1) return vids.firstOrNull()
-    if (recentStalls >= 2 && currentQuality != null) {
+    if (recentStalls >= 3 && currentQuality != null) {
         val curIdx = vids.indexOfFirst { it.height == currentQuality.height }
         if (curIdx >= 0 && curIdx + 1 < vids.size) return vids[curIdx + 1]
         return vids.last()
     }
-    val maxH = if (bitrateBps <= 0L) {
-        if (isWifi) 1080 else 720
-    } else {
-        when {
-            isWifi && bitrateBps >= 20_000_000L -> 2160
-            isWifi && bitrateBps >= 11_000_000L -> 1440
-            bitrateBps >= 5_000_000L -> 1080
-            bitrateBps >= 2_400_000L -> 720
-            bitrateBps >= 1_100_000L -> 480
-            bitrateBps >= 550_000L -> 360
-            else -> 240
-        }
+    if (bitrateBps <= 0L) return currentQuality ?: vids.firstOrNull { it.height <= if (isWifi) 1080 else 720 } ?: vids.last()
+    val maxH = when {
+        isWifi && bitrateBps >= 26_000_000L -> 2160
+        isWifi && bitrateBps >= 14_000_000L -> 1440
+        bitrateBps >= 7_000_000L -> 1080
+        bitrateBps >= 3_200_000L -> 720
+        bitrateBps >= 1_500_000L -> 480
+        bitrateBps >= 700_000L -> 360
+        else -> 240
     }
     val cappedMaxH = if (isWifi) maxH else minOf(maxH, 1080)
-    return vids.firstOrNull { it.height <= cappedMaxH } ?: vids.last()
+    val candidate = vids.firstOrNull { it.height <= cappedMaxH } ?: vids.last()
+    if (currentQuality != null && candidate.height < currentQuality.height && recentStalls < 2) {
+        // Не дёргаем качество вниз без реальных подвисаний при небольшом проседании оценки
+        return currentQuality
+    }
+    return candidate
 }
