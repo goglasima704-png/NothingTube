@@ -92,6 +92,7 @@ fun NothingWatchedVideoCard(
     val uiPreset by com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState()
     val customFeedStyle by com.nothingtube.app.data.UiStyleManager.customFeedStyle.collectAsState()
     val isYtEdgeCard = !compactCards && com.nothingtube.app.data.UiStyleManager.effectiveFeedStyle(uiPreset, customFeedStyle) == "youtube"
+    val cardProgressAccent = if (isYtEdgeCard) Color(0xFFFF0033) else NothingColors.Red
     val antiClickbaitEnabled by AppSettings.antiClickbaitEnabled.collectAsState()
     val turboScroll by com.nothingtube.app.data.DevModeManager.turboScrollEnabled.collectAsState()
     val liteMode by AppSettings.liteModeEnabled.collectAsState()
@@ -294,8 +295,8 @@ fun NothingWatchedVideoCard(
                                 modifier = Modifier
                                     .fillMaxHeight()
                                     .fillMaxWidth(clampedProgress)
-                                    .clip(CircleShape)
-                                    .background(NothingColors.Red)
+                                    .clip(if (isYtEdgeCard) RoundedCornerShape(0.dp) else CircleShape)
+                                    .background(cardProgressAccent)
                             )
                         }
                     }
@@ -423,10 +424,10 @@ fun NothingWatchedVideoCard(
                                 .align(Alignment.BottomEnd)
                                 .padding(end = 9.dp, bottom = if (hasProgress) 11.dp else 9.dp)
                                 .clip(DurationBadgeShape)
-                                .background(if (isLive) NothingColors.Red else Color(0xC808080C))
+                                .background(if (isLive) cardProgressAccent else Color(0xCC0A0A0A))
                                 .border(
                                     0.75.dp,
-                                    if (isLive) NothingColors.Red else Color(0x30FFFFFF),
+                                    if (isLive) cardProgressAccent else if (isYtEdgeCard) Color.Transparent else Color(0x30FFFFFF),
                                     DurationBadgeShape
                                 )
                                 .padding(horizontal = 7.dp, vertical = 3.dp)

@@ -115,7 +115,10 @@ fun CustomMainNavBar(
     modifier: Modifier = Modifier,
     chatsBadgeCount: Int = 0
 ) {
-    val items = remember(tabOrder, hiddenTabs) { buildOrderedNavItems(tabOrder, hiddenTabs) }
+    val items = remember(tabOrder, hiddenTabs, style) {
+        val base = buildOrderedNavItems(tabOrder, hiddenTabs)
+        if (style == "youtube") base.filter { it.first != "system" } else base
+    }
     val isLight = NothingColors.isLightTheme
     val accentColor = rememberLiquidGlassAccentColor()
     when (style) {

@@ -695,8 +695,10 @@ private fun NothingTubeApp() {
     val categories = remember { listOf("РЕКОМЕНДАЦИИ", "ТЕХНО", "МУЗЫКА", "ИГРЫ", "ДИЗАЙН") }
 
     var selectedTab by remember { mutableStateOf(AppSessionCache.selectedTab) }
+    var lastNonSystemTab by remember { mutableStateOf(if (AppSessionCache.selectedTab == "system") "feed" else AppSessionCache.selectedTab) }
     var selectedCategory by remember { mutableStateOf(AppSessionCache.selectedCategory) }
     LaunchedEffect(selectedTab, selectedCategory) {
+        if (selectedTab != "system") lastNonSystemTab = selectedTab
         AppSessionCache.saveNavState(context, selectedTab, selectedCategory)
         com.nothingtube.app.data.CrashBugTracker.breadcrumb("Вкладка: $selectedTab / $selectedCategory")
     }
@@ -897,7 +899,7 @@ private fun NothingTubeApp() {
     }
 
     BackHandler(enabled = !isSearchOpen && selectedTab != "feed" && (activeVideo == null || isPlayerMinimized) && activeChannelName == null && activeShortsItems.isEmpty() && !showLoginScreen) {
-        selectedTab = "feed"
+        selectedTab = if (selectedTab == "system") lastNonSystemTab else "feed"
     }
 
     BackHandler(enabled = !isSearchOpen && selectedTab == "feed" && (activeVideo == null || isPlayerMinimized) && activeChannelName == null && activeShortsItems.isEmpty() && !showLoginScreen && !showNotificationsScreen && !showGestureZonesDialog && !showSponsorBlockDialog && !showUiCustomizerDialog && !showDpiDialog && !showBackupDialog && !showPlayerOverlayDialog) {
@@ -2075,40 +2077,71 @@ private fun NothingTubeApp() {
                                 }
                             }
                     ) {
-                        Box {
+                        if (isYoutubePreset) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                DotMatrixPlayEmblem(modifier = Modifier.size(23.dp))
-                                Spacer(modifier = Modifier.width(9.dp))
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .width(29.dp)
+                                        .height(21.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(0xFFFF0033))
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayArrow,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(7.dp))
                                 Text(
-                                    text = "NothingTube",
-                            color = NothingColors.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 17.sp,
-                            letterSpacing = (-0.3).sp,
-                            maxLines = 1,
-                            softWrap = false,
+                                    text = "YouTube",
+                                    color = NothingColors.White,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 19.sp,
+                                    letterSpacing = (-0.8).sp,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            if (showNewYearNow) {
-                                com.nothingtube.app.ui.components.SantaHatBadge(
-                                    modifier = Modifier
-                                        .align(Alignment.TopStart)
-                                        .padding(start = 31.dp)
-                                        .graphicsLayer {
-                                            translationX = 1.dp.toPx()
-                                            translationY = (-2.5f).dp.toPx()
-                                        }
-                                )
+                        } else {
+                            Box {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    DotMatrixPlayEmblem(modifier = Modifier.size(23.dp))
+                                    Spacer(modifier = Modifier.width(9.dp))
+                                    Text(
+                                        text = "NothingTube",
+                                        color = NothingColors.White,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 17.sp,
+                                        letterSpacing = (-0.3).sp,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (showNewYearNow) {
+                                    com.nothingtube.app.ui.components.SantaHatBadge(
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .padding(start = 31.dp)
+                                            .graphicsLayer {
+                                                translationX = 1.dp.toPx()
+                                                translationY = (-2.5f).dp.toPx()
+                                            }
+                                    )
+                                }
                             }
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(if (feedLoading) Color(0xFFFFB300) else NothingColors.Red)
+                            )
                         }
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Box(
-                            modifier = Modifier
-                                .size(5.dp)
-                                .clip(CircleShape)
-                                .background(if (feedLoading) Color(0xFFFFB300) else NothingColors.Red)
-                        )
                     }
                     val hdrBtnFill = if (isYoutubePreset) Color.Transparent else if (NothingColors.isLightTheme) Color(0xFFF2F2F7) else Color(0xCC16161E)
                     val hdrBtnRim = if (isYoutubePreset) {
@@ -2200,8 +2233,26 @@ private fun NothingTubeApp() {
                                 imageVector = Icons.Rounded.Search,
                                 contentDescription = "Поиск",
                                 tint = NothingColors.White,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(if (isYoutubePreset) 22.dp else 18.dp)
                             )
+                        }
+                        if (isYoutubePreset) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .bounceClickable(scaleDown = 0.90f) {
+                                        selectedTab = "system"
+                                    }
+                            ) {
+                                Icon(
+                                    imageVector = androidx.compose.material.icons.rounded.Settings,
+                                    contentDescription = "Настройки",
+                                    tint = NothingColors.White,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
                         }
                         if (!isLoggedIn) {
                             NothingPillTag(
@@ -3166,6 +3217,7 @@ private fun NothingTubeApp() {
                         SettingsScreen(
                             appVersion = appVersion,
                             isLoggedIn = isLoggedIn,
+                            onBack = { selectedTab = lastNonSystemTab },
                             onOpenLogin = { showLoginScreen = true },
                             onLogout = {
                                 YouTubeAuthManager.logout()
@@ -4005,7 +4057,7 @@ private fun NothingTubeApp() {
                 modifier = Modifier.align(Alignment.BottomCenter).zIndex(36f)
             )
         }
-        if (!isSearchOpen && navBarPosition == "bottom") {
+        if (!isSearchOpen && navBarPosition == "bottom" && !(isYoutubePreset && selectedTab == "system")) {
             val isEdgeBar = effectiveNavStyle == "dock" || effectiveNavStyle == "youtube"
             if (!isEdgeBar && selectedTab != "shorts") {
                 val scrimBase = if (NothingColors.isLightTheme) Color(0xFFF4F5F8) else Color(0xFF000000)
