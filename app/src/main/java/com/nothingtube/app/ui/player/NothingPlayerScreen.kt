@@ -1047,7 +1047,7 @@ fun NothingPlayerScreen(
     val webController = remember(initialVideo.url) { NothingEngineController() }
     var webState by remember(initialVideo.url) { mutableStateOf(WebPlayerState()) }
     var webHadReady by remember(initialVideo.url) { mutableStateOf(false) }
-    var captionsEnabled by remember(initialVideo.url) { mutableStateOf(false) }
+    var captionsEnabled by remember(initialVideo.url) { mutableStateOf(AppSettings.captionsDefaultEnabled.value) }
     var playbackRate by remember(initialVideo.url) { mutableStateOf(1f) }
     var selectedWebQuality by remember(initialVideo.url) { mutableStateOf("auto") }
     var controlsVisible by remember(initialVideo.url) { mutableStateOf(false) }
@@ -1061,7 +1061,7 @@ fun NothingPlayerScreen(
     var showQueueSheet by remember(initialVideo.url) { mutableStateOf(false) }
     var showTranscriptSearchSheet by remember(initialVideo.url) { mutableStateOf(false) }
     var showPeaksSheet by remember(initialVideo.url) { mutableStateOf(false) }
-    var showStatsForNerds by remember(initialVideo.url) { mutableStateOf(false) }
+    var showStatsForNerds by remember(initialVideo.url) { mutableStateOf(AppSettings.statsForNerdsDefault.value) }
     var showCodecTestDialog by remember { mutableStateOf(false) }
     var statsSnapshot by remember(initialVideo.url) { mutableStateOf<com.nothingtube.app.data.StatsForNerdsSnapshot?>(null) }
     var isDigestMode by remember(initialVideo.url) { mutableStateOf(false) }
@@ -1182,9 +1182,8 @@ fun NothingPlayerScreen(
         MainActivity.isPlayerFullscreenNow = isFullscreen
         if (usingWeb) webController.protectRotation()
         val shouldResumeExo = usingExo && exoPlayer.playWhenReady
-        val ytPresetNow = com.nothingtube.app.data.UiStyleManager.uiPreset.value == "youtube"
         if (isFullscreen) {
-            isZoomFill = if (ytPresetNow) false else hudCfg.defaultZoomFill
+            isZoomFill = hudCfg.defaultZoomFill
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             activity?.window?.let { win ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -1418,9 +1417,13 @@ fun NothingPlayerScreen(
 
     val isBufferingNow = if (usingExo) (exoBuffering && !seamlessSwitchInProgress) else webState.isBuffering
     val currentlyPlaying = if (usingExo) ((exoIsPlaying && !exoBuffering) || (seamlessSwitchInProgress && exoPlayer.playWhenReady)) else (webState.isPlaying && !webState.isBuffering)
-    LaunchedEffect(controlsVisible, currentlyPlaying, hudTouchNonce, showSettingsSheet) {
+    val a11yControlsOn by AppSettings.a11yControlsEnabled.collectAsState()
+    val a11yHideSec by AppSettings.a11yHideDelaySec.collectAsState()
+    LaunchedEffect(controlsVisible, currentlyPlaying, hudTouchNonce, showSettingsSheet, a11yControlsOn, a11yHideSec) {
         if (controlsVisible && currentlyPlaying && !showSettingsSheet) {
-            delay(3800L)
+            if (a11yControlsOn && a11yHideSec <= 0) return@LaunchedEffect
+            val hideMs = if (a11yControlsOn) (a11yHideSec.coerceAtLeast(3) * 1000L) else 3800L
+            delay(hideMs)
             controlsVisible = false
         }
     }
@@ -1483,6 +1486,10 @@ fun NothingPlayerScreen(
         try {
             val loaded = YouTubeRepository.loadStreamDetails(initialVideo.url, forceRefresh = force)
             directDetails = loaded
+            if (AppSettings.captionsDefaultEnabled.value && selectedDirectSubtitle == null && loaded.subtitles.isNotEmpty()) {
+                selectedDirectSubtitle = loaded.subtitles.firstOrNull { it.languageTag.startsWith("ru", true) }
+                    ?: loaded.subtitles.first()
+            }
             val vidsAll = loaded.qualities.filter { it.height >= 144 }
             val vids = if (forceSkipHls) vidsAll.filter { !it.isHls } else vidsAll
             val prefH = AppSettings.getPreferredQualityHeight(context)
@@ -1924,10 +1931,11 @@ fun NothingPlayerScreen(
                 com.nothingtube.app.data.WatchPartyManager.popNextFromRoomQueue()
             } else null
             val nextFromQ = nextFromWp ?: com.nothingtube.app.data.PlaybackQueueManager.popNext()
-            if (nextFromQ != null) {
+            val autoNext = nextFromQ ?: if (AppSettings.autoplayNextEnabled.value) nextCandidate else null
+            if (autoNext != null) {
                 if (nextFromWp != null) com.nothingtube.app.data.WatchPartyManager.pushVideoChange(nextFromWp)
                 val endedSec = (exoPlayer.currentPosition.coerceAtLeast(0L) / 1000f)
-                onSelectVideo(nextFromQ, endedSec)
+                onSelectVideo(autoNext, endedSec)
             }
         }
     }

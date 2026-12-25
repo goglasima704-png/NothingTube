@@ -18,9 +18,11 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,14 +40,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ClosedCaption
@@ -68,6 +74,8 @@ import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Icon
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -83,18 +91,26 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
 import com.nothingtube.app.data.AppSettings
 import com.nothingtube.app.data.AppUpdater
 import com.nothingtube.app.data.AutoDownloadChannelsManager
@@ -104,10 +120,12 @@ import com.nothingtube.app.data.DisplayRefreshManager
 import com.nothingtube.app.data.NetworkClient
 import com.nothingtube.app.data.NothingDpiProxy
 import com.nothingtube.app.data.NothingHaptics
+import com.nothingtube.app.data.SavedGoogleAccount
 import com.nothingtube.app.data.SponsorBlockApi
 import com.nothingtube.app.data.UiStyleManager
 import com.nothingtube.app.data.UsageStatsManager
 import com.nothingtube.app.data.WatchHistoryManager
+import com.nothingtube.app.data.YouTubeAuthManager
 import com.nothingtube.app.data.YouTubeRepository
 import com.nothingtube.app.ui.components.CrashTrackerDialog
 import com.nothingtube.app.ui.components.FullColorPalettePicker
@@ -151,6 +169,10 @@ fun SettingsScreen(
     onBack: (() -> Unit)? = null,
     onOpenLogin: () -> Unit,
     onLogout: () -> Unit,
+    onAddAccount: () -> Unit = onOpenLogin,
+    onSwitchAccount: (String?) -> Unit = {},
+    onRemoveAccount: (String) -> Unit = {},
+    onRegionChanged: () -> Unit = {},
     onOpenUiCustomizer: () -> Unit,
     onOpenSponsorBlock: () -> Unit,
     onOpenDpiDialog: () -> Unit,
@@ -171,6 +193,8 @@ fun SettingsScreen(
     val switchAccent = remember(liveAccent, isYtMode) {
         if (isYtMode) Color(0xFF3EA6FF) else liveAccent
     }
+    val savedAccounts by YouTubeAuthManager.accounts.collectAsState()
+    val activeAccount by YouTubeAuthManager.activeAccount.collectAsState()
 
     var page by remember { mutableStateOf("main") }
     var searchQuery by remember { mutableStateOf("") }
@@ -178,24 +202,22 @@ fun SettingsScreen(
     var previewMode by remember { mutableStateOf("feed") }
     var previewExpanded by remember { mutableStateOf(true) }
     var statusNote by remember { mutableStateOf<String?>(null) }
-    var confirmLogout by remember { mutableStateOf(false) }
+    var showAccountsDialog by remember { mutableStateOf(false) }
     var showAntiSpoilerDialog by remember { mutableStateOf(false) }
     var showCodecTestDialog by remember { mutableStateOf(false) }
     var showCrashTracker by remember { mutableStateOf(false) }
     var cacheMb by remember { mutableStateOf(NothingImageLoader.getDiskCacheSizeBytes(context) / (1024.0 * 1024.0)) }
 
-    BackHandler(enabled = page != "main" || searchQuery.isNotEmpty() || searchActive) {
+    // Диалоги выбора в стиле официального YouTube
+    var activeRadioDialog by remember { mutableStateOf<String?>(null) }
+
+    BackHandler(enabled = activeRadioDialog != null || showAccountsDialog || page != "main" || searchQuery.isNotEmpty() || searchActive) {
         NothingHaptics.tick()
         when {
-            page == "appearance" -> {
-                page = "mod"
-                statusNote = null
-            }
-            page != "main" -> {
-                page = "main"
-                confirmLogout = false
-                statusNote = null
-            }
+            activeRadioDialog != null -> activeRadioDialog = null
+            showAccountsDialog -> showAccountsDialog = false
+            page == "appearance" -> { page = "mod"; statusNote = null }
+            page != "main" -> { page = "main"; statusNote = null }
             searchQuery.isNotEmpty() -> searchQuery = ""
             else -> searchActive = false
         }
@@ -219,14 +241,168 @@ fun SettingsScreen(
         }
     }
 
-    if (showAntiSpoilerDialog) {
-        AntiSpoilerSettingsDialog(onDismiss = { showAntiSpoilerDialog = false })
+    if (showAntiSpoilerDialog) AntiSpoilerSettingsDialog(onDismiss = { showAntiSpoilerDialog = false })
+    if (showCodecTestDialog) DeviceCodecTestDialog(onDismiss = { showCodecTestDialog = false })
+    if (showCrashTracker) CrashTrackerDialog(onDismiss = { showCrashTracker = false })
+
+    if (showAccountsDialog) {
+        YouTubeAccountsModalDialog(
+            accounts = savedAccounts,
+            activeAccountId = activeAccount?.id,
+            isLight = isLight,
+            onSelect = {
+                showAccountsDialog = false
+                onSwitchAccount(it)
+            },
+            onAdd = {
+                showAccountsDialog = false
+                onAddAccount()
+            },
+            onRemove = onRemoveAccount,
+            onDismiss = { showAccountsDialog = false }
+        )
     }
-    if (showCodecTestDialog) {
-        DeviceCodecTestDialog(onDismiss = { showCodecTestDialog = false })
-    }
-    if (showCrashTracker) {
-        CrashTrackerDialog(onDismiss = { showCrashTracker = false })
+
+    // Универсальный YouTube Radio-диалог
+    when (activeRadioDialog) {
+        "theme" -> {
+            val cur by AppSettings.themeMode.collectAsState()
+            YouTubeChoiceDialog(
+                title = "Тема",
+                options = listOf("system" to "Как на устройстве", "light" to "Светлая", "dark" to "Тёмная"),
+                selectedId = cur,
+                isLight = isLight,
+                onSelect = { AppSettings.setThemeMode(it); activeRadioDialog = null },
+                onDismiss = { activeRadioDialog = null }
+            )
+        }
+        "feed_preview" -> {
+            val enabled by AppSettings.feedLivePreviewEnabled.collectAsState()
+            val wifiOnly by AppSettings.feedPreviewWifiOnly.collectAsState()
+            val cur = when {
+                !enabled -> "off"
+                wifiOnly -> "wifi"
+                else -> "always"
+            }
+            YouTubeChoiceDialog(
+                title = "Воспроизведение в фидах",
+                options = listOf("always" to "Всегда включено", "wifi" to "Только по Wi-Fi", "off" to "Откл."),
+                selectedId = cur,
+                isLight = isLight,
+                onSelect = {
+                    when (it) {
+                        "off" -> AppSettings.setFeedLivePreviewEnabled(false)
+                        "wifi" -> { AppSettings.setFeedLivePreviewEnabled(true); AppSettings.setFeedPreviewWifiOnly(true) }
+                        else -> { AppSettings.setFeedLivePreviewEnabled(true); AppSettings.setFeedPreviewWifiOnly(false) }
+                    }
+                    activeRadioDialog = null
+                },
+                onDismiss = { activeRadioDialog = null }
+            )
+        }
+        "region" -> {
+            val cur by AppSettings.contentRegion.collectAsState()
+            YouTubeChoiceDialog(
+                title = "Местоположение",
+                options = listOf("RU" to "Россия", "KZ" to "Казахстан", "US" to "США", "DE" to "Германия", "GB" to "Великобритания", "JP" to "Япония"),
+                selectedId = cur,
+                isLight = isLight,
+                onSelect = {
+                    AppSettings.setContentRegion(it)
+                    onRegionChanged()
+                    activeRadioDialog = null
+                },
+                onDismiss = { activeRadioDialog = null }
+            )
+        }
+        "dtap" -> {
+            val dtapOn by AppSettings.doubleTapSeekEnabled.collectAsState()
+            val dtapSec by AppSettings.doubleTapSeekSec.collectAsState()
+            val cur = if (!dtapOn) "0" else dtapSec.toString()
+            YouTubeChoiceDialog(
+                title = "Перемотка двойным нажатием",
+                options = listOf("0" to "Выкл", "5" to "5 секунд", "10" to "10 секунд", "15" to "15 секунд", "20" to "20 секунд", "30" to "30 секунд"),
+                selectedId = cur,
+                isLight = isLight,
+                onSelect = {
+                    val v = it.toIntOrNull() ?: 10
+                    if (v <= 0) AppSettings.setDoubleTapSeekEnabled(false)
+                    else { AppSettings.setDoubleTapSeekEnabled(true); AppSettings.setDoubleTapSeekSec(v) }
+                    activeRadioDialog = null
+                },
+                onDismiss = { activeRadioDialog = null }
+            )
+        }
+        "sub_size" -> {
+            val cur by AppSettings.subtitleSizeSp.collectAsState()
+            YouTubeChoiceDialog(
+                title = "Размер субтитров",
+                options = listOf("12" to "Очень мелкий", "16" to "Мелкий", "20" to "Средний", "24" to "Крупный", "28" to "Очень крупный"),
+                selectedId = cur.toString(),
+                isLight = isLight,
+                onSelect = { AppSettings.setSubtitleSizeSp(it.toIntOrNull() ?: 16); activeRadioDialog = null },
+                onDismiss = { activeRadioDialog = null }
+            )
+        }
+        "sub_align" -> {
+            val cur by AppSettings.subtitleAlign.collectAsState()
+            YouTubeChoiceDialog(
+                title = "Позиция субтитров",
+                options = listOf("left" to "Слева", "center" to "По центру", "right" to "Справа"),
+                selectedId = cur,
+                isLight = isLight,
+                onSelect = { AppSettings.setSubtitleAlign(it); activeRadioDialog = null },
+                onDismiss = { activeRadioDialog = null }
+            )
+        }
+        "a11y_hide" -> {
+            val cur by AppSettings.a11yHideDelaySec.collectAsState()
+            YouTubeChoiceDialog(
+                title = "Скрывать элементы управления",
+                options = listOf("0" to "Никогда", "3" to "Через 3 секунды", "5" to "Через 5 секунд", "10" to "Через 10 секунд", "30" to "Через 30 секунд"),
+                selectedId = cur.toString(),
+                isLight = isLight,
+                onSelect = { AppSettings.setA11yHideDelaySec(it.toIntOrNull() ?: 0); activeRadioDialog = null },
+                onDismiss = { activeRadioDialog = null }
+            )
+        }
+        "break_min" -> {
+            val cur by AppSettings.breakReminderMinutes.collectAsState()
+            YouTubeChoiceDialog(
+                title = "Напоминать делать перерывы",
+                options = listOf("0" to "Отключено", "15" to "Каждые 15 минут", "30" to "Каждые 30 минут", "60" to "Каждый час", "90" to "Каждые 1.5 часа"),
+                selectedId = cur.toString(),
+                isLight = isLight,
+                onSelect = { AppSettings.setBreakReminderMinutes(it.toIntOrNull() ?: 0); activeRadioDialog = null },
+                onDismiss = { activeRadioDialog = null }
+            )
+        }
+        "bedtime_hour" -> {
+            val cur by AppSettings.bedtimeHour.collectAsState()
+            YouTubeChoiceDialog(
+                title = "Время сна",
+                options = listOf("21" to "21:00", "22" to "22:00", "23" to "23:00", "0" to "00:00", "1" to "01:00"),
+                selectedId = cur.toString(),
+                isLight = isLight,
+                onSelect = {
+                    AppSettings.setBedtimeHour(it.toIntOrNull() ?: 23)
+                    AppSettings.setBedtimeReminderEnabled(true)
+                    activeRadioDialog = null
+                },
+                onDismiss = { activeRadioDialog = null }
+            )
+        }
+        "shorts_limit" -> {
+            val cur by AppSettings.shortsDailyLimitMinutes.collectAsState()
+            YouTubeChoiceDialog(
+                title = "Ограничение для Shorts",
+                options = listOf("0" to "Отключено", "15" to "15 минут", "30" to "30 минут", "45" to "45 минут", "60" to "1 час"),
+                selectedId = cur.toString(),
+                isLight = isLight,
+                onSelect = { AppSettings.setShortsDailyLimitMinutes(it.toIntOrNull() ?: 0); activeRadioDialog = null },
+                onDismiss = { activeRadioDialog = null }
+            )
+        }
     }
 
     AnimatedContent(
@@ -246,16 +422,17 @@ fun SettingsScreen(
                 }
             }
         },
-        label = "unifiedSettingsNav",
+        label = "officialSettingsNav",
         modifier = Modifier.fillMaxSize()
     ) { currentPage ->
         when (currentPage) {
-            "main" -> UnifiedYouTubeSettingsMainPage(
+            "main" -> MainSettingsPage(
                 appVersion = appVersion,
                 isYtMode = isYtMode,
                 uiPreset = uiPreset,
                 isLoggedIn = isLoggedIn,
-                confirmLogout = confirmLogout,
+                activeAccount = activeAccount,
+                savedAccountsCount = savedAccounts.size,
                 searchActive = searchActive,
                 searchQuery = searchQuery,
                 onToggleSearch = {
@@ -270,6 +447,7 @@ fun SettingsScreen(
                 isLight = isLight,
                 onBack = onBack,
                 onOpenPage = { page = it; statusNote = null },
+                onOpenAccounts = { showAccountsDialog = true },
                 onOpenDpi = onOpenDpiDialog,
                 onOpenSponsorBlock = onOpenSponsorBlock,
                 onOpenAntiSpoiler = { showAntiSpoilerDialog = true },
@@ -278,16 +456,6 @@ fun SettingsScreen(
                 onOpenBackup = onOpenBackupDialog,
                 onOpenCodecs = { showCodecTestDialog = true },
                 onOpenBugs = { showCrashTracker = true },
-                onAccountClick = {
-                    if (!isLoggedIn) {
-                        onOpenLogin()
-                    } else if (!confirmLogout) {
-                        confirmLogout = true
-                    } else {
-                        confirmLogout = false
-                        onLogout()
-                    }
-                },
                 onUpdateClick = {
                     val st = AppUpdater.state.value
                     if (st.availableRelease != null) AppUpdater.openUpdateDialog()
@@ -304,7 +472,6 @@ fun SettingsScreen(
                 val spoilerOn by ContentFilterManager.enabled.collectAsState()
                 val spoilerWords by ContentFilterManager.blockedWords.collectAsState()
                 val spoilerChannels by ContentFilterManager.blockedChannels.collectAsState()
-                val livePreviewOn by AppSettings.feedLivePreviewEnabled.collectAsState()
                 val antiClickbait by AppSettings.antiClickbaitEnabled.collectAsState()
                 val autoDlFavOn by AppSettings.autoDownloadFavChannels.collectAsState()
                 val autoDlFavList by AutoDownloadChannelsManager.channels.collectAsState()
@@ -323,9 +490,9 @@ fun SettingsScreen(
                                 )
                                 Text(
                                     text = when (uiPreset) {
-                                        "youtube" -> "Официальный вид YouTube: чистая лента, плеер, профиль, меню и плоские настройки."
-                                        "nothing" -> "Фирменный стиль NothingTube со стеклом, обоями, Ambilight и эффектами."
-                                        else -> "Отдельная вкладка «Свой» — заготовка под твои будущие параметры."
+                                        "youtube" -> "Официальный вид YouTube: лента, плеер, профиль, меню и настройки."
+                                        "nothing" -> "Фирменный стиль NothingTube со стеклом, обоями, Ambilight и цветами."
+                                        else -> "Отдельная вкладка «Свой» — заготовка под будущие настройки."
                                     },
                                     color = secondaryFg,
                                     fontSize = 12.sp,
@@ -333,102 +500,32 @@ fun SettingsScreen(
                                 )
                             }
                             AdaptiveDivider(isYtMode, isLight, indented = false)
-                            AdaptiveNavRow(
-                                icon = Icons.Rounded.Palette,
-                                tint = Color(0xFF5E5CE6),
-                                title = "Оформление и стиль",
-                                subtitle = "Цвет акцента, обои, карточки, Ambilight и снег",
-                                value = UiStyleManager.presetLabel(uiPreset),
-                                swatchColor = liveAccent,
-                                isYtMode = isYtMode,
-                                primaryFg = primaryFg,
-                                secondaryFg = secondaryFg,
-                                isLight = isLight,
-                                onClick = { page = "appearance" }
-                            )
+                            AdaptiveNavRow(Icons.Rounded.Palette, Color(0xFF5E5CE6), "Оформление и стиль", "Цвет акцента, цвет текста, обои, снег", UiStyleManager.presetLabel(uiPreset), swatchColor = liveAccent, isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { page = "appearance" }
                             AdaptiveDivider(isYtMode, isLight)
-                            AdaptiveNavRow(
-                                icon = Icons.Rounded.Tune,
-                                tint = Color(0xFF0A84FF),
-                                title = "Панели и вкладки",
-                                subtitle = "Порядок вкладок, позиция панели и скрытие",
-                                isYtMode = isYtMode,
-                                primaryFg = primaryFg,
-                                secondaryFg = secondaryFg,
-                                isLight = isLight,
-                                onClick = onOpenUiCustomizer
-                            )
+                            AdaptiveNavRow(Icons.Rounded.Tune, Color(0xFF0A84FF), "Панели и вкладки", "Порядок вкладок и позиция панели", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight, onClick = onOpenUiCustomizer)
                             AdaptiveDivider(isYtMode, isLight)
-                            AdaptiveNavRow(
-                                icon = Icons.Rounded.VideoLibrary,
-                                tint = Color(0xFFBF5AF2),
-                                title = "Кнопки плеера и жесты",
-                                subtitle = "Двойной тап, удержание, щипок и HUD",
-                                isYtMode = isYtMode,
-                                primaryFg = primaryFg,
-                                secondaryFg = secondaryFg,
-                                isLight = isLight,
-                                onClick = onOpenPlayerOverlayCustomizer
-                            )
+                            AdaptiveNavRow(Icons.Rounded.VideoLibrary, Color(0xFFBF5AF2), "Кнопки плеера и жесты", "Жесты яркости, удержание, щипок, HUD", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight, onClick = onOpenPlayerOverlayCustomizer)
                         }
                     }
-
                     item {
                         GroupLabel("Обход блокировок и реклама", secondaryFg, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
                             val dpiLabel = if (vpnActive) "Через VPN" else AppSettings.dpiModeLabel(dpiMode)
-                            AdaptiveNavRow(
-                                icon = Icons.Rounded.Public,
-                                tint = Color(0xFF30D158),
-                                title = "Автопилот DPI",
-                                subtitle = "Встроенный ByeDPI для Wi-Fi и 4G/5G + ручной выбор",
-                                value = dpiLabel,
-                                valueTint = if (vpnActive || dpiMode != "off") Color(0xFF30D158) else secondaryFg,
-                                isYtMode = isYtMode,
-                                primaryFg = primaryFg,
-                                secondaryFg = secondaryFg,
-                                isLight = isLight,
-                                onClick = onOpenDpiDialog
-                            )
+                            AdaptiveNavRow(Icons.Rounded.Public, Color(0xFF30D158), "Автопилот DPI", "Встроенный ByeDPI без VPN для Wi-Fi и 4G/5G", dpiLabel, valueTint = if (vpnActive || dpiMode != "off") Color(0xFF30D158) else secondaryFg, isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight, onClick = onOpenDpiDialog)
                             AdaptiveDivider(isYtMode, isLight, indented = false)
                             AdaptiveSwitchRow("Автопропуск рекламы", "Реклама и спонсорские блоки", autoSkip, primaryFg, secondaryFg, switchAccent) { AppSettings.setAutoSkipAds(it) }
                             AdaptiveDivider(isYtMode, isLight, indented = false)
-                            AdaptiveNavRow(
-                                icon = Icons.Rounded.Block,
-                                tint = Color(0xFFFF453A),
-                                title = "Категории SponsorBlock",
-                                subtitle = "Спонсоры, интро, аутро, самореклама",
-                                value = if (sbEnabled) "${sbCats.size} акт." else "Выкл",
-                                isYtMode = isYtMode,
-                                primaryFg = primaryFg,
-                                secondaryFg = secondaryFg,
-                                isLight = isLight,
-                                onClick = onOpenSponsorBlock
-                            )
+                            AdaptiveNavRow(Icons.Rounded.Block, Color(0xFFFF453A), "Категории SponsorBlock", "Спонсоры, интро, аутро, самореклама", if (sbEnabled) "${sbCats.size} акт." else "Выкл", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight, onClick = onOpenSponsorBlock)
                             AdaptiveDivider(isYtMode, isLight)
-                            AdaptiveNavRow(
-                                icon = Icons.Rounded.Block,
-                                tint = Color(0xFFFF9F0A),
-                                title = "Анти-спойлер",
-                                subtitle = "Стоп-слова и чёрный список каналов",
-                                value = if (!spoilerOn) "Выкл" else "${spoilerWords.size} / ${spoilerChannels.size}",
-                                isYtMode = isYtMode,
-                                primaryFg = primaryFg,
-                                secondaryFg = secondaryFg,
-                                isLight = isLight,
-                                onClick = { showAntiSpoilerDialog = true }
-                            )
+                            AdaptiveNavRow(Icons.Rounded.Block, Color(0xFFFF9F0A), "Анти-спойлер", "Стоп-слова и чёрный список каналов", if (!spoilerOn) "Выкл" else "${spoilerWords.size} / ${spoilerChannels.size}", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { showAntiSpoilerDialog = true }
                         }
                     }
-
                     item {
-                        GroupLabel("Умная лента и офлайн", secondaryFg, isYtMode)
+                        GroupLabel("Умные функции и оптимизация", secondaryFg, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
-                            AdaptiveSwitchRow("Живое превью в ленте", "Тихий запуск ролика внутри обложки", livePreviewOn, primaryFg, secondaryFg, switchAccent) { AppSettings.setFeedLivePreviewEnabled(it) }
+                            AdaptiveSwitchRow("Анти-кликбейт (DeArrow)", "Спокойные заголовки и реальные кадры", antiClickbait, primaryFg, secondaryFg, switchAccent) { AppSettings.setAntiClickbaitEnabled(it) }
                             AdaptiveDivider(isYtMode, isLight, indented = false)
-                            AdaptiveSwitchRow("Анти-кликбейт (DeArrow)", "Обычные заголовки и реальные кадры", antiClickbait, primaryFg, secondaryFg, switchAccent) { AppSettings.setAntiClickbaitEnabled(it) }
-                            AdaptiveDivider(isYtMode, isLight, indented = false)
-                            AdaptiveSwitchRow("Автозагрузка любимых каналов", "Новые видео каналов по Wi-Fi", autoDlFavOn, primaryFg, secondaryFg, switchAccent) { AppSettings.setAutoDownloadFavChannels(it) }
+                            AdaptiveSwitchRow("Автозагрузка любимых каналов", "Сохранять новинки каналов по Wi-Fi", autoDlFavOn, primaryFg, secondaryFg, switchAccent) { AppSettings.setAutoDownloadFavChannels(it) }
                             if (autoDlFavList.isNotEmpty()) {
                                 AdaptiveDivider(isYtMode, isLight, indented = false)
                                 AdaptiveActionRow("Выбрано каналов: ${autoDlFavList.size}", autoDlFavList.take(2).joinToString(", ") { it.name }, "Проверить", primaryFg, secondaryFg, isLight) {
@@ -438,13 +535,8 @@ fun SettingsScreen(
                                     }
                                 }
                             }
-                        }
-                    }
-
-                    item {
-                        GroupLabel("Оптимизация и диагностика", secondaryFg, isYtMode)
-                        AdaptiveGroupContainer(isYtMode, isLight) {
-                            AdaptiveSwitchRow("Лёгкий режим (Lite)", "Меньше RAM и анимаций для экономии заряда", liteMode, primaryFg, secondaryFg, switchAccent) { AppSettings.applyPerformancePreset(it) }
+                            AdaptiveDivider(isYtMode, isLight, indented = false)
+                            AdaptiveSwitchRow("Лёгкий режим (Lite)", "Меньше RAM и анимаций", liteMode, primaryFg, secondaryFg, switchAccent) { AppSettings.applyPerformancePreset(it) }
                             AdaptiveDivider(isYtMode, isLight, indented = false)
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(14.dp)) {
                                 Text("Частота кадров экрана", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
@@ -455,29 +547,11 @@ fun SettingsScreen(
                                 }
                             }
                             AdaptiveDivider(isYtMode, isLight, indented = false)
-                            AdaptiveNavRow(
-                                icon = Icons.Rounded.Speed,
-                                tint = Color(0xFF30D158),
-                                title = "Тест кодеков устройства",
-                                subtitle = "Аппаратные декодеры AV1, VP9, H.264, HDR",
-                                isYtMode = isYtMode,
-                                primaryFg = primaryFg,
-                                secondaryFg = secondaryFg,
-                                isLight = isLight,
-                                onClick = { showCodecTestDialog = true }
-                            )
+                            AdaptiveNavRow(Icons.Rounded.Speed, Color(0xFF30D158), "Тест кодеков устройства", "AV1, VP9, H.264, HDR", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { showCodecTestDialog = true }
                             AdaptiveDivider(isYtMode, isLight)
-                            AdaptiveNavRow(
-                                icon = Icons.Rounded.AutoAwesome,
-                                tint = Color(0xFFBF5AF2),
-                                title = "Мастер быстрой настройки",
-                                subtitle = "Выбрать готовый профиль заново",
-                                isYtMode = isYtMode,
-                                primaryFg = primaryFg,
-                                secondaryFg = secondaryFg,
-                                isLight = isLight,
-                                onClick = { AppSettings.setOnboardingCompleted(false) }
-                            )
+                            AdaptiveNavRow(Icons.Rounded.Download, Color(0xFF0A84FF), "Резервная копия JSON", "Экспорт и импорт настроек", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight, onClick = onOpenBackupDialog)
+                            AdaptiveDivider(isYtMode, isLight)
+                            AdaptiveNavRow(Icons.Rounded.AutoAwesome, Color(0xFFBF5AF2), "Мастер быстрой настройки", "Пройти стартовую настройку заново", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { AppSettings.setOnboardingCompleted(false) }
                         }
                     }
                     if (!statusNote.isNullOrBlank()) {
@@ -610,15 +684,7 @@ fun SettingsScreen(
                             val customTextArgb by AppSettings.customTextArgb.collectAsState()
                             GroupLabel("Цвет текста", secondaryFg, isYtMode)
                             AdaptiveGroupContainer(isYtMode, isLight) {
-                                AdaptiveSwitchRow(
-                                    title = "Свой цвет текста",
-                                    subtitle = "Красит заголовки и подписи в интерфейсе NothingTube",
-                                    checked = customTextOn,
-                                    primaryFg = primaryFg,
-                                    secondaryFg = secondaryFg,
-                                    accent = switchAccent,
-                                    onCheckedChange = { AppSettings.setCustomTextColorEnabled(it) }
-                                )
+                                AdaptiveSwitchRow("Свой цвет текста", "Красит заголовки и подписи в NothingTube", customTextOn, primaryFg, secondaryFg, switchAccent) { AppSettings.setCustomTextColorEnabled(it) }
                                 AnimatedVisibility(visible = customTextOn, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                                     Column {
                                         AdaptiveDivider(isYtMode, isLight, indented = false)
@@ -728,68 +794,192 @@ fun SettingsScreen(
                 }
             }
 
+            // ОБЩИЕ (1-в-1 YouTube)
             "general" -> {
                 val themeMode by AppSettings.themeMode.collectAsState()
+                val feedPrev by AppSettings.feedLivePreviewEnabled.collectAsState()
+                val feedPrevWifi by AppSettings.feedPreviewWifiOnly.collectAsState()
+                val region by AppSettings.contentRegion.collectAsState()
+                val restricted by AppSettings.restrictedModeEnabled.collectAsState()
+                val statsDef by AppSettings.statsForNerdsDefault.collectAsState()
                 val askLinks by AppSettings.askBeforeOpeningLinks.collectAsState()
-                val startupAnim by AppSettings.startupAnimationEnabled.collectAsState()
-                val tabTrans by AppSettings.tabTransitionsEnabled.collectAsState()
+                val themeLbl = when (themeMode) {
+                    "dark" -> "Тёмная"
+                    "light" -> "Светлая"
+                    else -> "Как на устройстве"
+                }
+                val feedLbl = when {
+                    !feedPrev -> "Откл."
+                    feedPrevWifi -> "Только по Wi-Fi"
+                    else -> "Всегда включено"
+                }
                 SettingsSubPage(title = "Общие", isYtMode = isYtMode, primaryFg = primaryFg, isLight = isLight, onBack = { page = "main" }) {
                     item {
-                        GroupLabel("Оформление", secondaryFg, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
-                                Text("Тема", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
-                                SmoothSegmentedControl(
-                                    options = listOf("system" to "Авто", "dark" to "Тёмная", "light" to "Светлая"),
-                                    selectedId = themeMode,
-                                    onSelect = { AppSettings.setThemeMode(it) }
-                                )
-                            }
-                        }
-                    }
-                    item {
-                        GroupLabel("Поведение", secondaryFg, isYtMode)
-                        AdaptiveGroupContainer(isYtMode, isLight) {
-                            AdaptiveSwitchRow("Спрашивать при открытии ссылок", "Выбор между NothingTube и YouTube", askLinks, primaryFg, secondaryFg, switchAccent) { AppSettings.setAskBeforeOpeningLinks(it) }
-                            AdaptiveDivider(isYtMode, isLight, indented = false)
-                            AdaptiveSwitchRow("Анимация запуска", null, startupAnim, primaryFg, secondaryFg, switchAccent) { AppSettings.setStartupAnimationEnabled(it) }
-                            AdaptiveDivider(isYtMode, isLight, indented = false)
-                            AdaptiveSwitchRow("Плавные переходы вкладок", null, tabTrans, primaryFg, secondaryFg, switchAccent) { AppSettings.setTabTransitionsEnabled(it) }
+                            YtSimpleTextRow("Тема", "Выбрать тёмную или светлую тему · $themeLbl", primaryFg, secondaryFg) { activeRadioDialog = "theme" }
+                            if (!isYtMode) InsetDivider(isLight, false)
+                            YtSimpleTextRow("Воспроизведение в фидах", feedLbl, primaryFg, secondaryFg) { activeRadioDialog = "feed_preview" }
+                            if (!isYtMode) InsetDivider(isLight, false)
+                            YtSimpleTextRow("Местоположение", AppSettings.contentRegionLabel(region), primaryFg, secondaryFg) { activeRadioDialog = "region" }
+                            if (!isYtMode) InsetDivider(isLight, false)
+                            AdaptiveSwitchRow(
+                                title = "Безопасный режим",
+                                subtitle = "Будут скрыты видео с возрастными ограничениями. 100% защита не гарантируется. Настройки действуют на этом устройстве.",
+                                checked = restricted,
+                                primaryFg = primaryFg,
+                                secondaryFg = secondaryFg,
+                                accent = switchAccent,
+                                onCheckedChange = {
+                                    AppSettings.setRestrictedModeEnabled(it)
+                                    onRegionChanged()
+                                }
+                            )
+                            if (!isYtMode) InsetDivider(isLight, false)
+                            AdaptiveSwitchRow(
+                                title = "Статистика для сисадминов",
+                                subtitle = "Показывать кодек, буфер и битрейт поверх видео",
+                                checked = statsDef,
+                                primaryFg = primaryFg,
+                                secondaryFg = secondaryFg,
+                                accent = switchAccent,
+                                onCheckedChange = { AppSettings.setStatsForNerdsDefault(it) }
+                            )
+                            if (!isYtMode) InsetDivider(isLight, false)
+                            AdaptiveSwitchRow(
+                                title = "Спрашивать при открытии ссылок",
+                                subtitle = "Выбор между NothingTube и официальным YouTube",
+                                checked = askLinks,
+                                primaryFg = primaryFg,
+                                secondaryFg = secondaryFg,
+                                accent = switchAccent,
+                                onCheckedChange = { AppSettings.setAskBeforeOpeningLinks(it) }
+                            )
                         }
                     }
                 }
             }
 
+            // ЯЗЫКИ (1-в-1 YouTube)
             "languages" -> {
                 val autoYtRu by AppSettings.autoYtRuDub.collectAsState()
                 val allowVot by AppSettings.allowYandexVotFallback.collectAsState()
                 SettingsSubPage(title = "Языки", isYtMode = isYtMode, primaryFg = primaryFg, isLight = isLight, onBack = { page = "main" }) {
                     item {
-                        GroupLabel("Озвучка и перевод видео", secondaryFg, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
-                            AdaptiveSwitchRow("Русская озвучка YouTube", "Автоматически выбирать русскую дорожку", autoYtRu, primaryFg, secondaryFg, switchAccent) { AppSettings.setAutoYtRuDub(it) }
-                            AdaptiveDivider(isYtMode, isLight, indented = false)
-                            AdaptiveSwitchRow("Озвучка Яндекса (VOT)", "Перевод голосом, если у видео нет русского дубляжа", allowVot, primaryFg, secondaryFg, switchAccent) { AppSettings.setAllowYandexVotFallback(it) }
+                            YtSimpleTextRow("Язык приложения", "русский (Россия)", primaryFg, secondaryFg) {}
+                            if (!isYtMode) InsetDivider(isLight, false)
+                            AdaptiveSwitchRow("Русская озвучка YouTube", "Автоматически выбирать русскую звуковую дорожку", autoYtRu, primaryFg, secondaryFg, switchAccent) { AppSettings.setAutoYtRuDub(it) }
+                            if (!isYtMode) InsetDivider(isLight, false)
+                            AdaptiveSwitchRow("Озвучка Яндекса (VOT)", "Закадровый перевод для зарубежных видео без русского дубляжа", allowVot, primaryFg, secondaryFg, switchAccent) { AppSettings.setAllowYandexVotFallback(it) }
                         }
                     }
                 }
             }
 
+            // ТАЙМ-МЕНЕДЖМЕНТ (1-в-1 YouTube + реальные таймеры)
             "timemanagement" -> {
                 val stats by UsageStatsManager.stats.collectAsState()
+                val bedtimeOn by AppSettings.bedtimeReminderEnabled.collectAsState()
+                val bedtimeHour by AppSettings.bedtimeHour.collectAsState()
+                val breakMin by AppSettings.breakReminderMinutes.collectAsState()
+                val shortsLimit by AppSettings.shortsDailyLimitMinutes.collectAsState()
                 SettingsSubPage(title = "Тайм-менеджмент", isYtMode = isYtMode, primaryFg = primaryFg, isLight = isLight, onBack = { page = "main" }) {
                     item {
-                        GroupLabel("Статистика просмотра", secondaryFg, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
-                            AdaptiveActionRow("Время в приложении", UsageStatsManager.formatDurationRu(stats.totalAppSec), "Сброс", primaryFg, secondaryFg, isLight) {
+                            AdaptiveActionRow(
+                                title = "Время просмотра",
+                                subtitle = "В клиенте: ${UsageStatsManager.formatDurationRu(stats.totalAppSec)} · Видео: ${UsageStatsManager.formatDurationRu(stats.totalWatchSec)} · SponsorBlock: ${UsageStatsManager.formatDurationRu(stats.sponsorSavedSec)}",
+                                actionLabel = "Сброс",
+                                primaryFg = primaryFg,
+                                secondaryFg = secondaryFg,
+                                isLight = isLight
+                            ) {
                                 UsageStatsManager.resetStats()
                                 NothingHaptics.confirm()
                                 statusNote = "Статистика сброшена"
                             }
-                            AdaptiveDivider(isYtMode, isLight, indented = false)
-                            AdaptiveActionRow("Время просмотра видео", UsageStatsManager.formatDurationRu(stats.totalWatchSec), "OK", primaryFg, secondaryFg, isLight) {}
-                            AdaptiveDivider(isYtMode, isLight, indented = false)
-                            AdaptiveActionRow("Сэкономлено SponsorBlock", UsageStatsManager.formatDurationRu(stats.sponsorSavedSec), "OK", primaryFg, secondaryFg, isLight) {}
+                        }
+                    }
+                    item {
+                        GroupLabel("Напоминания", if (isYtMode) primaryFg else secondaryFg, isYtMode, boldYt = true)
+                        AdaptiveGroupContainer(isYtMode, isLight) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { activeRadioDialog = "bedtime_hour" }
+                                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                    Text("Напоминать, что пора спать", color = primaryFg, fontWeight = FontWeight.Medium, fontSize = 15.5.sp)
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(if (bedtimeOn) "Каждый день в ${String.format(Locale.US, "%02d:00", bedtimeHour)}" else "Отключено", color = secondaryFg, fontSize = 13.sp)
+                                }
+                                Switch(
+                                    checked = bedtimeOn,
+                                    onCheckedChange = {
+                                        NothingHaptics.tick()
+                                        AppSettings.setBedtimeReminderEnabled(it)
+                                    },
+                                    colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = switchAccent)
+                                )
+                            }
+                            if (!isYtMode) InsetDivider(isLight, false)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { activeRadioDialog = "break_min" }
+                                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                    Text("Напоминать делать перерывы", color = primaryFg, fontWeight = FontWeight.Medium, fontSize = 15.5.sp)
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(if (breakMin > 0) "Каждые $breakMin мин" else "Отключено", color = secondaryFg, fontSize = 13.sp)
+                                }
+                                Switch(
+                                    checked = breakMin > 0,
+                                    onCheckedChange = {
+                                        NothingHaptics.tick()
+                                        AppSettings.setBreakReminderMinutes(if (it) 30 else 0)
+                                    },
+                                    colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = switchAccent)
+                                )
+                            }
+                        }
+                    }
+                    item {
+                        GroupLabel("Дневные ограничения", if (isYtMode) primaryFg else secondaryFg, isYtMode, boldYt = true)
+                        AdaptiveGroupContainer(isYtMode, isLight) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { activeRadioDialog = "shorts_limit" }
+                                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                    Text("Ограничение для Shorts", color = primaryFg, fontWeight = FontWeight.Medium, fontSize = 15.5.sp)
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = if (shortsLimit > 0) "$shortsLimit мин в день" else "Вы можете установить ограничение на время просмотра Shorts",
+                                        color = secondaryFg,
+                                        fontSize = 13.sp,
+                                        lineHeight = 17.sp
+                                    )
+                                }
+                                Switch(
+                                    checked = shortsLimit > 0,
+                                    onCheckedChange = {
+                                        NothingHaptics.tick()
+                                        AppSettings.setShortsDailyLimitMinutes(if (it) 30 else 0)
+                                    },
+                                    colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = switchAccent)
+                                )
+                            }
                         }
                     }
                     if (!statusNote.isNullOrBlank()) {
@@ -803,15 +993,14 @@ fun SettingsScreen(
                 val searchHist by WatchHistoryManager.searchHistory.collectAsState()
                 SettingsSubPage(title = "Управление историей", isYtMode = isYtMode, primaryFg = primaryFg, isLight = isLight, onBack = { page = "main" }) {
                     item {
-                        GroupLabel("История", secondaryFg, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
-                            AdaptiveActionRow("История просмотров", "Видео: ${hist.size}", "Очистить", primaryFg, secondaryFg, isLight) {
+                            AdaptiveActionRow("История просмотров", "Сохранено видео: ${hist.size}", "Очистить", primaryFg, secondaryFg, isLight) {
                                 WatchHistoryManager.clearHistory()
                                 NothingHaptics.confirm()
                                 statusNote = "История просмотров очищена"
                             }
                             AdaptiveDivider(isYtMode, isLight, indented = false)
-                            AdaptiveActionRow("История поиска", "Запросов: ${searchHist.size}", "Очистить", primaryFg, secondaryFg, isLight) {
+                            AdaptiveActionRow("История поиска", "Сохранено запросов: ${searchHist.size}", "Очистить", primaryFg, secondaryFg, isLight) {
                                 WatchHistoryManager.clearSearchHistory()
                                 NothingHaptics.confirm()
                                 statusNote = "История поиска очищена"
@@ -827,7 +1016,6 @@ fun SettingsScreen(
             "privacy" -> {
                 SettingsSubPage(title = "Конфиденциальность и кэш", isYtMode = isYtMode, primaryFg = primaryFg, isLight = isLight, onBack = { page = "main" }) {
                     item {
-                        GroupLabel("Память и сетевые кэши", secondaryFg, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
                             AdaptiveActionRow("Кэш обложек", String.format(Locale.US, "%.1f МБ", cacheMb), "Очистить", primaryFg, secondaryFg, isLight) {
                                 NothingImageLoader.clearAllCaches(context)
@@ -852,47 +1040,80 @@ fun SettingsScreen(
                 }
             }
 
+            // КАЧЕСТВО (1-в-1 YouTube радиокнопки в режиме YouTube + расширенный выбор в NothingTube)
             "quality" -> {
                 val wifiQ by AppSettings.wifiQualityHeight.collectAsState()
                 val mobileQ by AppSettings.mobileQualityHeight.collectAsState()
+                val highAudio by AppSettings.highAudioQuality.collectAsState()
                 val aiMode by AppSettings.aiEnhanceMode.collectAsState()
                 val aiStrength by AppSettings.aiEnhanceStrength.collectAsState()
                 SettingsSubPage(title = "Качество", isYtMode = isYtMode, primaryFg = primaryFg, isLight = isLight, onBack = { page = "main" }) {
-                    item {
-                        GroupLabel("Предпочитаемое разрешение", secondaryFg, isYtMode)
-                        AdaptiveGroupContainer(isYtMode, isLight) {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
-                                Text("По Wi-Fi", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    items(listOf(0 to "Авто", 2160 to "4K", 1440 to "2K", 1080 to "1080p", 720 to "720p", 480 to "480p")) { (h, lbl) ->
-                                        AdaptiveChip(lbl, wifiQ == h, switchAccent, isLight, isYtMode) { AppSettings.setWifiQualityHeight(h) }
+                    if (isYtMode) {
+                        item {
+                            Text(
+                                text = "Выберите качество воспроизведения видео по умолчанию. Изменить качество отдельного видео можно в настройках проигрывателя.",
+                                color = secondaryFg,
+                                fontSize = 13.5.sp,
+                                lineHeight = 19.sp,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            )
+                        }
+                        item {
+                            GroupLabel("Качество видео в мобильных сетях", primaryFg, true, boldYt = true)
+                            YtRadioOptionRow("Авто (рекомендуется)", "Учитываются условия воспроизведения", mobileQ == 0, primaryFg, secondaryFg) { AppSettings.setMobileQualityHeight(0) }
+                            YtRadioOptionRow("Высокое качество изображения", "Используется больше трафика (1080p)", mobileQ >= 720, primaryFg, secondaryFg) { AppSettings.setMobileQualityHeight(1080) }
+                            YtRadioOptionRow("Экономия трафика", "Ниже качество (480p)", mobileQ in 1..480, primaryFg, secondaryFg) { AppSettings.setMobileQualityHeight(480) }
+                        }
+                        item { Box(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).height(0.7.dp).background(if (isLight) Color(0xFFE5E5E5) else Color(0xFF272727))) }
+                        item {
+                            GroupLabel("Качество видео по Wi-Fi", primaryFg, true, boldYt = true)
+                            YtRadioOptionRow("Авто (рекомендуется)", "Учитываются условия воспроизведения", wifiQ == 0, primaryFg, secondaryFg) { AppSettings.setWifiQualityHeight(0) }
+                            YtRadioOptionRow("Высокое качество изображения", "Используется больше трафика (до 4K)", wifiQ >= 720, primaryFg, secondaryFg) { AppSettings.setWifiQualityHeight(2160) }
+                            YtRadioOptionRow("Экономия трафика", "Ниже качество (480p)", wifiQ in 1..480, primaryFg, secondaryFg) { AppSettings.setWifiQualityHeight(480) }
+                        }
+                        item { Box(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).height(0.7.dp).background(if (isLight) Color(0xFFE5E5E5) else Color(0xFF272727))) }
+                        item {
+                            GroupLabel("Качество аудио", primaryFg, true, boldYt = true)
+                            YtRadioOptionRow("Более высокое качество", "Максимальный битрейт аудиодорожки. Используется больше трафика.", highAudio, primaryFg, secondaryFg) { AppSettings.setHighAudioQuality(true) }
+                            YtRadioOptionRow("Обычное", "Используется меньше трафика", !highAudio, primaryFg, secondaryFg) { AppSettings.setHighAudioQuality(false) }
+                        }
+                    } else {
+                        item {
+                            GroupLabel("Предпочитаемое разрешение", secondaryFg, false)
+                            InsetGroupCard(isLight) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
+                                    Text("По Wi-Fi", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        items(listOf(0 to "Авто", 2160 to "4K", 1440 to "2K", 1080 to "1080p", 720 to "720p", 480 to "480p")) { (h, lbl) ->
+                                            AdaptiveChip(lbl, wifiQ == h, switchAccent, isLight, false) { AppSettings.setWifiQualityHeight(h) }
+                                        }
                                     }
-                                }
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text("По мобильной сети", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    items(listOf(0 to "Авто", 1080 to "1080p", 720 to "720p", 480 to "480p", 360 to "360p")) { (h, lbl) ->
-                                        AdaptiveChip(lbl, mobileQ == h, switchAccent, isLight, isYtMode) { AppSettings.setMobileQualityHeight(h) }
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text("По мобильной сети", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        items(listOf(0 to "Авто", 1080 to "1080p", 720 to "720p", 480 to "480p", 360 to "360p")) { (h, lbl) ->
+                                            AdaptiveChip(lbl, mobileQ == h, switchAccent, isLight, false) { AppSettings.setMobileQualityHeight(h) }
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
-                    item {
-                        GroupLabel("Улучшение картинки (GPU)", secondaryFg, isYtMode)
-                        AdaptiveGroupContainer(isYtMode, isLight) {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
-                                SmoothSegmentedControl(
-                                    options = listOf("off" to "Оригинал", "auto" to "Кино", "sharp" to "Чёткость", "vivid" to "Яркий"),
-                                    selectedId = aiMode,
-                                    onSelect = { AppSettings.setAiEnhanceMode(it) }
-                                )
-                                if (aiMode != "off") {
-                                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                                        Text("Интенсивность", color = secondaryFg, fontSize = 12.5.sp)
-                                        Text("${(aiStrength * 100f).roundToInt()}%", color = primaryFg, fontSize = 12.5.sp)
+                        item {
+                            GroupLabel("Улучшение картинки (GPU)", secondaryFg, false)
+                            InsetGroupCard(isLight) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
+                                    SmoothSegmentedControl(
+                                        options = listOf("off" to "Оригинал", "auto" to "Кино", "sharp" to "Чёткость", "vivid" to "Яркий"),
+                                        selectedId = aiMode,
+                                        onSelect = { AppSettings.setAiEnhanceMode(it) }
+                                    )
+                                    if (aiMode != "off") {
+                                        Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                            Text("Интенсивность", color = secondaryFg, fontSize = 12.5.sp)
+                                            Text("${(aiStrength * 100f).roundToInt()}%", color = primaryFg, fontSize = 12.5.sp)
+                                        }
+                                        Slider(value = aiStrength, onValueChange = { AppSettings.setAiEnhanceStrength(it) }, valueRange = 0.2f..1.0f, colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = switchAccent, inactiveTrackColor = if (isLight) Color(0xFFE0E0E8) else Color(0xFF2C2C34)))
                                     }
-                                    Slider(value = aiStrength, onValueChange = { AppSettings.setAiEnhanceStrength(it) }, valueRange = 0.2f..1.0f, colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = switchAccent, inactiveTrackColor = if (isLight) Color(0xFFE0E0E8) else Color(0xFF2C2C34)))
                                 }
                             }
                         }
@@ -900,108 +1121,234 @@ fun SettingsScreen(
                 }
             }
 
+            // ВОСПРОИЗВЕДЕНИЕ (1-в-1 YouTube)
             "playback" -> {
+                val autoplayNext by AppSettings.autoplayNextEnabled.collectAsState()
+                val dtapOn by AppSettings.doubleTapSeekEnabled.collectAsState()
+                val dtapSec by AppSettings.doubleTapSeekSec.collectAsState()
+                val zoomFill by AppSettings.defaultZoomFill.collectAsState()
+                val pipOn by AppSettings.pipEnabled.collectAsState()
                 val bgPlay by AppSettings.backgroundPlaybackEnabled.collectAsState()
                 val screenOff by AppSettings.screenOffPlaybackEnabled.collectAsState()
-                val pipOn by AppSettings.pipEnabled.collectAsState()
                 val miniOn by AppSettings.miniPlayerEnabled.collectAsState()
                 val swipeOn by AppSettings.swipeGesturesEnabled.collectAsState()
                 val nightAudio by AppSettings.nightAudioEnabled.collectAsState()
                 SettingsSubPage(title = "Воспроизведение", isYtMode = isYtMode, primaryFg = primaryFg, isLight = isLight, onBack = { page = "main" }) {
                     item {
-                        GroupLabel("Фон и окна", secondaryFg, isYtMode)
+                        AdaptiveGroupContainer(isYtMode, isLight) {
+                            AdaptiveSwitchRow("Следующее видео", "Если функция включена, то следующий ролик начнет воспроизводиться автоматически.", autoplayNext, primaryFg, secondaryFg, switchAccent) { AppSettings.setAutoplayNextEnabled(it) }
+                            if (!isYtMode) InsetDivider(isLight, false)
+                            YtSimpleTextRow("Перемотка двойным нажатием", if (!dtapOn) "Выкл" else "$dtapSec секунд", primaryFg, secondaryFg) { activeRadioDialog = "dtap" }
+                            if (!isYtMode) InsetDivider(isLight, false)
+                            AdaptiveSwitchRow("Растянуть на весь экран", "Всегда масштабировать по размеру экрана", zoomFill, primaryFg, secondaryFg, switchAccent) { AppSettings.setDefaultZoomFill(it) }
+                            if (!isYtMode) InsetDivider(isLight, false)
+                            AdaptiveSwitchRow("Картинка в картинке", "Если во время просмотра видео вы перейдете на главный экран, воспроизведение продолжится в уменьшенном окне.", pipOn, primaryFg, secondaryFg, switchAccent) { AppSettings.setPipEnabled(it) }
+                        }
+                    }
+                    item {
+                        GroupLabel("Фон и звук", secondaryFg, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
                             AdaptiveSwitchRow("Фоновый звук", "Продолжать при сворачивании приложения", bgPlay, primaryFg, secondaryFg, switchAccent) { AppSettings.setBackgroundPlaybackEnabled(it) }
                             AdaptiveDivider(isYtMode, isLight, indented = false)
                             AdaptiveSwitchRow("С выключенным экраном", "Не ставить на паузу при блокировке", screenOff, primaryFg, secondaryFg, switchAccent) { AppSettings.setScreenOffPlaybackEnabled(it) }
                             AdaptiveDivider(isYtMode, isLight, indented = false)
-                            AdaptiveSwitchRow("Картинка в картинке (PiP)", "Маленькое окно поверх других приложений", pipOn, primaryFg, secondaryFg, switchAccent) { AppSettings.setPipEnabled(it) }
-                            AdaptiveDivider(isYtMode, isLight, indented = false)
                             AdaptiveSwitchRow("Мини-плеер", "Сворачивать видео внутри приложения", miniOn, primaryFg, secondaryFg, switchAccent) {
                                 AppSettings.setMiniPlayerEnabled(it)
                                 if (!it) onMiniPlayerDisabled()
                             }
-                        }
-                    }
-                    item {
-                        GroupLabel("Звук и жесты", secondaryFg, isYtMode)
-                        AdaptiveGroupContainer(isYtMode, isLight) {
+                            AdaptiveDivider(isYtMode, isLight, indented = false)
                             AdaptiveSwitchRow("Ночной режим звука", "Сглаживает резкие перепады громкости", nightAudio, primaryFg, secondaryFg, switchAccent) { AppSettings.setNightAudioEnabled(it) }
                             AdaptiveDivider(isYtMode, isLight, indented = false)
                             AdaptiveSwitchRow("Свайпы яркости и громкости", "В горизонтальном полном экране", swipeOn, primaryFg, secondaryFg, switchAccent) { AppSettings.setSwipeGesturesEnabled(it) }
                             if (swipeOn) {
                                 AdaptiveDivider(isYtMode, isLight, indented = false)
-                                AdaptiveNavRow(
-                                    icon = Icons.Rounded.Tune,
-                                    tint = Color(0xFF0A84FF),
-                                    title = "Зоны жестов и масштаб",
-                                    isYtMode = isYtMode,
-                                    primaryFg = primaryFg,
-                                    secondaryFg = secondaryFg,
-                                    isLight = isLight,
-                                    onClick = onOpenGestureZones
-                                )
+                                AdaptiveNavRow(Icons.Rounded.Tune, Color(0xFF0A84FF), "Зоны жестов и масштаб", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight, onClick = onOpenGestureZones)
                             }
                         }
                     }
                 }
             }
 
+            // СУБТИТРЫ (1-в-1 YouTube с живым превью)
             "subtitles" -> {
+                val capDef by AppSettings.captionsDefaultEnabled.collectAsState()
                 val subSize by AppSettings.subtitleSizeSp.collectAsState()
                 val subAlign by AppSettings.subtitleAlign.collectAsState()
-                SettingsSubPage(title = "Субтитры", isYtMode = isYtMode, primaryFg = primaryFg, isLight = isLight, onBack = { page = "main" }) {
+                val sizeName = when (subSize) {
+                    12 -> "Очень мелкий"
+                    16 -> "Мелкий"
+                    20 -> "Средний"
+                    24 -> "Крупный"
+                    else -> "Очень крупный"
+                }
+                val alignName = when (subAlign) {
+                    "left" -> "Слева"
+                    "right" -> "Справа"
+                    else -> "По центру"
+                }
+                SettingsSubPage(title = "Настройки субтитров", isYtMode = isYtMode, primaryFg = primaryFg, isLight = isLight, onBack = { page = "main" }) {
                     item {
-                        GroupLabel("Внешний вид субтитров", secondaryFg, isYtMode)
-                        AdaptiveGroupContainer(isYtMode, isLight) {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
-                                Text("Размер текста", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    items(listOf(12, 16, 20, 24, 28)) { sz ->
-                                        AdaptiveChip("${sz}sp", subSize == sz, switchAccent, isLight, isYtMode) { AppSettings.setSubtitleSizeSp(sz) }
-                                    }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = if (isYtMode) 16.dp else 0.dp, vertical = 6.dp)
+                                .height(168.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Color(0xFFDCDCE0))
+                        ) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val w = size.width
+                                val h = size.height
+                                drawCircle(color = Color.White, radius = w * 0.08f, center = Offset(w * 0.16f, h * 0.25f))
+                                val hill = Path().apply {
+                                    moveTo(0f, h)
+                                    lineTo(0f, h * 0.62f)
+                                    quadraticBezierTo(w * 0.22f, h * 0.34f, w * 0.44f, h * 0.56f)
+                                    quadraticBezierTo(w * 0.72f, h * 0.16f, w, h * 0.48f)
+                                    lineTo(w, h)
+                                    close()
                                 }
-                                Text("Выравнивание", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
-                                SmoothSegmentedControl(
-                                    options = listOf("left" to "Слева", "center" to "По центру", "right" to "Справа"),
-                                    selectedId = subAlign,
-                                    onSelect = { AppSettings.setSubtitleAlign(it) }
+                                drawPath(hill, color = Color.White)
+                            }
+                            val boxAlign = when (subAlign) {
+                                "left" -> Alignment.BottomStart
+                                "right" -> Alignment.BottomEnd
+                                else -> Alignment.BottomCenter
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .align(boxAlign)
+                                    .padding(14.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xE0141414))
+                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                            ) {
+                                Text(
+                                    text = "Так будут выглядеть субтитры",
+                                    color = Color.White,
+                                    fontSize = (subSize * 0.85f).coerceIn(11f, 22f).sp,
+                                    textAlign = when (subAlign) {
+                                        "left" -> TextAlign.Start
+                                        "right" -> TextAlign.End
+                                        else -> TextAlign.Center
+                                    }
                                 )
                             }
+                        }
+                    }
+                    item {
+                        Text(
+                            text = "Настройте размер и стиль субтитров, чтобы их было проще читать.",
+                            color = secondaryFg,
+                            fontSize = 13.5.sp,
+                            lineHeight = 18.sp,
+                            modifier = Modifier.padding(horizontal = if (isYtMode) 16.dp else 4.dp, vertical = 4.dp)
+                        )
+                    }
+                    item {
+                        AdaptiveGroupContainer(isYtMode, isLight) {
+                            AdaptiveSwitchRow("Субтитры", "Включать субтитры автоматически при запуске видео", capDef, primaryFg, secondaryFg, switchAccent) { AppSettings.setCaptionsDefaultEnabled(it) }
+                            AdaptiveDivider(isYtMode, isLight, indented = false)
+                            YtValueRow("Размер субтитров", "$sizeName (${subSize}sp)", primaryFg, secondaryFg) { activeRadioDialog = "sub_size" }
+                            AdaptiveDivider(isYtMode, isLight, indented = false)
+                            YtValueRow("Позиция субтитров", alignName, primaryFg, secondaryFg) { activeRadioDialog = "sub_align" }
                         }
                     }
                 }
             }
 
+            // ЭКОНОМИЯ ТРАФИКА (1-в-1 YouTube)
             "datasaver" -> {
+                val mobileQ by AppSettings.mobileQualityHeight.collectAsState()
                 val dlWifiOnly by AppSettings.downloadWifiOnly.collectAsState()
+                val prevWifiOnly by AppSettings.feedPreviewWifiOnly.collectAsState()
+                val lowerMobQ = mobileQ in 1..480
+                val dataSaverActive = lowerMobQ && dlWifiOnly && prevWifiOnly
                 SettingsSubPage(title = "Экономия трафика", isYtMode = isYtMode, primaryFg = primaryFg, isLight = isLight, onBack = { page = "main" }) {
                     item {
                         AdaptiveGroupContainer(isYtMode, isLight) {
-                            AdaptiveSwitchRow("Скачивать только по Wi-Fi", "Очередь загрузок и автозагрузка ждут Wi-Fi", dlWifiOnly, primaryFg, secondaryFg, switchAccent) { AppSettings.setDownloadWifiOnly(it) }
-                            AdaptiveDivider(isYtMode, isLight, indented = false)
-                            AdaptiveSwitchRow("Лёгкий режим (Lite)", "Экономит трафик, батарею и оперативную память", liteMode, primaryFg, secondaryFg, switchAccent) { AppSettings.applyPerformancePreset(it) }
+                            AdaptiveSwitchRow(
+                                title = "Режим экономии трафика",
+                                subtitle = "Скорректировать настройки так, чтобы расходовалось меньше трафика",
+                                checked = dataSaverActive,
+                                primaryFg = primaryFg,
+                                secondaryFg = secondaryFg,
+                                accent = switchAccent,
+                                onCheckedChange = { on ->
+                                    AppSettings.setMobileQualityHeight(if (on) 480 else 0)
+                                    AppSettings.setDownloadWifiOnly(on)
+                                    AppSettings.setFeedPreviewWifiOnly(on)
+                                    if (on) AppSettings.setHighAudioQuality(false)
+                                }
+                            )
+                        }
+                    }
+                    item {
+                        GroupLabel("Настройки по умолчанию", if (isYtMode) primaryFg else secondaryFg, isYtMode, boldYt = true)
+                        AdaptiveGroupContainer(isYtMode, isLight) {
+                            AdaptiveSwitchRow("Снизить качество видео", null, lowerMobQ, primaryFg, secondaryFg, switchAccent) {
+                                AppSettings.setMobileQualityHeight(if (it) 480 else 0)
+                            }
+                            if (!isYtMode) InsetDivider(isLight, false)
+                            AdaptiveSwitchRow("Загружать только через Wi-Fi", null, dlWifiOnly, primaryFg, secondaryFg, switchAccent) { AppSettings.setDownloadWifiOnly(it) }
+                            if (!isYtMode) InsetDivider(isLight, false)
+                            AdaptiveSwitchRow("Предпросмотр только через Wi-Fi", null, prevWifiOnly, primaryFg, secondaryFg, switchAccent) { AppSettings.setFeedPreviewWifiOnly(it) }
+                        }
+                    }
+                    item {
+                        GroupLabel("Контроль трафика", if (isYtMode) primaryFg else secondaryFg, isYtMode, boldYt = true)
+                        AdaptiveGroupContainer(isYtMode, isLight) {
+                            AdaptiveSwitchRow("Лёгкий режим (меньше RAM и эффектов)", null, liteMode, primaryFg, secondaryFg, switchAccent) { AppSettings.applyPerformancePreset(it) }
                         }
                     }
                 }
             }
 
+            // СПЕЦИАЛЬНЫЕ ВОЗМОЖНОСТИ (1-в-1 YouTube)
             "a11y" -> {
+                val a11yOn by AppSettings.a11yControlsEnabled.collectAsState()
+                val hideSec by AppSettings.a11yHideDelaySec.collectAsState()
                 val haptic by AppSettings.hapticProfile.collectAsState()
+                val hideLbl = if (hideSec <= 0) "Никогда" else "Через $hideSec сек."
                 SettingsSubPage(title = "Специальные возможности", isYtMode = isYtMode, primaryFg = primaryFg, isLight = isLight, onBack = { page = "main" }) {
                     item {
-                        GroupLabel("Отклик", secondaryFg, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
-                                Text("Тактильный отклик (вибрация)", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
-                                SmoothSegmentedControl(
-                                    options = listOf("off" to "Выкл", "soft" to "Мягкий", "standard" to "Обычный", "crisp" to "Чёткий"),
-                                    selectedId = haptic,
-                                    onSelect = {
-                                        AppSettings.setHapticProfile(it)
-                                        NothingHaptics.preview(it)
-                                    }
-                                )
+                            AdaptiveSwitchRow(
+                                title = "Спец. возможности в проигрывателе",
+                                subtitle = "Показывать специальные элементы управления в проигрывателе",
+                                checked = a11yOn,
+                                primaryFg = primaryFg,
+                                secondaryFg = secondaryFg,
+                                accent = switchAccent,
+                                onCheckedChange = { AppSettings.setA11yControlsEnabled(it) }
+                            )
+                            if (!isYtMode) InsetDivider(isLight, false)
+                            Box(modifier = Modifier.alpha(if (a11yOn) 1f else 0.45f)) {
+                                YtSimpleTextRow(
+                                    title = "Скрывать элементы управления в проигрывателе",
+                                    subtitle = hideLbl,
+                                    primaryFg = primaryFg,
+                                    secondaryFg = secondaryFg
+                                ) {
+                                    if (a11yOn) activeRadioDialog = "a11y_hide"
+                                }
+                            }
+                        }
+                    }
+                    if (!isYtMode) {
+                        item {
+                            GroupLabel("Тактильный отклик", secondaryFg, false)
+                            InsetGroupCard(isLight) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
+                                    SmoothSegmentedControl(
+                                        options = listOf("off" to "Выкл", "soft" to "Мягкий", "standard" to "Обычный", "crisp" to "Чёткий"),
+                                        selectedId = haptic,
+                                        onSelect = {
+                                            AppSettings.setHapticProfile(it)
+                                            NothingHaptics.preview(it)
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -1032,12 +1379,13 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun UnifiedYouTubeSettingsMainPage(
+private fun MainSettingsPage(
     appVersion: String,
     isYtMode: Boolean,
     uiPreset: String,
     isLoggedIn: Boolean,
-    confirmLogout: Boolean,
+    activeAccount: SavedGoogleAccount?,
+    savedAccountsCount: Int,
     searchActive: Boolean,
     searchQuery: String,
     onToggleSearch: () -> Unit,
@@ -1049,6 +1397,7 @@ private fun UnifiedYouTubeSettingsMainPage(
     isLight: Boolean,
     onBack: (() -> Unit)?,
     onOpenPage: (String) -> Unit,
+    onOpenAccounts: () -> Unit,
     onOpenDpi: () -> Unit,
     onOpenSponsorBlock: () -> Unit,
     onOpenAntiSpoiler: () -> Unit,
@@ -1057,7 +1406,6 @@ private fun UnifiedYouTubeSettingsMainPage(
     onOpenBackup: () -> Unit,
     onOpenCodecs: () -> Unit,
     onOpenBugs: () -> Unit,
-    onAccountClick: () -> Unit,
     onUpdateClick: () -> Unit
 ) {
     val dpiMode by AppSettings.dpiBypassMode.collectAsState()
@@ -1076,22 +1424,18 @@ private fun UnifiedYouTubeSettingsMainPage(
     val searchItems = remember {
         listOf(
             SettingsSearchEntry("Настройки мода", "Режим YouTube/NothingTube/Свой, DPI, SponsorBlock, оформление", "мод dpi vpn обход sponsorblock реклама обои цвет снег стиль youtube nothingtube", Icons.Rounded.AutoAwesome, Color(0xFF30D158), "mod"),
-            SettingsSearchEntry("Оформление и стиль", "Цвет акцента, обои, Ambilight, снег", "тема цвет обои снег ambilight интерфейс", Icons.Rounded.Palette, Color(0xFF5E5CE6), "appearance"),
-            SettingsSearchEntry("Автопилот DPI", "Обход без VPN для Wi-Fi и 4G/5G", "dpi byedpi блокировка сеть", Icons.Rounded.Public, Color(0xFF30D158), "act:dpi"),
-            SettingsSearchEntry("Панели и вкладки", "Порядок вкладок и позиция панели", "вкладки панель навигация", Icons.Rounded.Tune, Color(0xFF0A84FF), "act:ui"),
-            SettingsSearchEntry("Кнопки плеера и жесты", "Двойной тап, удержание, щипок", "плеер жесты кнопки тап щипок", Icons.Rounded.VideoLibrary, Color(0xFFBF5AF2), "act:player"),
-            SettingsSearchEntry("Общие", "Тема, ссылки, анимации", "общие тема ссылки анимация", Icons.Rounded.Settings, Color(0xFF8E8E93), "general"),
+            SettingsSearchEntry("Оформление и стиль", "Цвет акцента, цвет текста, обои, Ambilight, снег", "тема цвет текст обои снег ambilight интерфейс", Icons.Rounded.Palette, Color(0xFF5E5CE6), "appearance"),
+            SettingsSearchEntry("Общие", "Тема, фиды, местоположение, безопасный режим, сисадмин", "общие тема регион фиды безопасный сисадмин ссылки", Icons.Rounded.Settings, Color(0xFF8E8E93), "general"),
+            SettingsSearchEntry("Смена или настройка аккаунта", "Несколько аккаунтов Google и инкогнито", "аккаунт google инкогнито вход выход", Icons.Rounded.Person, Color(0xFF4285F4), "act:accounts"),
             SettingsSearchEntry("Языки", "Русская озвучка YouTube и перевод Яндекса", "язык озвучка перевод яндекс дубляж", Icons.Rounded.Translate, Color(0xFF5AC8FA), "languages"),
-            SettingsSearchEntry("Тайм-менеджмент", "Статистика просмотра и экономии", "время статистика тайм", Icons.Rounded.Timer, Color(0xFFFF9F0A), "timemanagement"),
+            SettingsSearchEntry("Тайм-менеджмент", "Напоминания о сне, перерывах и лимит Shorts", "время статистика тайм сон перерыв shorts", Icons.Rounded.Timer, Color(0xFFFF9F0A), "timemanagement"),
             SettingsSearchEntry("Управление историей", "История просмотров и поиска", "история просмотры поиск очистить", Icons.Rounded.History, Color(0xFF8E8E93), "history"),
-            SettingsSearchEntry("Конфиденциальность и кэш", "Очистка кэша обложек, потоков и DNS", "кэш dns конфиденциальность память", Icons.Rounded.Lock, Color(0xFF8E8E93), "privacy"),
-            SettingsSearchEntry("Качество", "Wi-Fi, 4G/5G и улучшение картинки", "качество 4k 1080p wifi 4g gpu", Icons.Rounded.PlayArrow, Color(0xFFFF9F0A), "quality"),
-            SettingsSearchEntry("Воспроизведение", "Фон, экран выкл., PiP, мини-плеер", "фон экран pip миниплеер ночной свайпы", Icons.Rounded.Headphones, Color(0xFF0A84FF), "playback"),
-            SettingsSearchEntry("Субтитры", "Размер и выравнивание", "субтитры титры размер", Icons.Rounded.ClosedCaption, Color(0xFF5AC8FA), "subtitles"),
-            SettingsSearchEntry("Экономия трафика", "Загрузка по Wi-Fi и Lite-режим", "трафик wifi lite экономия", Icons.Rounded.Tune, Color(0xFF30D158), "datasaver"),
-            SettingsSearchEntry("Специальные возможности", "Тактильный отклик", "вибрация отклик доступность", Icons.Rounded.Headphones, Color(0xFF5E5CE6), "a11y"),
-            SettingsSearchEntry("Тест кодеков устройства", "AV1, VP9, H.264, HDR", "кодек av1 vp9 hdr тест", Icons.Rounded.Speed, Color(0xFF30D158), "act:codecs"),
-            SettingsSearchEntry("Резервная копия", "Экспорт и импорт настроек JSON", "бэкап json экспорт импорт", Icons.Rounded.Download, Color(0xFF0A84FF), "act:backup"),
+            SettingsSearchEntry("Конфиденциальность и кэш", "Очистка кэша обложек, потоков и DNS", "кэш dns конфиденциальность память", Icons.Rounded.Lock, Color(0xFF5E5CE6), "privacy"),
+            SettingsSearchEntry("Качество", "Мобильная сеть, Wi-Fi и качество аудио", "качество 4k 1080p wifi 4g аудио", Icons.Rounded.PlayArrow, Color(0xFFFF9F0A), "quality"),
+            SettingsSearchEntry("Воспроизведение", "Следующее видео, двойной тап, растянуть, PiP, фон", "фон экран pip миниплеер двойной тап следующее растянуть", Icons.Rounded.Headphones, Color(0xFF0A84FF), "playback"),
+            SettingsSearchEntry("Субтитры", "Авто-включение, размер и позиция", "субтитры титры размер", Icons.Rounded.ClosedCaption, Color(0xFF5AC8FA), "subtitles"),
+            SettingsSearchEntry("Экономия трафика", "Режим экономии, загрузка и превью по Wi-Fi", "трафик wifi lite экономия", Icons.Rounded.Tune, Color(0xFF30D158), "datasaver"),
+            SettingsSearchEntry("Специальные возможности", "Управление в плеере и задержка скрытия", "специальные доступность скрывать элементы", Icons.Rounded.Headphones, Color(0xFFBF5AF2), "a11y"),
             SettingsSearchEntry("Обновление приложения", "Проверить релизы на GitHub", "обновление ota версия", Icons.Rounded.Refresh, Color(0xFF34C759), "act:update")
         )
     }
@@ -1103,6 +1447,7 @@ private fun UnifiedYouTubeSettingsMainPage(
 
     fun openSearchTarget(t: String) {
         when (t) {
+            "act:accounts" -> onOpenAccounts()
             "act:dpi" -> onOpenDpi()
             "act:sb" -> onOpenSponsorBlock()
             "act:spoiler" -> onOpenAntiSpoiler()
@@ -1121,7 +1466,6 @@ private fun UnifiedYouTubeSettingsMainPage(
             .fillMaxSize()
             .then(if (isYtMode) Modifier.background(ytBg).navigationBarsPadding() else Modifier)
     ) {
-        // Шапка настроек
         if (isYtMode) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1156,13 +1500,7 @@ private fun UnifiedYouTubeSettingsMainPage(
                         }
                     }
                 } else {
-                    Text(
-                        text = "Настройки",
-                        color = primaryFg,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 20.sp,
-                        modifier = Modifier.weight(1f).padding(start = 6.dp)
-                    )
+                    Text("Настройки", color = primaryFg, fontWeight = FontWeight.Bold, fontSize = 20.sp, modifier = Modifier.weight(1f).padding(start = 6.dp))
                     Box(contentAlignment = Alignment.Center, modifier = Modifier.size(42.dp).clip(CircleShape).clickable { NothingHaptics.tick(); onToggleSearch() }) {
                         Icon(Icons.Rounded.Search, contentDescription = "Поиск", tint = primaryFg, modifier = Modifier.size(22.dp))
                     }
@@ -1170,21 +1508,8 @@ private fun UnifiedYouTubeSettingsMainPage(
             }
         } else {
             Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 6.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "Настройки",
-                        color = primaryFg,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 27.sp,
-                        letterSpacing = (-0.5).sp,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.weight(1f)
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                    Text("Настройки", color = primaryFg, fontWeight = FontWeight.Bold, fontSize = 27.sp, letterSpacing = (-0.5).sp, maxLines = 1, softWrap = false, modifier = Modifier.weight(1f))
                     val hasUpd = updaterState.availableRelease != null
                     Box(
                         modifier = Modifier
@@ -1193,39 +1518,20 @@ private fun UnifiedYouTubeSettingsMainPage(
                             .clickable(onClick = onUpdateClick)
                             .padding(horizontal = 10.dp, vertical = 5.dp)
                     ) {
-                        Text(
-                            text = if (hasUpd) "Обновление" else "v$appVersion",
-                            color = if (hasUpd) Color(0xFF30D158) else secondaryFg,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 11.5.sp,
-                            maxLines = 1,
-                            softWrap = false
-                        )
+                        Text(if (hasUpd) "Обновление" else "v$appVersion", color = if (hasUpd) Color(0xFF30D158) else secondaryFg, fontWeight = FontWeight.Medium, fontSize = 11.5.sp, maxLines = 1, softWrap = false)
                     }
                 }
                 Spacer(modifier = Modifier.height(10.dp))
                 val searchFill = if (isLight) Color(0xFFEAEBF0) else Color(0xE01A1A22)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(42.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(searchFill)
-                        .padding(horizontal = 12.dp)
+                    modifier = Modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(14.dp)).background(searchFill).padding(horizontal = 12.dp)
                 ) {
                     Icon(Icons.Rounded.Search, contentDescription = null, tint = secondaryFg, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Box(modifier = Modifier.weight(1f)) {
                         if (searchQuery.isEmpty()) Text("Поиск настроек", color = secondaryFg, fontSize = 14.sp, maxLines = 1)
-                        BasicTextField(
-                            value = searchQuery,
-                            onValueChange = onSearchChange,
-                            singleLine = true,
-                            textStyle = TextStyle(color = primaryFg, fontSize = 14.sp),
-                            cursorBrush = SolidColor(switchAccent),
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        BasicTextField(value = searchQuery, onValueChange = onSearchChange, singleLine = true, textStyle = TextStyle(color = primaryFg, fontSize = 14.sp), cursorBrush = SolidColor(switchAccent), modifier = Modifier.fillMaxWidth())
                     }
                     if (searchQuery.isNotEmpty()) {
                         Icon(Icons.Rounded.Close, contentDescription = "Очистить", tint = secondaryFg, modifier = Modifier.size(18.dp).clickable { onSearchChange("") })
@@ -1252,23 +1558,13 @@ private fun UnifiedYouTubeSettingsMainPage(
                         } else {
                             found.forEachIndexed { idx, entry ->
                                 if (idx > 0 && !isYtMode) InsetDivider(isLight)
-                                AdaptiveNavRow(
-                                    icon = entry.icon,
-                                    tint = entry.tint,
-                                    title = entry.title,
-                                    subtitle = entry.subtitle,
-                                    isYtMode = isYtMode,
-                                    primaryFg = primaryFg,
-                                    secondaryFg = secondaryFg,
-                                    isLight = isLight,
-                                    onClick = { openSearchTarget(entry.target) }
-                                )
+                                AdaptiveNavRow(entry.icon, entry.tint, entry.title, entry.subtitle, isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { openSearchTarget(entry.target) }
                             }
                         }
                     }
                 }
             } else {
-                // В САМОМ ВЕРХУ — НАСТРОЙКИ МОДА (в стиле TikTok++ / ReVanced)
+                // САМЫЙ ВЕРХ — НАСТРОЙКИ МОДА
                 item {
                     if (isYtMode) {
                         Column(modifier = Modifier.fillMaxWidth()) {
@@ -1287,149 +1583,94 @@ private fun UnifiedYouTubeSettingsMainPage(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text("Настройки мода", color = primaryFg, fontWeight = FontWeight.Medium, fontSize = 16.sp)
                                     Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = "DPI: $dpiShort · ${if (sbEnabled) "SponsorBlock" else "Без SB"} · Стиль",
-                                        color = secondaryFg,
-                                        fontSize = 13.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    Text("DPI: $dpiShort · ${if (sbEnabled) "SponsorBlock" else "Без SB"} · Стиль", color = secondaryFg, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = secondaryFg, modifier = Modifier.size(20.dp))
                             }
                             Box(modifier = Modifier.fillMaxWidth().height(0.8.dp).background(ytDiv))
                         }
-                    } else Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = if (isLight) Color(0xFAFFFFFF) else Color(0xEB151822),
-                        border = BorderStroke(0.9.dp, modBadgeCol.copy(alpha = 0.55f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(22.dp))
-                            .bounceClickable(scaleDown = 0.98f) { onOpenPage("mod") }
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp)
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = if (isLight) Color(0xFAFFFFFF) else Color(0xEB151822),
+                            border = BorderStroke(0.9.dp, modBadgeCol.copy(alpha = 0.55f)),
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).bounceClickable(scaleDown = 0.98f) { onOpenPage("mod") }
                         ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(11.dp))
-                                    .background(modBadgeCol.copy(alpha = 0.2f))
-                            ) {
-                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = modBadgeCol, modifier = Modifier.size(20.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp)) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(modBadgeCol.copy(alpha = 0.2f))) {
+                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = modBadgeCol, modifier = Modifier.size(20.dp))
+                                }
+                                Spacer(modifier = Modifier.width(13.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Настройки мода", color = primaryFg, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text("${UiStyleManager.presetLabel(uiPreset)} · DPI: $dpiShort · ${if (sbEnabled) "SponsorBlock" else "Без SB"}", color = secondaryFg, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = modBadgeCol, modifier = Modifier.size(20.dp))
                             }
-                            Spacer(modifier = Modifier.width(13.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Настройки мода",
-                                    color = primaryFg,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 16.sp
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = "${UiStyleManager.presetLabel(uiPreset)} · DPI: $dpiShort · ${if (sbEnabled) "SponsorBlock" else "Без SB"}",
-                                    color = secondaryFg,
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = modBadgeCol, modifier = Modifier.size(20.dp))
                         }
                     }
                 }
 
-                // РАЗДЕЛ 1: АККАУНТ (оригинальный YouTube)
+                // АККАУНТ
                 item {
                     GroupLabel("Аккаунт", if (isYtMode) primaryFg else secondaryFg, isYtMode, boldYt = true)
                     AdaptiveGroupContainer(isYtMode, isLight) {
-                        AdaptiveNavRow(Icons.Rounded.Settings, Color(0xFF8E8E93), "Общие", null, isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { onOpenPage("general") }
+                        AdaptiveNavRow(Icons.Rounded.Settings, Color(0xFF8E8E93), "Общие", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { onOpenPage("general") }
                         if (!isYtMode) InsetDivider(isLight)
                         val accSub = when {
-                            confirmLogout -> "Нажмите ещё раз, чтобы выйти"
+                            activeAccount != null -> activeAccount.name + if (savedAccountsCount > 1) " (+${savedAccountsCount - 1})" else ""
                             isLoggedIn -> "Аккаунт Google подключён"
-                            else -> "Войти в Google"
+                            else -> "Режим инкогнито"
                         }
                         AdaptiveNavRow(
                             icon = Icons.Rounded.Person,
                             tint = Color(0xFF4285F4),
                             title = "Смена или настройка аккаунта",
                             subtitle = if (isYtMode) accSub else null,
-                            value = if (!isYtMode) (if (confirmLogout) "Выйти?" else if (isLoggedIn) "Подключён" else "Войти") else null,
-                            valueTint = if (confirmLogout) Color(0xFFFF453A) else if (isLoggedIn) Color(0xFF30D158) else switchAccent,
+                            value = if (!isYtMode) (activeAccount?.name ?: "Войти") else null,
+                            valueTint = if (isLoggedIn) Color(0xFF30D158) else switchAccent,
                             isYtMode = isYtMode,
                             primaryFg = primaryFg,
-                            secondaryFg = if (isYtMode && confirmLogout) Color(0xFFFF453A) else secondaryFg,
+                            secondaryFg = secondaryFg,
                             isLight = isLight,
-                            onClick = onAccountClick
+                            onClick = onOpenAccounts
                         )
                         if (!isYtMode) InsetDivider(isLight)
-                        AdaptiveNavRow(Icons.Rounded.Translate, Color(0xFF5AC8FA), "Языки", null, isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { onOpenPage("languages") }
+                        AdaptiveNavRow(Icons.Rounded.Translate, Color(0xFF5AC8FA), "Языки", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { onOpenPage("languages") }
                         if (!isYtMode) InsetDivider(isLight)
-                        AdaptiveNavRow(Icons.Rounded.Timer, Color(0xFFFF9F0A), "Тайм-менеджмент", null, isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { onOpenPage("timemanagement") }
+                        AdaptiveNavRow(Icons.Rounded.Timer, Color(0xFFFF9F0A), "Тайм-менеджмент", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { onOpenPage("timemanagement") }
                         if (!isYtMode) InsetDivider(isLight)
-                        AdaptiveNavRow(Icons.Rounded.History, Color(0xFF8E8E93), "Управление историей", null, isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { onOpenPage("history") }
+                        AdaptiveNavRow(Icons.Rounded.History, Color(0xFF8E8E93), "Управление историей", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { onOpenPage("history") }
                         if (!isYtMode) InsetDivider(isLight)
-                        AdaptiveNavRow(Icons.Rounded.Lock, Color(0xFF5E5CE6), "Конфиденциальность и кэш", null, isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { onOpenPage("privacy") }
+                        AdaptiveNavRow(Icons.Rounded.Lock, Color(0xFF5E5CE6), "Конфиденциальность и кэш", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { onOpenPage("privacy") }
                     }
                 }
 
-                if (isYtMode) {
-                    item { Box(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).height(0.8.dp).background(ytDiv)) }
-                }
+                if (isYtMode) item { Box(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).height(0.8.dp).background(ytDiv)) }
 
-                // РАЗДЕЛ 2: НАСТРОЙКИ ВИДЕО И АУДИО (оригинальный YouTube)
+                // НАСТРОЙКИ ВИДЕО И АУДИО
                 item {
                     GroupLabel("Настройки видео и аудио", if (isYtMode) primaryFg else secondaryFg, isYtMode, boldYt = true)
                     AdaptiveGroupContainer(isYtMode, isLight) {
-                        AdaptiveNavRow(
-                            icon = Icons.Rounded.VideoLibrary,
-                            tint = Color(0xFFFF9F0A),
-                            title = "Качество",
-                            value = "${formatQualityShort(wifiQ)} · ${formatQualityShort(mobileQ)}",
-                            isYtMode = isYtMode,
-                            primaryFg = primaryFg,
-                            secondaryFg = secondaryFg,
-                            isLight = isLight,
-                            onClick = { onOpenPage("quality") }
-                        )
+                        AdaptiveNavRow(Icons.Rounded.VideoLibrary, Color(0xFFFF9F0A), "Качество", value = if (!isYtMode) "${formatQualityShort(wifiQ)} · ${formatQualityShort(mobileQ)}" else null, isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { onOpenPage("quality") }
                         if (!isYtMode) InsetDivider(isLight)
-                        AdaptiveNavRow(Icons.Rounded.PlayArrow, Color(0xFF0A84FF), "Воспроизведение", null, isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { onOpenPage("playback") }
+                        AdaptiveNavRow(Icons.Rounded.PlayArrow, Color(0xFF0A84FF), "Воспроизведение", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { onOpenPage("playback") }
                         if (!isYtMode) InsetDivider(isLight)
-                        AdaptiveNavRow(Icons.Rounded.ClosedCaption, Color(0xFF5AC8FA), "Субтитры", null, isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { onOpenPage("subtitles") }
+                        AdaptiveNavRow(Icons.Rounded.ClosedCaption, Color(0xFF5AC8FA), "Субтитры", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { onOpenPage("subtitles") }
                         if (!isYtMode) InsetDivider(isLight)
-                        AdaptiveNavRow(Icons.Rounded.Tune, Color(0xFF30D158), "Экономия трафика", null, isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { onOpenPage("datasaver") }
+                        AdaptiveNavRow(Icons.Rounded.Tune, Color(0xFF30D158), "Экономия трафика", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { onOpenPage("datasaver") }
                         if (!isYtMode) InsetDivider(isLight)
-                        AdaptiveNavRow(Icons.Rounded.Headphones, Color(0xFFBF5AF2), "Специальные возможности", null, isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { onOpenPage("a11y") }
+                        AdaptiveNavRow(Icons.Rounded.Headphones, Color(0xFFBF5AF2), "Специальные возможности", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { onOpenPage("a11y") }
                     }
                 }
 
-                if (isYtMode) {
-                    item { Box(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).height(0.8.dp).background(ytDiv)) }
-                }
+                if (isYtMode) item { Box(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).height(0.8.dp).background(ytDiv)) }
 
-                // РАЗДЕЛ 3: СПРАВКА И ПРАВИЛА (оригинальный YouTube)
+                // СПРАВКА И ПРАВИЛА
                 item {
                     GroupLabel("Справка и правила", if (isYtMode) primaryFg else secondaryFg, isYtMode, boldYt = true)
                     AdaptiveGroupContainer(isYtMode, isLight) {
-                        AdaptiveNavRow(Icons.Rounded.Download, Color(0xFF0A84FF), "Резервная копия", null, isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight, onClick = onOpenBackup)
-                        if (!isYtMode) InsetDivider(isLight)
-                        AdaptiveNavRow(
-                            icon = Icons.Rounded.BugReport,
-                            tint = Color(0xFFFF9F0A),
-                            title = "Отчёты об ошибках",
-                            value = if (bugReports.isNotEmpty()) "${bugReports.size}" else null,
-                            isYtMode = isYtMode,
-                            primaryFg = primaryFg,
-                            secondaryFg = secondaryFg,
-                            isLight = isLight,
-                            onClick = onOpenBugs
-                        )
-                        if (!isYtMode) InsetDivider(isLight)
                         val hasUpd = updaterState.availableRelease != null
                         val updSub = when {
                             updaterState.isChecking -> "Проверка..."
@@ -1443,36 +1684,237 @@ private fun UnifiedYouTubeSettingsMainPage(
                             !updaterState.errorMessage.isNullOrBlank() -> Color(0xFFFF453A)
                             else -> secondaryFg
                         }
-                        AdaptiveNavRow(
-                            icon = Icons.Rounded.Refresh,
-                            tint = Color(0xFF34C759),
-                            title = "Обновление приложения",
-                            subtitle = updSub,
-                            value = if (!isYtMode) (if (hasUpd) "Скачать" else if (updaterState.isChecking) "..." else null) else null,
-                            valueTint = updTint,
-                            isYtMode = isYtMode,
-                            primaryFg = primaryFg,
-                            secondaryFg = if (isYtMode) updTint else secondaryFg,
-                            isLight = isLight,
-                            onClick = onUpdateClick
-                        )
+                        AdaptiveNavRow(Icons.Rounded.Refresh, Color(0xFF34C759), "Обновление приложения", subtitle = updSub, value = if (!isYtMode && hasUpd) "Скачать" else null, valueTint = updTint, isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = if (isYtMode) updTint else secondaryFg, isLight = isLight, onClick = onUpdateClick)
                         if (!isYtMode) InsetDivider(isLight)
-                        AdaptiveNavRow(
-                            icon = Icons.Rounded.Info,
-                            tint = Color(0xFF8E8E93),
-                            title = "О приложении",
-                            subtitle = if (isYtMode) "NothingTube v$appVersion" else null,
-                            value = if (!isYtMode) "v$appVersion" else null,
-                            isYtMode = isYtMode,
-                            primaryFg = primaryFg,
-                            secondaryFg = secondaryFg,
-                            isLight = isLight,
-                            onClick = { onOpenPage("about") }
-                        )
+                        AdaptiveNavRow(Icons.Rounded.BugReport, Color(0xFFFF9F0A), "Отчёты об ошибках", value = if (bugReports.isNotEmpty()) "${bugReports.size}" else null, isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight, onClick = onOpenBugs)
+                        if (!isYtMode) InsetDivider(isLight)
+                        AdaptiveNavRow(Icons.Rounded.Info, Color(0xFF8E8E93), "О приложении", subtitle = if (isYtMode) "NothingTube v$appVersion" else null, value = if (!isYtMode) "v$appVersion" else null, isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { onOpenPage("about") }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun YouTubeAccountsModalDialog(
+    accounts: List<SavedGoogleAccount>,
+    activeAccountId: String?,
+    isLight: Boolean,
+    onSelect: (String?) -> Unit,
+    onAdd: () -> Unit,
+    onRemove: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val dlgBg = if (isLight) Color.White else Color(0xFF212121)
+    val primaryFg = if (isLight) Color(0xFF0F0F0F) else Color.White
+    val secondaryFg = if (isLight) Color(0xFF606060) else Color(0xFFAAAAAA)
+    val divCol = if (isLight) Color(0xFFE5E5E5) else Color(0xFF333333)
+    val active = accounts.firstOrNull { it.id == activeAccountId }
+    val others = accounts.filter { it.id != activeAccountId }
+    var manageMode by remember { mutableStateOf(false) }
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = dlgBg,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 14.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp)
+                ) {
+                    Text("Аккаунты", color = primaryFg, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(34.dp).clip(CircleShape).clickable(onClick = onAdd)) {
+                        Icon(Icons.Rounded.Add, contentDescription = "Добавить аккаунт", tint = primaryFg, modifier = Modifier.size(24.dp))
+                    }
+                }
+                if (active != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    val letter = active.name.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "G"
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().clickable { onDismiss() }.padding(horizontal = 18.dp, vertical = 10.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(42.dp).clip(CircleShape).background(Color(0xFF1A5A4A))) {
+                            if (!active.avatarUrl.isNullOrBlank()) {
+                                AsyncImage(model = active.avatarUrl, contentDescription = active.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            } else {
+                                Text(letter, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(active.name, color = primaryFg, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (active.handle.isNotBlank()) {
+                                Text(active.handle, color = secondaryFg, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        if (manageMode) {
+                            Icon(Icons.Rounded.Delete, contentDescription = "Удалить", tint = Color(0xFFFF453A), modifier = Modifier.size(20.dp).clickable { onRemove(active.id) })
+                        } else {
+                            Icon(Icons.Rounded.Check, contentDescription = "Активен", tint = Color(0xFF3EA6FF), modifier = Modifier.size(21.dp))
+                        }
+                    }
+                }
+                if (others.isNotEmpty()) {
+                    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).height(0.8.dp).background(divCol))
+                    Text("Другие аккаунты", color = primaryFg, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp))
+                    others.forEach { acc ->
+                        val letter = acc.name.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "G"
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().clickable { onSelect(acc.id) }.padding(horizontal = 18.dp, vertical = 10.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(38.dp).clip(CircleShape).background(Color(0xFFD81B60))) {
+                                if (!acc.avatarUrl.isNullOrBlank()) {
+                                    AsyncImage(model = acc.avatarUrl, contentDescription = acc.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                } else {
+                                    Text(letter, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(acc.name, color = primaryFg, fontWeight = FontWeight.Medium, fontSize = 15.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (acc.handle.isNotBlank()) {
+                                    Text(acc.handle, color = secondaryFg, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            if (manageMode) {
+                                Icon(Icons.Rounded.Delete, contentDescription = "Удалить", tint = Color(0xFFFF453A), modifier = Modifier.size(20.dp).clickable { onRemove(acc.id) })
+                            }
+                        }
+                    }
+                }
+                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).height(0.8.dp).background(divCol))
+                Text(
+                    text = "Добавить аккаунт",
+                    color = primaryFg,
+                    fontSize = 15.5.sp,
+                    modifier = Modifier.fillMaxWidth().clickable(onClick = onAdd).padding(horizontal = 18.dp, vertical = 11.dp)
+                )
+                Text(
+                    text = if (activeAccountId == null) "Режим инкогнито включён" else "Включить режим инкогнито",
+                    color = if (activeAccountId == null) Color(0xFF3EA6FF) else primaryFg,
+                    fontSize = 15.5.sp,
+                    modifier = Modifier.fillMaxWidth().clickable { onSelect(null) }.padding(horizontal = 18.dp, vertical = 11.dp)
+                )
+                if (accounts.isNotEmpty()) {
+                    Text(
+                        text = if (manageMode) "Готово" else "Управление аккаунтами",
+                        color = if (manageMode) Color(0xFF3EA6FF) else primaryFg,
+                        fontSize = 15.5.sp,
+                        modifier = Modifier.fillMaxWidth().clickable { manageMode = !manageMode }.padding(horizontal = 18.dp, vertical = 11.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun YouTubeChoiceDialog(
+    title: String,
+    options: List<Pair<String, String>>,
+    selectedId: String,
+    isLight: Boolean,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val bg = if (isLight) Color.White else Color(0xFF282828)
+    val primaryFg = if (isLight) Color(0xFF0F0F0F) else Color.White
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(shape = RoundedCornerShape(14.dp), color = bg, modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp)) {
+                Text(title, color = primaryFg, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+                options.forEach { (id, label) ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            NothingHaptics.tick()
+                            onSelect(id)
+                        }.padding(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        RadioButton(
+                            selected = id == selectedId,
+                            onClick = { NothingHaptics.tick(); onSelect(id) },
+                            colors = RadioButtonDefaults.colors(selectedColor = Color(0xFF3EA6FF), unselectedColor = Color(0xFF909090))
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(label, color = primaryFg, fontSize = 15.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun YtSimpleTextRow(title: String, subtitle: String?, primaryFg: Color, secondaryFg: Color, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable {
+                NothingHaptics.tick()
+                onClick()
+            }
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+    ) {
+        Text(title, color = primaryFg, fontWeight = FontWeight.Medium, fontSize = 16.sp)
+        if (!subtitle.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(subtitle, color = secondaryFg, fontSize = 13.5.sp, lineHeight = 18.sp)
+        }
+    }
+}
+
+@Composable
+private fun YtValueRow(title: String, value: String, primaryFg: Color, secondaryFg: Color, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable {
+                NothingHaptics.tick()
+                onClick()
+            }
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+    ) {
+        Text(title, color = primaryFg, fontWeight = FontWeight.Medium, fontSize = 15.5.sp, modifier = Modifier.weight(1f))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(value, color = secondaryFg, fontSize = 13.5.sp)
+            Spacer(modifier = Modifier.width(4.dp))
+            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = secondaryFg, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+@Composable
+private fun YtRadioOptionRow(title: String, subtitle: String, selected: Boolean, primaryFg: Color, secondaryFg: Color, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable {
+                NothingHaptics.tick()
+                onClick()
+            }
+            .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(title, color = primaryFg, fontWeight = FontWeight.Medium, fontSize = 16.sp)
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(subtitle, color = secondaryFg, fontSize = 13.5.sp, lineHeight = 18.sp)
+        }
+        RadioButton(
+            selected = selected,
+            onClick = { NothingHaptics.tick(); onClick() },
+            colors = RadioButtonDefaults.colors(selectedColor = Color(0xFF3EA6FF), unselectedColor = Color(0xFF909090))
+        )
     }
 }
 
@@ -1483,60 +1925,34 @@ private fun GroupLabel(title: String, color: Color, isYtMode: Boolean, boldYt: B
         color = color,
         fontWeight = if (isYtMode && boldYt) FontWeight.Bold else if (isYtMode) FontWeight.SemiBold else FontWeight.Medium,
         fontSize = if (isYtMode && boldYt) 18.sp else if (isYtMode) 13.5.sp else 12.5.sp,
-        modifier = Modifier.padding(
-            start = if (isYtMode) 16.dp else 12.dp,
-            top = if (isYtMode) 12.dp else 0.dp,
-            bottom = 6.dp
-        )
+        modifier = Modifier.padding(start = if (isYtMode) 16.dp else 12.dp, top = if (isYtMode) 12.dp else 0.dp, bottom = 6.dp)
     )
 }
 
 @Composable
 private fun AdaptiveGroupContainer(isYtMode: Boolean, isLight: Boolean, content: @Composable ColumnScope.() -> Unit) {
-    if (isYtMode) {
-        Column(modifier = Modifier.fillMaxWidth(), content = content)
-    } else {
-        InsetGroupCard(isLight, content)
-    }
+    if (isYtMode) Column(modifier = Modifier.fillMaxWidth(), content = content)
+    else InsetGroupCard(isLight, content)
 }
 
 @Composable
 private fun AdaptiveDivider(isYtMode: Boolean, isLight: Boolean, indented: Boolean = true) {
-    if (isYtMode) {
-        Box(modifier = Modifier.fillMaxWidth().height(0.6.dp).background(if (isLight) Color(0xFFE5E5E5) else Color(0xFF242424)))
-    } else {
-        InsetDivider(isLight, indented)
-    }
+    if (isYtMode) Box(modifier = Modifier.fillMaxWidth().height(0.6.dp).background(if (isLight) Color(0xFFE5E5E5) else Color(0xFF242424)))
+    else InsetDivider(isLight, indented)
 }
 
 @Composable
 private fun InsetGroupCard(isLight: Boolean, content: @Composable ColumnScope.() -> Unit) {
     val fill = if (isLight) Color(0xFAFFFFFF) else Color(0xEB15151B)
-    val borderBrush = Brush.verticalGradient(
-        listOf(
-            if (isLight) Color(0xFFE2E2EC) else Color(0x20FFFFFF),
-            if (isLight) Color(0xFFEAEAF2) else Color(0x0AFFFFFF)
-        )
-    )
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = fill,
-        border = BorderStroke(0.65.dp, borderBrush),
-        modifier = Modifier.fillMaxWidth()
-    ) {
+    val borderBrush = Brush.verticalGradient(listOf(if (isLight) Color(0xFFE2E2EC) else Color(0x20FFFFFF), if (isLight) Color(0xFFEAEAF2) else Color(0x0AFFFFFF)))
+    Surface(shape = RoundedCornerShape(22.dp), color = fill, border = BorderStroke(0.65.dp, borderBrush), modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.fillMaxWidth(), content = content)
     }
 }
 
 @Composable
 private fun InsetDivider(isLight: Boolean, indented: Boolean = true) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = if (indented) 60.dp else 16.dp, end = 16.dp)
-            .height(0.55.dp)
-            .background(if (isLight) Color(0xFFE8E8F0) else Color(0x16FFFFFF))
-    )
+    Box(modifier = Modifier.fillMaxWidth().padding(start = if (indented) 60.dp else 16.dp, end = 16.dp).height(0.55.dp).background(if (isLight) Color(0xFFE8E8F0) else Color(0x16FFFFFF)))
 }
 
 @Composable
@@ -1558,13 +1974,7 @@ private fun AdaptiveNavRow(
     if (isYtMode) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable {
-                    NothingHaptics.tick()
-                    onClick()
-                }
-                .padding(horizontal = 16.dp, vertical = 14.dp)
+            modifier = Modifier.fillMaxWidth().clickable { NothingHaptics.tick(); onClick() }.padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
             Icon(icon, contentDescription = null, tint = primaryFg, modifier = Modifier.size(22.dp))
             Spacer(modifier = Modifier.width(20.dp))
@@ -1583,21 +1993,9 @@ private fun AdaptiveNavRow(
     } else {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable {
-                    NothingHaptics.tick()
-                    onClick()
-                }
-                .padding(horizontal = 14.dp, vertical = 12.dp)
+            modifier = Modifier.fillMaxWidth().clickable { NothingHaptics.tick(); onClick() }.padding(horizontal = 14.dp, vertical = 12.dp)
         ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(tint.copy(alpha = if (isLight) 0.14f else 0.18f))
-            ) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(32.dp).clip(RoundedCornerShape(9.dp)).background(tint.copy(alpha = if (isLight) 0.14f else 0.18f))) {
                 Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
             }
             Spacer(modifier = Modifier.width(14.dp))
@@ -1635,27 +2033,18 @@ private fun AdaptiveSwitchRow(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable {
-                NothingHaptics.tick()
-                onCheckedChange(!checked)
-            }
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+        modifier = Modifier.fillMaxWidth().clickable { NothingHaptics.tick(); onCheckedChange(!checked) }.padding(horizontal = 16.dp, vertical = 11.dp)
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(title, color = primaryFg, fontWeight = FontWeight.Medium, fontSize = 14.5.sp)
+            Text(title, color = primaryFg, fontWeight = FontWeight.Medium, fontSize = 15.sp)
             if (!subtitle.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(2.dp))
-                Text(subtitle, color = secondaryFg, fontSize = 12.sp, lineHeight = 15.5.sp)
+                Text(subtitle, color = secondaryFg, fontSize = 12.5.sp, lineHeight = 16.5.sp)
             }
         }
         Switch(
             checked = checked,
-            onCheckedChange = {
-                NothingHaptics.tick()
-                onCheckedChange(it)
-            },
+            onCheckedChange = { NothingHaptics.tick(); onCheckedChange(it) },
             colors = SwitchDefaults.colors(
                 checkedThumbColor = if (accent.luminance() > 0.72f) Color(0xFF111116) else Color.White,
                 checkedTrackColor = accent,
@@ -1669,21 +2058,11 @@ private fun AdaptiveSwitchRow(
 }
 
 @Composable
-private fun AdaptiveActionRow(
-    title: String,
-    subtitle: String,
-    actionLabel: String,
-    primaryFg: Color,
-    secondaryFg: Color,
-    isLight: Boolean,
-    onAction: () -> Unit
-) {
+private fun AdaptiveActionRow(title: String, subtitle: String, actionLabel: String, primaryFg: Color, secondaryFg: Color, isLight: Boolean, onAction: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 11.dp)
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp)
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
             Text(title, color = primaryFg, fontWeight = FontWeight.Medium, fontSize = 14.5.sp)
@@ -1703,14 +2082,7 @@ private fun AdaptiveActionRow(
 }
 
 @Composable
-private fun AdaptiveChip(
-    label: String,
-    selected: Boolean,
-    accent: Color,
-    isLight: Boolean,
-    isYtMode: Boolean,
-    onClick: () -> Unit
-) {
+private fun AdaptiveChip(label: String, selected: Boolean, accent: Color, isLight: Boolean, isYtMode: Boolean, onClick: () -> Unit) {
     val bg = when {
         isYtMode && selected && isLight -> Color(0xFF0F0F0F)
         isYtMode && selected -> Color.White
@@ -1750,54 +2122,28 @@ private fun SettingsSubPage(
 ) {
     val ytBg = if (isLight) Color.White else Color(0xFF0F0F0F)
     val ytDiv = if (isLight) Color(0xFFE5E5E5) else Color(0xFF242424)
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .then(if (isYtMode) Modifier.background(ytBg).navigationBarsPadding() else Modifier)
-    ) {
+    Column(modifier = Modifier.fillMaxSize().then(if (isYtMode) Modifier.background(ytBg).navigationBarsPadding() else Modifier)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = if (isYtMode) 8.dp else 14.dp, vertical = 8.dp)
+            modifier = Modifier.fillMaxWidth().padding(horizontal = if (isYtMode) 8.dp else 14.dp, vertical = 8.dp)
         ) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(if (isYtMode) 40.dp else 36.dp)
                     .clip(CircleShape)
-                    .then(
-                        if (isYtMode) Modifier
-                        else Modifier
-                            .background(if (isLight) Color(0xFFECECF2) else Color(0xE01C1C24))
-                            .border(0.6.dp, if (isLight) Color(0xFFDDDDE6) else Color(0x20FFFFFF), CircleShape)
-                    )
+                    .then(if (isYtMode) Modifier else Modifier.background(if (isLight) Color(0xFFECECF2) else Color(0xE01C1C24)).border(0.6.dp, if (isLight) Color(0xFFDDDDE6) else Color(0x20FFFFFF), CircleShape))
                     .bounceClickable(scaleDown = 0.92f, onClick = onBack)
             ) {
                 Icon(Icons.Rounded.ArrowBack, contentDescription = "Назад", tint = primaryFg, modifier = Modifier.size(if (isYtMode) 22.dp else 18.dp))
             }
-            Text(
-                text = title,
-                color = primaryFg,
-                fontWeight = FontWeight.Bold,
-                fontSize = 20.sp,
-                letterSpacing = (-0.3).sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Text(title, color = primaryFg, fontWeight = FontWeight.Bold, fontSize = 20.sp, letterSpacing = (-0.3).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (isYtMode) {
-            Box(modifier = Modifier.fillMaxWidth().height(0.6.dp).background(ytDiv))
-        }
+        if (isYtMode) Box(modifier = Modifier.fillMaxWidth().height(0.6.dp).background(ytDiv))
         LazyColumn(
-            contentPadding = PaddingValues(
-                start = if (isYtMode) 0.dp else 16.dp,
-                end = if (isYtMode) 0.dp else 16.dp,
-                top = 6.dp,
-                bottom = if (isYtMode) 36.dp else 152.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(if (isYtMode) 6.dp else 14.dp),
+            contentPadding = PaddingValues(start = if (isYtMode) 0.dp else 16.dp, end = if (isYtMode) 0.dp else 16.dp, top = 6.dp, bottom = if (isYtMode) 36.dp else 152.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isYtMode) 4.dp else 14.dp),
             modifier = Modifier.weight(1f).fillMaxWidth(),
             content = content
         )

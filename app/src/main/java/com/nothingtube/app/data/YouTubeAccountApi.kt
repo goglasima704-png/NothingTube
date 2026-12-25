@@ -129,17 +129,18 @@ object YouTubeAccountApi {
         videoId: String?,
         continuation: String?
     ): JSONObject {
+        val restricted = AppSettings.restrictedModeEnabled.value
         val clientJson = JSONObject().apply {
             put("clientName", "WEB")
             put("clientVersion", WEB_VERSION)
             put("hl", "ru")
-            put("gl", "RU")
+            put("gl", AppSettings.contentRegion.value)
             put("utcOffsetMinutes", 180)
         }
         val payload = JSONObject().apply {
             put("context", JSONObject().put("client", clientJson))
-            put("racyCheckOk", true)
-            put("contentCheckOk", true)
+            put("racyCheckOk", !restricted)
+            put("contentCheckOk", !restricted)
             if (!continuation.isNullOrBlank()) {
                 put("continuation", continuation)
             } else {

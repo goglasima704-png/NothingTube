@@ -58,6 +58,7 @@ object NothingImageLoader {
                     }
                     .allowHardware(true)
                     .allowRgb565(true)
+                    .bitmapFactoryMaxParallelism(if (lowEnd) 2 else 4)
                     .crossfade(false)
                     .respectCacheHeaders(false)
                     .build()

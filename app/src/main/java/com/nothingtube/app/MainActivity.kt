@@ -542,6 +542,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            try {
+                coil.Coil.imageLoader(applicationContext).memoryCache?.clear()
+            } catch (_: Throwable) {
+            }
+            if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+                com.nothingtube.app.ui.components.FeedPreviewPlayerManager.stop()
+            }
+        }
+    }
+
     override fun onDestroy() {
         com.nothingtube.app.ui.components.FeedPreviewPlayerManager.release()
         try {
@@ -647,7 +660,47 @@ private fun NothingTubeApp() {
     val devOverlayEnabled by com.nothingtube.app.data.DevModeManager.devOverlayEnabled.collectAsState()
     val isDevUnlocked by com.nothingtube.app.data.DevModeManager.isUnlocked.collectAsState()
     val feedLivePreviewEnabled by AppSettings.feedLivePreviewEnabled.collectAsState()
+    val feedPreviewWifiOnly by AppSettings.feedPreviewWifiOnly.collectAsState()
+    val breakReminderMin by AppSettings.breakReminderMinutes.collectAsState()
+    val bedtimeEnabled by AppSettings.bedtimeReminderEnabled.collectAsState()
+    val bedtimeHour by AppSettings.bedtimeHour.collectAsState()
+    val shortsLimitMin by AppSettings.shortsDailyLimitMinutes.collectAsState()
+    var wellnessAlertTitle by remember { mutableStateOf<String?>(null) }
+    var wellnessAlertBody by remember { mutableStateOf<String?>(null) }
     var activePreviewUrl by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(breakReminderMin) {
+        if (breakReminderMin <= 0) return@LaunchedEffect
+        while (true) {
+            delay(breakReminderMin * 60_000L)
+            wellnessAlertTitle = "Пора сделать перерыв"
+            wellnessAlertBody = "Вы смотрите видео уже $breakReminderMin мин. Отдохните пару минут."
+        }
+    }
+    LaunchedEffect(bedtimeEnabled, bedtimeHour) {
+        if (!bedtimeEnabled) return@LaunchedEffect
+        var shownToday = -1
+        while (true) {
+            val cal = java.util.Calendar.getInstance()
+            val h = cal.get(java.util.Calendar.HOUR_OF_DAY)
+            val day = cal.get(java.util.Calendar.DAY_OF_YEAR)
+            if (h == bedtimeHour && shownToday != day) {
+                shownToday = day
+                wellnessAlertTitle = "Пора спать"
+                wellnessAlertBody = "Уже $bedtimeHour:00 — напоминание о времени сна из Тайм-менеджмента."
+            }
+            delay(60_000L)
+        }
+    }
+    LaunchedEffect(selectedTab, shortsLimitMin) {
+        if (selectedTab == "shorts" && shortsLimitMin > 0) {
+            delay(shortsLimitMin * 60_000L)
+            if (selectedTab == "shorts") {
+                wellnessAlertTitle = "Лимит Shorts исчерпан"
+                wellnessAlertBody = "Вы достигли дневного ограничения Shorts ($shortsLimitMin мин)."
+                selectedTab = "feed"
+            }
+        }
+    }
     val antiSpoilerEnabled by com.nothingtube.app.data.ContentFilterManager.enabled.collectAsState()
     val antiSpoilerWords by com.nothingtube.app.data.ContentFilterManager.blockedWords.collectAsState()
     val antiSpoilerChannels by com.nothingtube.app.data.ContentFilterManager.blockedChannels.collectAsState()
@@ -858,7 +911,7 @@ private fun NothingTubeApp() {
         feedItems.size,
         extraFeedItems.size
     ) {
-        if (selectedTab != "feed" || isSearchOpen || activeVideo != null || !feedLivePreviewEnabled || liteModeEnabled || turboScrollEnabled || feedListState.isScrollInProgress) {
+        if (selectedTab != "feed" || isSearchOpen || activeVideo != null || !feedLivePreviewEnabled || (feedPreviewWifiOnly && !AppSettings.isWifiConnected(context)) || liteModeEnabled || turboScrollEnabled || feedListState.isScrollInProgress) {
             activePreviewUrl = null
             com.nothingtube.app.ui.components.FeedPreviewPlayerManager.stop()
             return@LaunchedEffect
@@ -1576,6 +1629,32 @@ private fun NothingTubeApp() {
         }
         if (showBackupDialog) {
             SettingsBackupDialog(onDismiss = { showBackupDialog = false })
+        }
+        if (wellnessAlertTitle != null) {
+            Dialog(onDismissRequest = { wellnessAlertTitle = null }) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = if (NothingColors.isLightTheme) Color.White else Color(0xFF212121),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(20.dp)) {
+                        Text(wellnessAlertTitle ?: "", color = NothingColors.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Text(wellnessAlertBody ?: "", color = NothingColors.TextSecondary, fontSize = 14.sp, lineHeight = 20.sp)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .align(Alignment.End)
+                                .clip(CircleShape)
+                                .background(Color(0xFF3EA6FF))
+                                .clickable { wellnessAlertTitle = null }
+                                .padding(horizontal = 18.dp, vertical = 9.dp)
+                        ) {
+                            Text("Понятно", color = Color(0xFF0F0F0F), fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                        }
+                    }
+                }
+            }
         }
         if (showPlayerOverlayDialog) {
             PlayerOverlayCustomizerDialog(
@@ -3374,6 +3453,28 @@ private fun NothingTubeApp() {
                                 isLoggedIn = false
                                 feedRefreshNonce++
                                 logLines = NetworkClient.getLogs()
+                            },
+                            onAddAccount = {
+                                isAddingExtraAccount = true
+                                showLoginScreen = true
+                            },
+                            onSwitchAccount = { accId ->
+                                YouTubeAuthManager.switchToAccount(accId)
+                                isLoggedIn = YouTubeAuthManager.isLoggedIn()
+                                AppSessionCache.feedItems = emptyList()
+                                feedRefreshNonce++
+                                notifRefreshNonce++
+                            },
+                            onRemoveAccount = { accId ->
+                                YouTubeAuthManager.removeAccount(accId)
+                                isLoggedIn = YouTubeAuthManager.isLoggedIn()
+                                AppSessionCache.feedItems = emptyList()
+                                feedRefreshNonce++
+                                notifRefreshNonce++
+                            },
+                            onRegionChanged = {
+                                AppSessionCache.feedItems = emptyList()
+                                feedRefreshNonce++
                             },
                             onOpenUiCustomizer = { showUiCustomizerDialog = true },
                             onOpenSponsorBlock = { showSponsorBlockDialog = true },

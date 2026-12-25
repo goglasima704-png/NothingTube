@@ -107,6 +107,19 @@ object AppSettings {
     private const val KEY_ASK_LINK_OPEN = "sys_ask_link_open"
     private const val KEY_FEED_LIVE_PREVIEW = "feed_live_preview"
     private const val KEY_AUTO_DL_FAV_CHANNELS = "dl_auto_fav_channels"
+    private const val KEY_FEED_PREVIEW_WIFI_ONLY = "feed_preview_wifi_only"
+    private const val KEY_AUTOPLAY_NEXT = "player_autoplay_next"
+    private const val KEY_CAPTIONS_DEFAULT = "player_captions_default"
+    private const val KEY_STATS_NERDS_DEFAULT = "player_stats_nerds_default"
+    private const val KEY_RESTRICTED_MODE = "yt_restricted_mode"
+    private const val KEY_CONTENT_REGION = "yt_content_region"
+    private const val KEY_HIGH_AUDIO_QUALITY = "player_high_audio_quality"
+    private const val KEY_A11Y_CONTROLS = "a11y_controls_enabled"
+    private const val KEY_A11Y_HIDE_SEC = "a11y_hide_sec"
+    private const val KEY_BREAK_REMINDER_MIN = "tm_break_reminder_min"
+    private const val KEY_BEDTIME_ENABLED = "tm_bedtime_enabled"
+    private const val KEY_BEDTIME_HOUR = "tm_bedtime_hour"
+    private const val KEY_SHORTS_LIMIT_MIN = "tm_shorts_limit_min"
 
     val defaultNavTabOrder = listOf("feed", "chats", "shorts", "downloads", "profile", "system")
     val defaultSbCategories = setOf("sponsor", "selfpromo")
@@ -400,6 +413,45 @@ object AppSettings {
     private val _autoDownloadFavChannels = MutableStateFlow(true)
     val autoDownloadFavChannels: StateFlow<Boolean> = _autoDownloadFavChannels.asStateFlow()
 
+    private val _feedPreviewWifiOnly = MutableStateFlow(false)
+    val feedPreviewWifiOnly: StateFlow<Boolean> = _feedPreviewWifiOnly.asStateFlow()
+
+    private val _autoplayNextEnabled = MutableStateFlow(true)
+    val autoplayNextEnabled: StateFlow<Boolean> = _autoplayNextEnabled.asStateFlow()
+
+    private val _captionsDefaultEnabled = MutableStateFlow(false)
+    val captionsDefaultEnabled: StateFlow<Boolean> = _captionsDefaultEnabled.asStateFlow()
+
+    private val _statsForNerdsDefault = MutableStateFlow(false)
+    val statsForNerdsDefault: StateFlow<Boolean> = _statsForNerdsDefault.asStateFlow()
+
+    private val _restrictedModeEnabled = MutableStateFlow(false)
+    val restrictedModeEnabled: StateFlow<Boolean> = _restrictedModeEnabled.asStateFlow()
+
+    private val _contentRegion = MutableStateFlow("RU")
+    val contentRegion: StateFlow<String> = _contentRegion.asStateFlow()
+
+    private val _highAudioQuality = MutableStateFlow(true)
+    val highAudioQuality: StateFlow<Boolean> = _highAudioQuality.asStateFlow()
+
+    private val _a11yControlsEnabled = MutableStateFlow(false)
+    val a11yControlsEnabled: StateFlow<Boolean> = _a11yControlsEnabled.asStateFlow()
+
+    private val _a11yHideDelaySec = MutableStateFlow(0)
+    val a11yHideDelaySec: StateFlow<Int> = _a11yHideDelaySec.asStateFlow()
+
+    private val _breakReminderMinutes = MutableStateFlow(0)
+    val breakReminderMinutes: StateFlow<Int> = _breakReminderMinutes.asStateFlow()
+
+    private val _bedtimeReminderEnabled = MutableStateFlow(false)
+    val bedtimeReminderEnabled: StateFlow<Boolean> = _bedtimeReminderEnabled.asStateFlow()
+
+    private val _bedtimeHour = MutableStateFlow(23)
+    val bedtimeHour: StateFlow<Int> = _bedtimeHour.asStateFlow()
+
+    private val _shortsDailyLimitMinutes = MutableStateFlow(0)
+    val shortsDailyLimitMinutes: StateFlow<Int> = _shortsDailyLimitMinutes.asStateFlow()
+
     fun init(context: Context) {
         if (prefs == null) {
             val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -549,6 +601,20 @@ object AppSettings {
             _askBeforeOpeningLinks.value = sp.getBoolean(KEY_ASK_LINK_OPEN, true)
             _feedLivePreviewEnabled.value = sp.getBoolean(KEY_FEED_LIVE_PREVIEW, true)
             _autoDownloadFavChannels.value = sp.getBoolean(KEY_AUTO_DL_FAV_CHANNELS, true)
+            _feedPreviewWifiOnly.value = sp.getBoolean(KEY_FEED_PREVIEW_WIFI_ONLY, false)
+            _autoplayNextEnabled.value = sp.getBoolean(KEY_AUTOPLAY_NEXT, true)
+            _captionsDefaultEnabled.value = sp.getBoolean(KEY_CAPTIONS_DEFAULT, false)
+            _statsForNerdsDefault.value = sp.getBoolean(KEY_STATS_NERDS_DEFAULT, false)
+            _restrictedModeEnabled.value = sp.getBoolean(KEY_RESTRICTED_MODE, false)
+            val savedReg = sp.getString(KEY_CONTENT_REGION, "RU") ?: "RU"
+            _contentRegion.value = if (savedReg in listOf("RU", "US", "DE", "KZ", "GB", "JP")) savedReg else "RU"
+            _highAudioQuality.value = sp.getBoolean(KEY_HIGH_AUDIO_QUALITY, true)
+            _a11yControlsEnabled.value = sp.getBoolean(KEY_A11Y_CONTROLS, false)
+            _a11yHideDelaySec.value = sp.getInt(KEY_A11Y_HIDE_SEC, 0).coerceIn(0, 60)
+            _breakReminderMinutes.value = sp.getInt(KEY_BREAK_REMINDER_MIN, 0).coerceIn(0, 240)
+            _bedtimeReminderEnabled.value = sp.getBoolean(KEY_BEDTIME_ENABLED, false)
+            _bedtimeHour.value = sp.getInt(KEY_BEDTIME_HOUR, 23).coerceIn(0, 23)
+            _shortsDailyLimitMinutes.value = sp.getInt(KEY_SHORTS_LIMIT_MIN, 0).coerceIn(0, 240)
         }
     }
 
@@ -560,6 +626,85 @@ object AppSettings {
     fun setAutoDownloadFavChannels(enabled: Boolean) {
         _autoDownloadFavChannels.value = enabled
         prefs?.edit()?.putBoolean(KEY_AUTO_DL_FAV_CHANNELS, enabled)?.apply()
+    }
+
+    fun setFeedPreviewWifiOnly(enabled: Boolean) {
+        _feedPreviewWifiOnly.value = enabled
+        prefs?.edit()?.putBoolean(KEY_FEED_PREVIEW_WIFI_ONLY, enabled)?.apply()
+    }
+
+    fun setAutoplayNextEnabled(enabled: Boolean) {
+        _autoplayNextEnabled.value = enabled
+        prefs?.edit()?.putBoolean(KEY_AUTOPLAY_NEXT, enabled)?.apply()
+    }
+
+    fun setCaptionsDefaultEnabled(enabled: Boolean) {
+        _captionsDefaultEnabled.value = enabled
+        prefs?.edit()?.putBoolean(KEY_CAPTIONS_DEFAULT, enabled)?.apply()
+    }
+
+    fun setStatsForNerdsDefault(enabled: Boolean) {
+        _statsForNerdsDefault.value = enabled
+        prefs?.edit()?.putBoolean(KEY_STATS_NERDS_DEFAULT, enabled)?.apply()
+    }
+
+    fun setRestrictedModeEnabled(enabled: Boolean) {
+        _restrictedModeEnabled.value = enabled
+        prefs?.edit()?.putBoolean(KEY_RESTRICTED_MODE, enabled)?.apply()
+    }
+
+    fun setContentRegion(code: String) {
+        val safe = if (code in listOf("RU", "US", "DE", "KZ", "GB", "JP")) code else "RU"
+        _contentRegion.value = safe
+        prefs?.edit()?.putString(KEY_CONTENT_REGION, safe)?.apply()
+    }
+
+    fun contentRegionLabel(code: String): String = when (code) {
+        "US" -> "США"
+        "DE" -> "Германия"
+        "KZ" -> "Казахстан"
+        "GB" -> "Великобритания"
+        "JP" -> "Япония"
+        else -> "Россия"
+    }
+
+    fun setHighAudioQuality(high: Boolean) {
+        _highAudioQuality.value = high
+        prefs?.edit()?.putBoolean(KEY_HIGH_AUDIO_QUALITY, high)?.apply()
+    }
+
+    fun setA11yControlsEnabled(enabled: Boolean) {
+        _a11yControlsEnabled.value = enabled
+        prefs?.edit()?.putBoolean(KEY_A11Y_CONTROLS, enabled)?.apply()
+    }
+
+    fun setA11yHideDelaySec(sec: Int) {
+        val safe = sec.coerceIn(0, 60)
+        _a11yHideDelaySec.value = safe
+        prefs?.edit()?.putInt(KEY_A11Y_HIDE_SEC, safe)?.apply()
+    }
+
+    fun setBreakReminderMinutes(mins: Int) {
+        val safe = mins.coerceIn(0, 240)
+        _breakReminderMinutes.value = safe
+        prefs?.edit()?.putInt(KEY_BREAK_REMINDER_MIN, safe)?.apply()
+    }
+
+    fun setBedtimeReminderEnabled(enabled: Boolean) {
+        _bedtimeReminderEnabled.value = enabled
+        prefs?.edit()?.putBoolean(KEY_BEDTIME_ENABLED, enabled)?.apply()
+    }
+
+    fun setBedtimeHour(hour: Int) {
+        val safe = hour.coerceIn(0, 23)
+        _bedtimeHour.value = safe
+        prefs?.edit()?.putInt(KEY_BEDTIME_HOUR, safe)?.apply()
+    }
+
+    fun setShortsDailyLimitMinutes(mins: Int) {
+        val safe = mins.coerceIn(0, 240)
+        _shortsDailyLimitMinutes.value = safe
+        prefs?.edit()?.putInt(KEY_SHORTS_LIMIT_MIN, safe)?.apply()
     }
 
     fun setAskBeforeOpeningLinks(enabled: Boolean) {
