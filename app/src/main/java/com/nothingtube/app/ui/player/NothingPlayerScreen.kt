@@ -1022,6 +1022,7 @@ fun NothingPlayerScreen(
     var isAutoQualityMode by remember(initialVideo.url) { mutableStateOf(initialNetPrefHeight == 0) }
     var pendingDirectQuality by remember(initialVideo.url) { mutableStateOf<VideoQualityOption?>(null) }
     var seamlessSwitchInProgress by remember(initialVideo.url) { mutableStateOf(false) }
+    var swapFreezeFrame by remember(initialVideo.url) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     var qualitySwitchToast by remember(initialVideo.url) { mutableStateOf<String?>(null) }
     var recentBufferingStalls by remember(initialVideo.url) { mutableStateOf(0) }
     var lastAutoSwitchAtMs by remember(initialVideo.url) { mutableStateOf(0L) }
@@ -1248,6 +1249,7 @@ fun NothingPlayerScreen(
                 exoFirstFrame = true
                 exoReady = true
                 seamlessSwitchInProgress = false
+                swapFreezeFrame = null
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -1480,6 +1482,12 @@ fun NothingPlayerScreen(
             qualitySwitchToast = null
         }
     }
+    LaunchedEffect(swapFreezeFrame) {
+        if (swapFreezeFrame != null) {
+            delay(1_400L)
+            swapFreezeFrame = null
+        }
+    }
     LaunchedEffect(pendingDirectQuality, initialVideo.url) {
         val target = pendingDirectQuality ?: return@LaunchedEffect
         if (playFromLocal || useWebFallback || useMasterHls) {
@@ -1493,17 +1501,17 @@ fun NothingPlayerScreen(
         if (!isAutoQualityMode) {
             qualitySwitchToast = "Подгрузка ${target.label}..."
         }
-        val preloadPosMs = (exoPlayer.currentPosition - 400L).coerceAtLeast(0L)
         val ok = preloadQualityForSeamlessSwap(
             context = context,
             quality = target,
-            positionMs = preloadPosMs,
+            getCurrentPosMs = { exoPlayer.currentPosition.coerceAtLeast(0L) },
             createUpstream = { ua ->
                 val hf = OkHttpDataSource.Factory(NetworkClient.streamingHttpClient).setUserAgent(ua)
                 YouTubeChunkedDataSource(hf.createDataSource())
             }
         )
         if (pendingDirectQuality == target) {
+            swapFreezeFrame = captureSwapFreezeFrame(playerViewRef)
             seamlessSwitchInProgress = true
             selectedDirectQuality = target
             pendingDirectQuality = null
@@ -1512,9 +1520,9 @@ fun NothingPlayerScreen(
                 ok -> "Качество: ${target.label}"
                 else -> "Переключено на ${target.label}"
             }
-            delay(800L)
+            delay(900L)
             seamlessSwitchInProgress = false
-            delay(8_000L)
+            delay(10_000L)
             SeamlessQualityCache.clearForOtherUrls(target.videoUrl, target.audioUrl)
         }
     }
@@ -1648,12 +1656,17 @@ fun NothingPlayerScreen(
             } catch (_: Throwable) {
             }
         }
-        exoPlayer.setMediaSource(finalSource)
+        val resumePlayNow = if (sameVideo) (keepPlaying || exoPlayer.isPlaying || seamlessSwitchInProgress) else true
+        if (resumeMs > 500L) {
+            exoPlayer.setMediaSource(finalSource, resumeMs)
+        } else {
+            exoPlayer.setMediaSource(finalSource)
+        }
         exoPlayer.prepare()
-        if (resumeMs > 500L) exoPlayer.seekTo(resumeMs)
         exoPlayer.setPlaybackSpeed(playbackRate)
         exoPlayer.volume = if (exoMuted) 0f else 1f
-        exoPlayer.playWhenReady = keepPlaying
+        exoPlayer.playWhenReady = resumePlayNow
+        if (resumePlayNow) exoPlayer.play()
     }
 
     LaunchedEffect(initialVideo.url, isLoggedIn) {
@@ -3043,6 +3056,21 @@ fun NothingPlayerScreen(
                     )
                 }
 
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = swapFreezeFrame != null,
+                    enter = fadeIn(tween(0)),
+                    exit = fadeOut(tween(140)),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    swapFreezeFrame?.let { bmp ->
+                        androidx.compose.foundation.Image(
+                            bitmap = bmp,
+                            contentDescription = null,
+                            contentScale = if (isFullscreen && isZoomFill) ContentScale.Crop else ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
                 androidx.compose.animation.AnimatedVisibility(
                     visible = !isVideoReady,
                     enter = fadeIn(),

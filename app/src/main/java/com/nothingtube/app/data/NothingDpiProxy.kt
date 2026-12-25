@@ -147,13 +147,16 @@ object NothingDpiProxy {
     private val sniTargets = listOf(
         "googlevideo.com",
         "youtube.com",
+        "youtube-nocookie.com",
         "ytimg.com",
         "ggpht.com",
         "youtu.be",
         "googleapis.com",
         "google.com",
         "googleusercontent.com",
-        "gstatic.com"
+        "gstatic.com",
+        "gvt1.com",
+        "gvt2.com"
     )
 
     private val prewarmHosts = listOf(
@@ -416,7 +419,12 @@ object NothingDpiProxy {
         val ctx = appContext ?: return
         verifyJob?.cancel()
         verifyJob = autoScope.launch {
-            delay(750L)
+            delay(950L)
+            var waitLoops = 0
+            while (NativeByeDpiEngine.getRunningPort() <= 0 && waitLoops < 6) {
+                delay(250L)
+                waitLoops++
+            }
             if (_isVpnActive.value || activeMode != "native_byedpi") return@launch
             if (NativeByeDpiEngine.getRunningPort() > 0 && NativeByeDpiEngine.checkActiveHealth()) {
                 consecutiveFailures.set(0)
@@ -667,11 +675,13 @@ object NothingDpiProxy {
                     val pipeBufSize = if (isMediaHost) 131_072 else 65_536
                     val firstByteTimeout = when {
                         !isTarget -> 0
-                        isMediaHost -> 12_000
-                        else -> 8_500
+                        isMediaHost -> 9_000
+                        else -> 7_500
                     }
+                    val ongoingTimeout = if (isMediaHost) 13_000 else 28_000
+                    val stallDetected = java.util.concurrent.atomic.AtomicBoolean(false)
                     val tDown = pool.submit<Long> {
-                        val down = pipeStreams(rIn, cOut, pipeBufSize, remote, firstByteTimeout)
+                        val down = pipeStreams(rIn, cOut, pipeBufSize, remote, firstByteTimeout, ongoingTimeout, stallDetected)
                         try { client.shutdownOutput() } catch (_: Throwable) {}
                         down
                     }
@@ -680,7 +690,11 @@ object NothingDpiProxy {
                     val bytesDown = try { tDown.get() } catch (_: Throwable) { 0L }
 
                     if (isTarget) {
-                        if (bytesDown > 0L) {
+                        val hitTspu16k = isMediaHost && stallDetected.get() && bytesDown in 1L..65_536L
+                        if (hitTspu16k) {
+                            NetworkClient.log("DPI: зависание на $host (${bytesDown / 1024} КБ) — возможен блок 16КБ")
+                            onProxyConnectionFailure(host)
+                        } else if (bytesDown > 0L) {
                             onProxyConnectionSuccess()
                         } else if (bytesUp > 40L) {
                             onProxyConnectionFailure(host)
@@ -722,14 +736,24 @@ object NothingDpiProxy {
 
     private fun isBogusIpv4(addr: InetAddress?): Boolean {
         if (addr == null) return true
-        if (addr.isAnyLocalAddress || addr.isLoopbackAddress) return true
+        if (addr.isAnyLocalAddress || addr.isLoopbackAddress || addr.isSiteLocalAddress || addr.isLinkLocalAddress || addr.isMulticastAddress) {
+            return true
+        }
+        if (addr is Inet4Address) {
+            val b = addr.address
+            val b0 = b[0].toInt() and 0xFF
+            val b1 = b[1].toInt() and 0xFF
+            if (b0 == 0 || b0 == 127 || (b0 == 100 && (b1 and 0xC0) == 64)) return true
+        }
         return false
     }
 
     private fun resolveViaDoh(host: String): InetAddress? {
         val endpoints = listOf(
-            "https://8.8.8.8/resolve?name=$host&type=A",
             "https://1.1.1.1/dns-query?name=$host&type=A",
+            "https://8.8.8.8/resolve?name=$host&type=A",
+            "https://9.9.9.9:5053/dns-query?name=$host&type=A",
+            "https://94.140.14.14/resolve?name=$host&type=A",
             "https://8.8.4.4/resolve?name=$host&type=A"
         )
         for (ep in endpoints) {
@@ -801,6 +825,17 @@ object NothingDpiProxy {
                         sendBufferSize = sockBuf
                     }
                 } catch (_: Throwable) {
+                    val freshDoh = resolveViaDoh(host)
+                    if (freshDoh != null && freshDoh != addr && NativeByeDpiEngine.getRunningPort() > 0) {
+                        dnsCache.put(host, freshDoh to System.currentTimeMillis())
+                        try {
+                            return NativeByeDpiEngine.openSocks5Tunnel(socksPort, host, port, freshDoh, 5_500).apply {
+                                receiveBufferSize = sockBuf
+                                sendBufferSize = sockBuf
+                            }
+                        } catch (_: Throwable) {
+                        }
+                    }
                     if (NativeByeDpiEngine.getRunningPort() <= 0) {
                         val ctx = appContext
                         if (ctx != null) {
@@ -981,7 +1016,9 @@ object NothingDpiProxy {
         outs: OutputStream,
         bufSize: Int,
         timeoutSocket: Socket?,
-        firstByteTimeoutMs: Int
+        firstByteTimeoutMs: Int,
+        ongoingTimeoutMs: Int = 35_000,
+        stallFlag: java.util.concurrent.atomic.AtomicBoolean? = null
     ): Long {
         val buf = ByteArray(bufSize)
         var total = 0L
@@ -993,7 +1030,7 @@ object NothingDpiProxy {
                 val n = ins.read(buf)
                 if (n <= 0) break
                 if (total == 0L && timeoutSocket != null && firstByteTimeoutMs > 0) {
-                    try { timeoutSocket.soTimeout = 35_000 } catch (_: Throwable) {}
+                    try { timeoutSocket.soTimeout = ongoingTimeoutMs } catch (_: Throwable) {}
                 }
                 outs.write(buf, 0, n)
                 total += n
@@ -1001,6 +1038,8 @@ object NothingDpiProxy {
                     outs.flush()
                 }
             }
+        } catch (_: java.net.SocketTimeoutException) {
+            stallFlag?.set(true)
         } catch (_: Throwable) {
         }
         return total

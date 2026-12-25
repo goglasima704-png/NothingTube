@@ -45,11 +45,32 @@ data class AutoPickResult(
 object NativeByeDpiEngine {
     val presets: List<ByeDpiPreset> = listOf(
         ByeDpiPreset(
+            id = "turbo_sni_2026",
+            title = "Турбо SNI 2026",
+            desc = "Срез внутри SNI (+1/+2) + Disorder + TLSRec + авто-откат на OOB и Fake TTL4",
+            args = listOf("-r1+s", "-s1+s", "-d1", "-a1", "-At,r,s", "-o1", "-r1+s", "-s2+s", "-a1", "-At,r,s", "-f-1", "-t4", "-n", "www.google.com", "-d1", "-r1+s", "-a1"),
+            mobilePriority = 1
+        ),
+        ByeDpiPreset(
+            id = "oob_tlsrec_2026",
+            title = "OOB + TLSRec Универсал",
+            desc = "TCP OOB + двойной срез TLSRec внутри SNI + откат на DisOOB (РФ Wi-Fi и 4G)",
+            args = listOf("-o1", "-r1+s", "-r3+s", "-s1+s", "-a1", "-At,r,s", "-q1+s", "-r-5+se", "-s-1+se", "-a1"),
+            mobilePriority = 1
+        ),
+        ByeDpiPreset(
             id = "best_13_13",
-            title = "Турбо 13/13",
-            desc = "TLSRec + Split + авто-откат (-r5+s -s25+s -a1 -At,r,s ...)",
-            args = listOf("-r5+s", "-s25+s", "-a1", "-At,r,s", "-s50", "-r5+s", "-s50+s", "-a1"),
+            title = "Турбо 13/13 (SNI Fix)",
+            desc = "TLSRec + Split внутри SNI + авто-откат на Disorder и широкий срез",
+            args = listOf("-r1+s", "-s2+s", "-s6+s", "-a1", "-At,r,s", "-d1", "-r1+s", "-s3+s", "-s12+s", "-a1"),
             mobilePriority = 2
+        ),
+        ByeDpiPreset(
+            id = "tspu_16kb_breaker",
+            title = "Анти-16КБ Каскад",
+            desc = "Дробный TLSRec + Disorder + OOB-откат против зависания ТСПУ после 16 КБ",
+            args = listOf("-d1", "-r1+s", "-r2+s", "-s1+s", "-s4+s", "-a1", "-At,r,s", "-o1+s", "-r1+s", "-d2+s", "-a1", "-At,r,s", "-f-1", "-t5", "-n", "www.google.com", "-o1", "-r1+s", "-a1"),
+            mobilePriority = 1
         ),
         ByeDpiPreset(
             id = "split_ladder_13",
@@ -447,7 +468,9 @@ object NativeByeDpiEngine {
         host: String,
         resolvedIpv4: InetAddress?,
         timeoutMs: Int = 3_600,
-        attempts: Int = 1
+        attempts: Int = 1,
+        path: String = "/generate_204",
+        minPayloadBytes: Int = 0
     ): ProbeOutcome {
         var last = ProbeOutcome(false, 0L, 0, "No attempt")
         for (attempt in 0 until attempts.coerceAtLeast(1)) {
@@ -464,17 +487,40 @@ object NativeByeDpiEngine {
                 sslSock.sslParameters = params
                 sslSock.startHandshake()
 
-                val req = "GET /generate_204 HTTP/1.1\r\nHost: $host\r\nUser-Agent: ${NetworkClient.USER_AGENT}\r\nConnection: close\r\n\r\n"
+                val req = "GET $path HTTP/1.1\r\nHost: $host\r\nUser-Agent: ${NetworkClient.USER_AGENT}\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
                 val out = sslSock.outputStream
                 out.write(req.toByteArray(Charsets.ISO_8859_1))
                 out.flush()
 
-                val reader = BufferedReader(InputStreamReader(BufferedInputStream(sslSock.inputStream), Charsets.ISO_8859_1))
-                val statusLine = reader.readLine() ?: throw EOFException("Empty HTTP")
+                val bis = BufferedInputStream(sslSock.inputStream, 16_384)
+                val lineBuf = StringBuilder(64)
+                while (lineBuf.length < 256) {
+                    val b = bis.read()
+                    if (b == -1 || b == '\n'.code) break
+                    if (b != '\r'.code) lineBuf.append(b.toChar())
+                }
+                val statusLine = lineBuf.toString().trim()
+                if (statusLine.isEmpty()) throw EOFException("Empty HTTP")
                 val parts = statusLine.split(" ")
                 val code = parts.getOrNull(1)?.toIntOrNull() ?: 0
+                var payloadOk = true
+                if (code in 200..399 && minPayloadBytes > 0) {
+                    var totalRead = 0
+                    val tmp = ByteArray(8_192)
+                    val deadline = System.currentTimeMillis() + timeoutMs.toLong()
+                    while (totalRead < minPayloadBytes && System.currentTimeMillis() < deadline) {
+                        val n = bis.read(tmp)
+                        if (n <= 0) break
+                        totalRead += n
+                    }
+                    payloadOk = totalRead >= minPayloadBytes
+                }
                 val ms = System.currentTimeMillis() - started
-                ProbeOutcome(code in 200..499, ms, code, if (code in 200..499) null else "HTTP $code")
+                when {
+                    code !in 200..499 -> ProbeOutcome(false, ms, code, "HTTP $code")
+                    !payloadOk -> ProbeOutcome(false, ms, code, "16KB stall")
+                    else -> ProbeOutcome(true, ms, code, null)
+                }
             } catch (t: Throwable) {
                 val ms = System.currentTimeMillis() - started
                 ProbeOutcome(false, ms, 0, t.javaClass.simpleName + (t.message?.let { ": ${it.take(36)}" } ?: ""))
@@ -493,8 +539,19 @@ object NativeByeDpiEngine {
         if (port <= 0 || proc == null || !proc.isAlive) return false
         val ytIp = NothingDpiProxy.resolveHostForProbe("www.youtube.com")
         val gvIp = NothingDpiProxy.resolveHostForProbe("manifest.googlevideo.com")
+        val imgIp = NothingDpiProxy.resolveHostForProbe("i.ytimg.com")
         val yt = probeHttpsThroughSocks5(port, "www.youtube.com", ytIp, 3_200, 2)
         if (!yt.ok) return false
+        val img = probeHttpsThroughSocks5(
+            proxyPort = port,
+            host = "i.ytimg.com",
+            resolvedIpv4 = imgIp,
+            timeoutMs = 3_600,
+            attempts = 2,
+            path = "/vi/dQw4w9WgXcQ/hqdefault.jpg",
+            minPayloadBytes = 18_432
+        )
+        if (!img.ok) return false
         val gv = probeHttpsThroughSocks5(port, "manifest.googlevideo.com", gvIp, 3_200, 2)
         if (!gv.ok) return false
         val nodeHost = NothingDpiProxy.getSmartMediaProbeHost(mediaProbeHost)
@@ -549,6 +606,7 @@ object NativeByeDpiEngine {
             val nodeShort = nodeHost.substringBefore(".googlevideo.com").take(16)
             emitStatus("Автопилот ($netLabel): тест YT + узел $nodeShort...")
             val ytIp = NothingDpiProxy.resolveHostForProbe("www.youtube.com")
+            val imgIp = NothingDpiProxy.resolveHostForProbe("i.ytimg.com")
             val gvIp = NothingDpiProxy.resolveHostForProbe("manifest.googlevideo.com")
             val nodeIp = if (nodeHost != "manifest.googlevideo.com") {
                 NothingDpiProxy.resolveHostForProbe(nodeHost)
@@ -609,15 +667,30 @@ object NativeByeDpiEngine {
                                     autoCount == 1 -> 2
                                     else -> 1
                                 }
-                                val ytRes = probeHttpsThroughSocks5(testPort, "www.youtube.com", ytIp, 3_600, tries)
-                                val gvRes = if (ytRes.ok) {
-                                    probeHttpsThroughSocks5(testPort, "manifest.googlevideo.com", gvIp, 3_600, tries)
+                                val ytRes = probeHttpsThroughSocks5(testPort, "www.youtube.com", ytIp, 3_400, tries)
+                                val imgRes = if (ytRes.ok) {
+                                    probeHttpsThroughSocks5(
+                                        proxyPort = testPort,
+                                        host = "i.ytimg.com",
+                                        resolvedIpv4 = imgIp,
+                                        timeoutMs = 3_800,
+                                        attempts = tries,
+                                        path = "/vi/dQw4w9WgXcQ/hqdefault.jpg",
+                                        minPayloadBytes = 18_432
+                                    )
                                 } else {
                                     null
                                 }
-                                val nodeRes = if (gvRes?.ok == true) {
+                                val gvRes = if (imgRes?.ok == true) {
+                                    probeHttpsThroughSocks5(testPort, "manifest.googlevideo.com", gvIp, 3_400, tries)
+                                } else if (ytRes.ok && imgRes != null) {
+                                    imgRes
+                                } else {
+                                    null
+                                }
+                                val nodeRes = if (imgRes?.ok == true && gvRes?.ok == true) {
                                     if (nodeHost == "manifest.googlevideo.com") gvRes
-                                    else probeHttpsThroughSocks5(testPort, nodeHost, nodeIp, 3_800, tries)
+                                    else probeHttpsThroughSocks5(testPort, nodeHost, nodeIp, 3_600, tries)
                                 } else {
                                     null
                                 }

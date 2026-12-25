@@ -79,6 +79,7 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     var testing by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<String?>(null) }
+    var showManualPresets by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         NothingDpiProxy.refreshNetworkState()
@@ -344,6 +345,93 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 9.sp
                                 )
+                            }
+                        }
+                    }
+                }
+
+                if (autopilotOn && !vpnActive) {
+                    val currentPresetId = if (netType == "mobile") mobilePresetId else wifiPresetId
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(NothingColors.SurfaceElevated)
+                            .border(1.dp, NothingColors.Border, RoundedCornerShape(14.dp))
+                            .clickable { showManualPresets = !showManualPresets }
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "СТРАТЕГИЯ ВРУЧНУЮ (${NothingDpiProxy.networkLabel(netType)})",
+                                color = NothingColors.White,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.5.sp
+                            )
+                            Text(
+                                text = "Если автопилот тормозит — выбери профиль вручную",
+                                color = NothingColors.TextSecondary,
+                                fontSize = 10.5.sp
+                            )
+                        }
+                        Text(
+                            text = if (showManualPresets) "СКРЫТЬ" else "ВЫБРАТЬ",
+                            color = Color(0xFF30D158),
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.sp
+                        )
+                    }
+                    if (showManualPresets) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            NativeByeDpiEngine.presets.forEach { preset ->
+                                val isSel = preset.id == currentPresetId
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (isSel) Color(0x2230D158) else NothingColors.SurfaceElevated)
+                                        .border(1.dp, if (isSel) Color(0xFF30D158) else NothingColors.Border, RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            com.nothingtube.app.data.NothingHaptics.tick()
+                                            AppSettings.setPresetForNetwork(netType, preset.id, triggerRestart = true)
+                                            testResult = "Применено: ${preset.title} — нажми ТЕСТ"
+                                        }
+                                        .padding(horizontal = 11.dp, vertical = 8.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = preset.title,
+                                            color = if (isSel) Color(0xFF30D158) else NothingColors.White,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 12.sp
+                                        )
+                                        if (isSel) {
+                                            Text(
+                                                text = "АКТИВНА",
+                                                color = Color(0xFF30D158),
+                                                fontFamily = FontFamily.Monospace,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 8.5.sp
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = preset.desc,
+                                        color = NothingColors.TextSecondary,
+                                        fontSize = 10.sp,
+                                        lineHeight = 13.5.sp
+                                    )
+                                }
                             }
                         }
                     }

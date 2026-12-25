@@ -1,8 +1,17 @@
 package com.nothingtube.app.ui.player
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.PixelCopy
+import android.view.SurfaceView
+import android.view.TextureView
 import androidx.annotation.OptIn
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -17,8 +26,11 @@ import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.ui.PlayerView
+import com.nothingtube.app.data.AppSettings
 import com.nothingtube.app.data.VideoQualityOption
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -27,7 +39,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 
 internal object SeamlessQualityCache {
-    private const val MAX_URL_BYTES = 14L * 1024L * 1024L
+    private fun maxUrlBytes(): Long = if (AppSettings.liteModeEnabled.value) 8L * 1024L * 1024L else 18L * 1024L * 1024L
 
     internal class UrlByteEntry {
         @Volatile var totalLength: Long = -1L
@@ -37,7 +49,7 @@ internal object SeamlessQualityCache {
 
         @Synchronized
         fun put(offset: Long, data: ByteArray, srcOffset: Int, count: Int) {
-            if (count <= 0 || cachedBytes + count > MAX_URL_BYTES) return
+            if (count <= 0 || cachedBytes + count > maxUrlBytes()) return
             val end = offset + count
             var effStart = offset
             val prev = segments.floorEntry(effStart)
@@ -112,6 +124,16 @@ internal object SeamlessQualityCache {
     }
 }
 
+private fun extractUrlClen(url: String): Long {
+    val idx = url.indexOf("clen=")
+    if (idx < 0) return -1L
+    val start = idx + 5
+    var end = start
+    while (end < url.length && url[end].isDigit()) end++
+    if (end <= start) return -1L
+    return url.substring(start, end).toLongOrNull() ?: -1L
+}
+
 @OptIn(UnstableApi::class)
 internal class CachedMediaDataSource(
     private val upstream: DataSource,
@@ -135,11 +157,16 @@ internal class CachedMediaDataSource(
         currentPos = dataSpec.position.coerceAtLeast(0L)
 
         val entry = SeamlessQualityCache.getEntry(rawUrl)
-        if (!recordToCache && entry != null && entry.totalLength > 0L && entry.hasByteAt(currentPos)) {
+        val knownTotal = when {
+            entry != null && entry.totalLength > 0L -> entry.totalLength
+            else -> extractUrlClen(rawUrl)
+        }
+        if (!recordToCache && entry != null && knownTotal > 0L && entry.hasByteAt(currentPos)) {
+            if (entry.totalLength <= 0L) entry.totalLength = knownTotal
             bytesRemaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
-                minOf(dataSpec.length, (entry.totalLength - currentPos).coerceAtLeast(0L))
+                minOf(dataSpec.length, (knownTotal - currentPos).coerceAtLeast(0L))
             } else {
-                (entry.totalLength - currentPos).coerceAtLeast(0L)
+                (knownTotal - currentPos).coerceAtLeast(0L)
             }
             return bytesRemaining
         }
@@ -147,8 +174,14 @@ internal class CachedMediaDataSource(
         val res = upstream.open(dataSpec)
         upstreamOpen = true
         bytesRemaining = res
-        if (recordToCache && res > 0L && dataSpec.length == C.LENGTH_UNSET.toLong()) {
-            SeamlessQualityCache.setMeta(rawUrl, currentPos + res, upstream.responseHeaders)
+        if (recordToCache) {
+            val totalLen = when {
+                res > 0L && dataSpec.length == C.LENGTH_UNSET.toLong() -> currentPos + res
+                else -> extractUrlClen(rawUrl)
+            }
+            if (totalLen > 0L) {
+                SeamlessQualityCache.setMeta(rawUrl, totalLen, upstream.responseHeaders)
+            }
         }
         return res
     }
@@ -208,15 +241,54 @@ internal class CachedMediaDataSource(
 }
 
 @OptIn(UnstableApi::class)
+internal suspend fun captureSwapFreezeFrame(playerView: PlayerView?): ImageBitmap? = withContext(Dispatchers.Main) {
+    val view = playerView?.videoSurfaceView ?: return@withContext null
+    when {
+        view is TextureView -> {
+            try { view.bitmap?.asImageBitmap() } catch (_: Throwable) { null }
+        }
+        view is SurfaceView && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && view.width > 16 && view.height > 16 -> {
+            withTimeoutOrNull(220L) {
+                suspendCancellableCoroutine<ImageBitmap?> { cont ->
+                    try {
+                        val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+                        PixelCopy.request(
+                            view,
+                            bmp,
+                            { res ->
+                                if (cont.isActive) {
+                                    if (res == PixelCopy.SUCCESS) {
+                                        cont.resume(bmp.asImageBitmap())
+                                    } else {
+                                        try { bmp.recycle() } catch (_: Throwable) {}
+                                        cont.resume(null)
+                                    }
+                                } else {
+                                    try { bmp.recycle() } catch (_: Throwable) {}
+                                }
+                            },
+                            Handler(Looper.getMainLooper())
+                        )
+                    } catch (_: Throwable) {
+                        if (cont.isActive) cont.resume(null)
+                    }
+                }
+            }
+        }
+        else -> null
+    }
+}
+
+@OptIn(UnstableApi::class)
 internal suspend fun preloadQualityForSeamlessSwap(
     context: Context,
     quality: VideoQualityOption,
-    positionMs: Long,
+    getCurrentPosMs: () -> Long,
     createUpstream: (String) -> DataSource,
-    timeoutMs: Long = 5_000L
+    timeoutMs: Long = 6_000L
 ): Boolean = withContext(Dispatchers.Main) {
     val loadControl = DefaultLoadControl.Builder()
-        .setBufferDurationsMs(2_500, 5_000, 1_200, 1_500)
+        .setBufferDurationsMs(4_500, 10_000, 1_500, 2_000)
         .setPrioritizeTimeOverSizeThresholds(true)
         .build()
     val staging = ExoPlayer.Builder(context.applicationContext)
@@ -228,7 +300,7 @@ internal suspend fun preloadQualityForSeamlessSwap(
             setSeekParameters(SeekParameters.CLOSEST_SYNC)
         }
     try {
-        withTimeoutOrNull(timeoutMs) {
+        val ready = withTimeoutOrNull(timeoutMs) {
             suspendCancellableCoroutine<Boolean> { cont ->
                 val listener = object : Player.Listener {
                     override fun onPlaybackStateChanged(playbackState: Int) {
@@ -260,13 +332,24 @@ internal suspend fun preloadQualityForSeamlessSwap(
                     )
                 }
                 val finalSource = if (sources.size == 1) sources[0] else MergingMediaSource(*sources.toTypedArray())
-                staging.setMediaSource(finalSource)
-                staging.prepare()
-                if (positionMs > 500L) {
-                    staging.seekTo(positionMs)
+                val startPosMs = getCurrentPosMs().coerceAtLeast(0L)
+                if (startPosMs > 500L) {
+                    staging.setMediaSource(finalSource, startPosMs)
+                } else {
+                    staging.setMediaSource(finalSource)
                 }
+                staging.prepare()
             }
         } ?: false
+        if (ready) {
+            val extraDeadline = System.currentTimeMillis() + 1_300L
+            while (System.currentTimeMillis() < extraDeadline) {
+                val livePos = getCurrentPosMs().coerceAtLeast(0L)
+                if (staging.bufferedPosition >= livePos + 2_600L) break
+                delay(80L)
+            }
+        }
+        ready
     } finally {
         try {
             staging.stop()
