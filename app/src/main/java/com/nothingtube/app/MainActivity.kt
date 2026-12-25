@@ -9,7 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
-import android.provider.Settings
+import androidx.compose.material.icons.rounded.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -1597,9 +1597,9 @@ private fun NothingTubeApp() {
                 onOpenAndroidLinkSettings = {
                     try {
                         val action = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS
+                            android.provider.Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS
                         } else {
-                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+                            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS
                         }
                         val i = Intent(action, Uri.parse("package:${context.packageName}")).apply {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -1777,13 +1777,13 @@ private fun NothingTubeApp() {
                         },
                         shape = CircleShape,
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = NothingColors.Surface,
-                            unfocusedContainerColor = NothingColors.Surface,
-                            focusedBorderColor = NothingColors.White,
-                            unfocusedBorderColor = NothingColors.Border,
+                            focusedContainerColor = if (isYoutubePreset) (if (NothingColors.isLightTheme) Color(0xFFF2F2F2) else Color(0xFF222222)) else NothingColors.Surface,
+                            unfocusedContainerColor = if (isYoutubePreset) (if (NothingColors.isLightTheme) Color(0xFFF2F2F2) else Color(0xFF222222)) else NothingColors.Surface,
+                            focusedBorderColor = if (isYoutubePreset) Color.Transparent else NothingColors.White,
+                            unfocusedBorderColor = if (isYoutubePreset) Color.Transparent else NothingColors.Border,
                             focusedTextColor = NothingColors.White,
                             unfocusedTextColor = NothingColors.White,
-                            cursorColor = NothingColors.Red
+                            cursorColor = if (isYoutubePreset) Color(0xFFFF0033) else NothingColors.Red
                         ),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { runSearch(searchInput) }),
@@ -1872,10 +1872,11 @@ private fun NothingTubeApp() {
                     com.nothingtube.app.data.SearchFilterHelper.apply(searchItems, searchFilter)
                 }
 
+                val searchHorizPad = if (isYoutubePreset && !showSearchSuggestions) 0.dp else 14.dp
                 LazyColumn(
                     state = searchListState,
-                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 32.dp),
-                    verticalArrangement = Arrangement.spacedBy(if (showSearchSuggestions) 2.dp else 14.dp),
+                    contentPadding = PaddingValues(start = searchHorizPad, end = searchHorizPad, bottom = 32.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (showSearchSuggestions) 2.dp else if (isYoutubePreset) 16.dp else 14.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     if (showSearchSuggestions) {
@@ -2247,7 +2248,7 @@ private fun NothingTubeApp() {
                                     }
                             ) {
                                 Icon(
-                                    imageVector = androidx.compose.material.icons.rounded.Settings,
+                                    imageVector = Icons.Rounded.Settings,
                                     contentDescription = "Настройки",
                                     tint = NothingColors.White,
                                     modifier = Modifier.size(21.dp)
@@ -2435,7 +2436,7 @@ private fun NothingTubeApp() {
                             ) {
                                 items(categories) { cat ->
                                     val niceLabel = when (cat) {
-                                        "РЕКОМЕНДАЦИИ" -> "Для вас"
+                                        "РЕКОМЕНДАЦИИ" -> if (isYoutubePreset) "Все" else "Для вас"
                                         "ТЕХНО" -> "Техно"
                                         "МУЗЫКА" -> "Музыка"
                                         "ИГРЫ" -> "Игры"

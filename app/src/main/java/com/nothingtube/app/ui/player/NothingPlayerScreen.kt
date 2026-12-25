@@ -2751,8 +2751,10 @@ fun NothingPlayerScreen(
     )
     val dragScale = (1f - (animatedDragY / 1600f)).coerceIn(0.92f, 1f)
 
+    val uiPresetNow by com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState()
+    val isYtUiMode = uiPresetNow == "youtube"
     val compactMini = isMinimized && !inPip
-    val isDockedMini = compactMini && appCfg.miniPlayerStyle == "docked"
+    val isDockedMini = compactMini && (isYtUiMode || appCfg.miniPlayerStyle == "docked")
     var miniSettled by remember { mutableStateOf(false) }
     LaunchedEffect(compactMini) {
         if (compactMini) {
@@ -2835,7 +2837,13 @@ fun NothingPlayerScreen(
         } else {
             Modifier
                 .fillMaxSize()
-                .background(if (inPip) Color.Black else NothingColors.Black)
+                .background(
+                    when {
+                        inPip -> Color.Black
+                        isYtUiMode -> if (NothingColors.isLightTheme) Color.White else Color(0xFF0F0F0F)
+                        else -> NothingColors.Black
+                    }
+                )
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -2862,7 +2870,7 @@ fun NothingPlayerScreen(
                         scaleY = dragScale
                     }
             )
-            if (appCfg.newYearModeEnabled) {
+            if (appCfg.newYearModeEnabled && !isYtUiMode) {
                 com.nothingtube.app.ui.components.NewYearSnowfallOverlay(
                     liteMode = appCfg.liteModeEnabled,
                     intensity = appCfg.snowIntensity,
@@ -2887,15 +2895,26 @@ fun NothingPlayerScreen(
                     .fillMaxWidth()
                     .wrapContentHeight()
                     .navigationBarsPadding()
-                    .padding(start = 12.dp, end = 12.dp, bottom = 84.dp)
+                    .padding(
+                        start = if (isYtUiMode) 0.dp else 12.dp,
+                        end = if (isYtUiMode) 0.dp else 12.dp,
+                        bottom = if (isYtUiMode) 56.dp else 84.dp
+                    )
                     .graphicsLayer {
                         alpha = miniEnterAlpha
                         scaleX = miniEnterScale
                         scaleY = miniEnterScale
                     }
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(Color(0xF2121218))
-                    .border(1.dp, Brush.verticalGradient(listOf(NothingColors.Red.copy(alpha = 0.65f), Color(0x2AFFFFFF))), RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(if (isYtUiMode) 0.dp else 18.dp))
+                    .background(
+                        if (isYtUiMode) {
+                            if (NothingColors.isLightTheme) Color(0xFFFFFFFF) else Color(0xFF212121)
+                        } else Color(0xF2121218)
+                    )
+                    .then(
+                        if (isYtUiMode) Modifier.border(0.6.dp, if (NothingColors.isLightTheme) Color(0xFFE0E0E0) else Color(0x22FFFFFF))
+                        else Modifier.border(1.dp, Brush.verticalGradient(listOf(NothingColors.Red.copy(alpha = 0.65f), Color(0x2AFFFFFF))), RoundedCornerShape(18.dp))
+                    )
                     .clickable {
                         NothingHaptics.tick()
                         onExpand()
@@ -2944,7 +2963,7 @@ fun NothingPlayerScreen(
                         scaleX = dragScale
                         scaleY = dragScale
                     }
-                    .then(if (appCfg.liteModeEnabled) Modifier else Modifier.nothingDotGrid(spacing = 24.dp, dotRadius = 0.8.dp))
+                    .then(if (appCfg.liteModeEnabled || isYtUiMode) Modifier else Modifier.nothingDotGrid(spacing = 24.dp, dotRadius = 0.8.dp))
                     .then(if (isFullscreen || inPip) Modifier else Modifier.statusBarsPadding().navigationBarsPadding())
             }
         ) {
@@ -3705,21 +3724,23 @@ fun NothingPlayerScreen(
                 }
             }
             if (isDockedMini) {
+                val miniFg = if (isYtUiMode && NothingColors.isLightTheme) Color(0xFF0F0F0F) else Color.White
+                val miniSubFg = if (isYtUiMode && NothingColors.isLightTheme) Color(0xFF606060) else Color(0xFFA0A0AE)
                 Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = resolvedTitle,
-                        color = Color.White,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.5.sp,
+                        color = miniFg,
+                        fontWeight = if (isYtUiMode) FontWeight.Normal else FontWeight.SemiBold,
+                        fontSize = 13.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = resolvedChannel,
-                        color = Color(0xFFA0A0AE),
-                        fontSize = 10.5.sp,
+                        color = miniSubFg,
+                        fontSize = 11.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -3728,10 +3749,10 @@ fun NothingPlayerScreen(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
-                        .background(NothingColors.Red.copy(alpha = 0.22f))
-                        .border(1.dp, NothingColors.Red.copy(alpha = 0.7f), CircleShape)
+                        .background(if (isYtUiMode) Color.Transparent else NothingColors.Red.copy(alpha = 0.22f))
+                        .then(if (isYtUiMode) Modifier else Modifier.border(1.dp, NothingColors.Red.copy(alpha = 0.7f), CircleShape))
                         .clickable {
                             NothingHaptics.tap()
                             if (usingExo) {
@@ -3781,7 +3802,7 @@ fun NothingPlayerScreen(
                         modifier = Modifier
                             .fillMaxWidth(dockedFrac)
                             .height(2.5.dp)
-                            .background(NothingColors.Red)
+                            .background(if (isYtUiMode) Color(0xFFFF0033) else NothingColors.Red)
                     )
                 }
             }
@@ -4170,7 +4191,7 @@ fun NothingPlayerScreen(
             )
         )
 
-        if (!isFullscreen && !compactMini && !inPip && appCfg.newYearModeEnabled && appCfg.snowOverContent) {
+        if (!isFullscreen && !compactMini && !inPip && appCfg.newYearModeEnabled && appCfg.snowOverContent && !isYtUiMode) {
             com.nothingtube.app.ui.components.NewYearForegroundSnowOverlay(
                 liteMode = appCfg.liteModeEnabled,
                 intensity = appCfg.snowIntensity,
@@ -4998,6 +5019,8 @@ private fun NothingPlayerHud(
     val currentGetBuffered by rememberUpdatedState(getBufferedSec)
     var bufferedSec by remember { mutableStateOf(0f) }
     val wpState by com.nothingtube.app.data.WatchPartyManager.state.collectAsState()
+    val isYtHud = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
+    val hudAccent = if (isYtHud) Color(0xFFFF0033) else NothingColors.Red
     LaunchedEffect(visible, isPlaying) {
         if (!visible) return@LaunchedEffect
         while (true) {
@@ -5376,8 +5399,8 @@ private fun NothingPlayerHud(
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(Brush.verticalGradient(listOf(Color(0xCC181822), Color(0xB80A0A0F))))
-                                    .border(1.dp, NothingColors.Red.copy(alpha = 0.78f), CircleShape)
+                                    .background(if (isYtHud) Brush.verticalGradient(listOf(Color(0x70000000), Color(0x70000000))) else Brush.verticalGradient(listOf(Color(0xCC181822), Color(0xB80A0A0F))))
+                                    .then(if (isYtHud) Modifier else Modifier.border(1.dp, NothingColors.Red.copy(alpha = 0.78f), CircleShape))
                                     .clickable { onOpenQuality() }
                                     .padding(horizontal = 9.dp, vertical = 5.dp)
                             ) {
@@ -5401,8 +5424,8 @@ private fun NothingPlayerHud(
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(Brush.verticalGradient(listOf(Color(0xCC181822), Color(0xB80A0A0F))))
-                                    .border(1.dp, NothingColors.Red.copy(alpha = 0.78f), CircleShape)
+                                    .background(if (isYtHud) Brush.verticalGradient(listOf(Color(0x70000000), Color(0x70000000))) else Brush.verticalGradient(listOf(Color(0xCC181822), Color(0xB80A0A0F))))
+                                    .then(if (isYtHud) Modifier else Modifier.border(1.dp, NothingColors.Red.copy(alpha = 0.78f), CircleShape))
                                     .clickable { onOpenQuality() }
                                     .padding(horizontal = 9.dp, vertical = 5.dp)
                             ) {
@@ -5544,7 +5567,7 @@ private fun NothingPlayerHud(
                             val playedW = ((displaySec / safeMax).coerceIn(0f, 1f)) * w
                             if (playedW > 0f) {
                                 drawRoundRect(
-                                    color = NothingColors.Red,
+                                    color = hudAccent,
                                     size = Size(playedW, h),
                                     cornerRadius = r
                                 )
@@ -5601,7 +5624,7 @@ private fun NothingPlayerHud(
                             },
                             valueRange = 0f..safeMax,
                             colors = SliderDefaults.colors(
-                                thumbColor = NothingColors.Red,
+                                thumbColor = hudAccent,
                                 activeTrackColor = Color.Transparent,
                                 inactiveTrackColor = Color.Transparent
                             ),
@@ -5867,6 +5890,7 @@ private fun HudCircleButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isYtBtn = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
     val btnInteraction = remember { MutableInteractionSource() }
     val hitSize = if (size < 42.dp) 42.dp else size
     Box(
@@ -5888,13 +5912,20 @@ private fun HudCircleButton(
                 .pressScale(btnInteraction, 0.90f)
                 .clip(CircleShape)
                 .background(
-                    Brush.verticalGradient(listOf(Color(0xCC181822), Color(0xB80A0A0F)))
+                    if (isYtBtn) Brush.verticalGradient(listOf(Color(0x70000000), Color(0x70000000)))
+                    else Brush.verticalGradient(listOf(Color(0xCC181822), Color(0xB80A0A0F)))
                 )
-                .border(
-                    1.dp,
-                    if (accentBorder) Brush.verticalGradient(listOf(NothingColors.Red, NothingColors.Red.copy(alpha = 0.55f)))
-                    else Brush.verticalGradient(listOf(Color(0x52FFFFFF), Color(0x20FFFFFF))),
-                    CircleShape
+                .then(
+                    if (isYtBtn) {
+                        if (accentBorder) Modifier.border(1.dp, Color(0x55FFFFFF), CircleShape) else Modifier
+                    } else {
+                        Modifier.border(
+                            1.dp,
+                            if (accentBorder) Brush.verticalGradient(listOf(NothingColors.Red, NothingColors.Red.copy(alpha = 0.55f)))
+                            else Brush.verticalGradient(listOf(Color(0x52FFFFFF), Color(0x20FFFFFF))),
+                            CircleShape
+                        )
+                    }
                 )
         ) {
             Icon(
@@ -5916,8 +5947,20 @@ internal fun ActionChip(
 ) {
     val chipInteraction = remember { MutableInteractionSource() }
     val isLight = NothingColors.isLightTheme
-    val chipBg = if (accent) NothingColors.Red else if (isLight) Color(0xFFF1F1F6) else Color(0xCC1E1E24)
-    val chipBorder = if (accent) NothingColors.Red else if (isLight) Color(0xFFE0E0EA) else Color(0x18FFFFFF)
+    val isYtChip = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
+    val chipBg = when {
+        isYtChip && accent -> if (isLight) Color(0xFF0F0F0F) else Color.White
+        isYtChip -> if (isLight) Color(0xFFF2F2F2) else Color(0xFF272727)
+        accent -> NothingColors.Red
+        isLight -> Color(0xFFF1F1F6)
+        else -> Color(0xCC1E1E24)
+    }
+    val chipBorder = when {
+        isYtChip -> Color.Transparent
+        accent -> NothingColors.Red
+        isLight -> Color(0xFFE0E0EA)
+        else -> Color(0x18FFFFFF)
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -5932,7 +5975,11 @@ internal fun ActionChip(
             )
             .padding(horizontal = 13.dp, vertical = 8.dp)
     ) {
-        val chipFg = if (accent) Color.White else NothingColors.White
+        val chipFg = when {
+            isYtChip && accent -> if (isLight) Color.White else Color(0xFF0F0F0F)
+            accent -> Color.White
+            else -> NothingColors.White
+        }
         Icon(
             imageVector = icon,
             contentDescription = label.ifBlank { "Действие" },

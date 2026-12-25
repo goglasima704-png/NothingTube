@@ -395,13 +395,15 @@ fun NothingWatchedVideoCard(
                             modifier = Modifier.fillMaxSize()
                         )
                     }
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .background(VignetteBrush)
-                    )
+                    if (!isYtEdgeCard) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .background(VignetteBrush)
+                        )
+                    }
                     if (isSavedLater) {
                         Box(
                             contentAlignment = Alignment.Center,
@@ -423,14 +425,14 @@ fun NothingWatchedVideoCard(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .padding(end = 9.dp, bottom = if (hasProgress) 11.dp else 9.dp)
-                                .clip(DurationBadgeShape)
+                                .clip(if (isYtEdgeCard) RoundedCornerShape(4.dp) else DurationBadgeShape)
                                 .background(if (isLive) cardProgressAccent else Color(0xCC0A0A0A))
                                 .border(
                                     0.75.dp,
                                     if (isLive) cardProgressAccent else if (isYtEdgeCard) Color.Transparent else Color(0x30FFFFFF),
-                                    DurationBadgeShape
+                                    if (isYtEdgeCard) RoundedCornerShape(4.dp) else DurationBadgeShape
                                 )
-                                .padding(horizontal = 7.dp, vertical = 3.dp)
+                                .padding(horizontal = if (isYtEdgeCard) 6.dp else 7.dp, vertical = if (isYtEdgeCard) 2.dp else 3.dp)
                         ) {
                             if (isLive) {
                                 Box(
@@ -443,10 +445,10 @@ fun NothingWatchedVideoCard(
                             Text(
                                 text = duration,
                                 color = Color.White,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = if (isYtEdgeCard) FontFamily.Default else FontFamily.Monospace,
                                 fontWeight = FontWeight.SemiBold,
-                                fontSize = 10.sp,
-                                letterSpacing = 0.4.sp
+                                fontSize = if (isYtEdgeCard) 11.5.sp else 10.sp,
+                                letterSpacing = if (isYtEdgeCard) 0.sp else 0.4.sp
                             )
                         }
                     }
@@ -478,7 +480,7 @@ fun NothingWatchedVideoCard(
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .border(0.8.dp, if (isLight) Color(0x1E000000) else Color(0x2EFFFFFF), CircleShape)
+                            .then(if (isYtEdgeCard) Modifier else Modifier.border(0.8.dp, if (isLight) Color(0x1E000000) else Color(0x2EFFFFFF), CircleShape))
                     ) {
                         YouTubeAvatar(
                             name = channel,
