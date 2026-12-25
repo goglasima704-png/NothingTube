@@ -69,7 +69,7 @@ data class UpdaterUiState(
 object AppUpdater {
     private const val REPO_OWNER = "goglasima704-png"
     private const val REPO_NAME = "NothingTube"
-    private const val RELEASES_API_URL = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases?per_page=25"
+    private const val RELEASES_API_URL = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases?per_page=40"
     private const val PREFS_NAME = "nothingtube_updater_v1"
     private const val KEY_LAST_CHECK_MS = "last_check_ms"
     private const val KEY_SKIPPED_TAG = "skipped_tag"
@@ -696,6 +696,25 @@ object AppUpdater {
         )
     }
 
+    private data class PreVersion(val stage: Int, val label: String, val num: Int, val suffix: String)
+
+    private fun parsePrerelease(raw: String): PreVersion {
+        val clean = raw.trim().lowercase(Locale.US)
+        val m = Regex("^([a-z]+)[._-]*(\\d*)([a-z0-9._-]*)$").matchEntire(clean)
+        val label = m?.groupValues?.getOrNull(1).orEmpty().ifBlank { clean }
+        val num = m?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0
+        val suffix = m?.groupValues?.getOrNull(3).orEmpty()
+        val stage = when (label) {
+            "dev" -> 1
+            "alpha", "a" -> 2
+            "test" -> 3
+            "beta", "b" -> 4
+            "rc" -> 5
+            else -> 3
+        }
+        return PreVersion(stage, label, num, suffix)
+    }
+
     fun compareVersions(remoteTag: String, currentVersion: String): Int {
         val rParts = parseVersionParts(remoteTag)
         val cParts = parseVersionParts(currentVersion)
@@ -711,12 +730,12 @@ object AppUpdater {
             if (rPre == cPre) return 0
             if (rPre.isEmpty()) return 1
             if (cPre.isEmpty()) return -1
-            val rLabel = rPre.dropLastWhile { it.isDigit() }
-            val cLabel = cPre.dropLastWhile { it.isDigit() }
-            if (rLabel != cLabel) return rLabel.compareTo(cLabel)
-            val rNum = rPre.takeLastWhile { it.isDigit() }.toIntOrNull() ?: 0
-            val cNum = cPre.takeLastWhile { it.isDigit() }.toIntOrNull() ?: 0
-            return rNum.compareTo(cNum)
+            val rp = parsePrerelease(rPre)
+            val cp = parsePrerelease(cPre)
+            if (rp.stage != cp.stage) return rp.stage.compareTo(cp.stage)
+            if (rp.num != cp.num) return rp.num.compareTo(cp.num)
+            if (rp.suffix != cp.suffix) return rp.suffix.compareTo(cp.suffix)
+            return rp.label.compareTo(cp.label)
         }
         val rSuffix = extractVersionSuffix(remoteTag)
         val cSuffix = extractVersionSuffix(currentVersion)

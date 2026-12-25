@@ -316,8 +316,8 @@ private class YouTubeChunkedDataSource(
         closeChunk()
         if (currentPos >= endPos) return false
         val step = when (chunkIndex) {
-            0 -> 256L * 1024L
-            1 -> 1024L * 1024L
+            0 -> 160L * 1024L
+            1 -> 768L * 1024L
             else -> 2L * 1024L * 1024L
         }
         val chunkEnd = minOf(currentPos + step - 1L, endPos - 1L)
@@ -1125,7 +1125,7 @@ fun NothingPlayerScreen(
             .setBufferDurationsMs(
                 if (isLite) 8_000 else 16_000,
                 if (isLite) 25_000 else 50_000,
-                350,
+                250,
                 1_200
             )
             .setBackBuffer(if (isLite) 6_000 else 14_000, true)
@@ -1358,7 +1358,7 @@ fun NothingPlayerScreen(
 
     LaunchedEffect(initialVideo.url, directLoading, directDetails, useWebFallback, playFromLocal) {
         if (!playFromLocal && directLoading && directDetails == null && !useWebFallback && !videoId.isNullOrBlank()) {
-            delay(4_800L)
+            delay(7_500L)
             if (directDetails == null && !useWebFallback) {
                 NetworkClient.log("Быстрый старт: запуск WebView без ожидания")
                 useWebFallback = true
@@ -1753,7 +1753,11 @@ fun NothingPlayerScreen(
         if (isLocalFile) return@LaunchedEffect
         relatedLoading = true
         relatedContinuation = null
-        delay(750L)
+        var waitMs = 0L
+        while (!exoFirstFrame && !webHadReady && waitMs < 2_600L) {
+            delay(120L)
+            waitMs += 120L
+        }
         val curKey = WatchHistoryManager.canonicalKey(initialVideo.url)
         val watchedMap = WatchHistoryManager.buildProgressMap(WatchHistoryManager.history.value)
         fun rankRelated(raw: List<VideoCardItem>): List<VideoCardItem> {

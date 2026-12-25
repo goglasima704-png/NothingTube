@@ -261,22 +261,22 @@ internal fun rememberPlayerMetaAndCommentsState(
         if (isLocalFile) return@LaunchedEffect
         if (!videoId.isNullOrBlank()) {
             launch {
-                delay(220L)
+                delay(550L)
                 val m = YouTubeInteractionsApi.fetchVideoRuMeta(videoId)
                 if (m != null) holder.ruMeta = m
             }
             launch {
-                delay(480L)
+                delay(1_300L)
                 val v = YouTubeInteractionsApi.fetchVideoVotes(videoId)
                 if (v.likes >= 0L || v.dislikes >= 0L) holder.fetchedVotes = v
             }
             launch {
-                delay(700L)
+                delay(2_100L)
                 val hm = YouTubeInteractionsApi.fetchVideoHeatmap(videoId)
                 if (hm.isNotEmpty()) holder.heatmapPoints = hm
             }
         }
-        delay(550L)
+        delay(1_450L)
         holder.commentsLoading = true
         holder.commentsError = null
         try {
