@@ -1,5 +1,6 @@
 package com.nothingtube.app.ui.components
 
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -37,15 +38,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -55,7 +56,9 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.nothingtube.app.ui.theme.NothingColors
 
-fun Modifier.nothingDotGrid(spacing: Dp = 18.dp, dotRadius: Dp = 1.dp): Modifier = drawWithCache {
+private val CalmEaseOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
+fun Modifier.nothingDotGrid(spacing: Dp = 20.dp, dotRadius: Dp = 0.85.dp): Modifier = drawWithCache {
     val step = spacing.toPx().coerceAtLeast(4f)
     val strokeW = (dotRadius.toPx() * 2f).coerceAtLeast(1f)
     val cols = (size.width / step).toInt() + 1
@@ -112,34 +115,31 @@ fun NothingPillTag(
     val targetBg = if (accent) {
         NothingColors.Red
     } else {
-        if (isLight) Color(0xFFF2F2F7) else Color(0xCC16161D)
+        if (isLight) Color(0xFFEDEEF2) else Color(0xFF191C23)
     }
     val bg by androidx.compose.animation.animateColorAsState(
         targetValue = targetBg,
-        animationSpec = tween(200),
+        animationSpec = tween(180, easing = CalmEaseOut),
         label = "pillBg"
     )
-    val borderBrush = if (accent) {
-        Brush.verticalGradient(listOf(Color(0x52FFFFFF), NothingColors.Red.copy(alpha = 0.7f)))
-    } else {
-        Brush.verticalGradient(listOf(if (isLight) Color(0xFFDADAE4) else Color(0x28FFFFFF), if (isLight) Color(0xFFE6E6EE) else Color(0x0EFFFFFF)))
-    }
+    val onAccentFg = if (NothingColors.Red.luminance() > 0.62f) Color(0xFF111318) else Color(0xFFF6F7F9)
+    val borderStroke = if (accent) null else BorderStroke(0.7.dp, NothingColors.BorderSubtle)
     Surface(
         shape = CircleShape,
         color = bg,
-        border = BorderStroke(0.85.dp, borderBrush),
-        modifier = if (onClick != null) Modifier.clip(CircleShape).bounceClickable(scaleDown = 0.94f, haptic = false, onClick = onClick) else Modifier
+        border = borderStroke,
+        modifier = if (onClick != null) Modifier.clip(CircleShape).bounceClickable(scaleDown = 0.96f, haptic = false, onClick = onClick) else Modifier
     ) {
         Text(
             text = text,
-            color = if (accent) Color.White else NothingColors.White.copy(alpha = 0.9f),
+            color = if (accent) onAccentFg else NothingColors.TextPrimary,
             fontWeight = if (accent) FontWeight.SemiBold else FontWeight.Medium,
-            fontSize = 12.sp,
-            letterSpacing = 0.2.sp,
+            fontSize = 13.sp,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+            style = TextStyle(fontFeatureSettings = "tnum"),
+            modifier = Modifier.padding(horizontal = 15.dp, vertical = 7.5.dp)
         )
     }
 }
@@ -168,11 +168,12 @@ fun NothingVideoCard(
             .build()
     }
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(20.dp),
         color = NothingColors.Surface,
-        border = BorderStroke(1.dp, NothingColors.Border),
+        border = BorderStroke(0.7.dp, NothingColors.BorderSubtle),
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
     ) {
         Column {
@@ -200,23 +201,17 @@ fun NothingVideoCard(
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(12.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (isLive) NothingColors.Red else Color(0xD8000000))
-                            .border(
-                                1.dp,
-                                if (isLive) NothingColors.Red else NothingColors.Border,
-                                RoundedCornerShape(8.dp)
-                            )
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .padding(10.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (isLive) NothingColors.Red else Color(0xCC0A0B0F))
+                            .padding(horizontal = 7.dp, vertical = 3.dp)
                     ) {
                         Text(
                             text = duration,
-                            color = NothingColors.White,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp,
-                            letterSpacing = 0.8.sp
+                            color = Color(0xFFF6F7F9),
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.5.sp,
+                            style = TextStyle(fontFeatureSettings = "tnum")
                         )
                     }
                 }
@@ -224,7 +219,7 @@ fun NothingVideoCard(
 
             Row(
                 verticalAlignment = Alignment.Top,
-                modifier = Modifier.padding(14.dp)
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp)
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
@@ -232,13 +227,11 @@ fun NothingVideoCard(
                         .size(36.dp)
                         .clip(CircleShape)
                         .background(NothingColors.SurfaceElevated)
-                        .border(1.dp, NothingColors.Border, CircleShape)
                 ) {
                     Text(
                         text = channel.take(1).uppercase(),
-                        color = NothingColors.White,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
+                        color = NothingColors.TextPrimary,
+                        fontWeight = FontWeight.SemiBold,
                         fontSize = 14.sp
                     )
                     if (!avatarUrl.isNullOrBlank()) {
@@ -257,21 +250,22 @@ fun NothingVideoCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = title,
-                        color = NothingColors.White,
+                        color = NothingColors.TextPrimary,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 15.sp,
                         lineHeight = 20.sp,
+                        letterSpacing = (-0.2).sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.height(5.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "$channel  •  $meta",
+                        text = if (meta.isNotBlank()) "$channel · $meta" else channel,
                         color = NothingColors.TextSecondary,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
+                        fontSize = 13.sp,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(fontFeatureSettings = "tnum")
                     )
                 }
             }
@@ -283,19 +277,19 @@ fun NothingVideoCard(
 fun NothingSkeletonCard() {
     val transition = rememberInfiniteTransition(label = "nothing_pulse")
     val pulseAlpha by transition.animateFloat(
-        initialValue = 0.28f,
-        targetValue = 0.68f,
+        initialValue = 0.35f,
+        targetValue = 0.72f,
         animationSpec = infiniteRepeatable(
-            animation = tween(850, easing = LinearEasing),
+            animation = tween(900, easing = LinearEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "pulse_alpha"
     )
-    val baseBlock = if (NothingColors.isLightTheme) Color(0xFFDADAE4) else Color(0xFF22222A)
+    val baseBlock = if (NothingColors.isLightTheme) Color(0xFFE3E5EC) else Color(0xFF1F232C)
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(20.dp),
         color = NothingColors.Surface,
-        border = BorderStroke(0.75.dp, NothingColors.Border),
+        border = BorderStroke(0.7.dp, NothingColors.BorderSubtle),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.graphicsLayer { alpha = pulseAlpha }) {
@@ -304,22 +298,22 @@ fun NothingSkeletonCard() {
                     .fillMaxWidth()
                     .padding(start = 6.dp, end = 6.dp, top = 6.dp)
                     .aspectRatio(16f / 9f)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(baseBlock)
             )
             Column(modifier = Modifier.padding(14.dp)) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(0.82f)
-                        .height(13.dp)
+                        .fillMaxWidth(0.80f)
+                        .height(14.dp)
                         .clip(CircleShape)
                         .background(baseBlock)
                 )
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(9.dp))
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(0.44f)
-                        .height(10.dp)
+                        .fillMaxWidth(0.46f)
+                        .height(11.dp)
                         .clip(CircleShape)
                         .background(baseBlock)
                 )
@@ -343,8 +337,8 @@ fun NothingBottomBar(
 ) {
     Surface(
         shape = CircleShape,
-        color = Color(0xEE101013),
-        border = BorderStroke(1.dp, NothingColors.Border),
+        color = NothingColors.Surface.copy(alpha = 0.96f),
+        border = BorderStroke(0.75.dp, NothingColors.BorderSubtle),
         modifier = modifier
     ) {
         Row(
@@ -359,11 +353,6 @@ fun NothingBottomBar(
                     modifier = Modifier
                         .clip(CircleShape)
                         .background(if (selected) NothingColors.SurfaceElevated else Color.Transparent)
-                        .border(
-                            width = 1.dp,
-                            color = if (selected) NothingColors.Border else Color.Transparent,
-                            shape = CircleShape
-                        )
                         .clickable { onSelect(tab.id) }
                         .padding(horizontal = 14.dp, vertical = 9.dp)
                 ) {
@@ -371,25 +360,16 @@ fun NothingBottomBar(
                         Icon(
                             imageVector = tab.icon,
                             contentDescription = tab.label,
-                            tint = if (selected) NothingColors.White else NothingColors.TextSecondary,
+                            tint = if (selected) NothingColors.Red else NothingColors.TextSecondary,
                             modifier = Modifier.size(18.dp)
                         )
                         if (selected) {
                             Spacer(modifier = Modifier.width(6.dp))
-                            Box(
-                                modifier = Modifier
-                                    .size(5.dp)
-                                    .clip(CircleShape)
-                                    .background(NothingColors.Red)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = tab.label,
-                                color = NothingColors.White,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 10.sp,
-                                letterSpacing = 1.sp
+                                color = NothingColors.TextPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp
                             )
                         }
                     }

@@ -29,48 +29,54 @@ object NothingColors {
     var accentColor by mutableStateOf(Color(0xFFD71921))
     var customTextColor by mutableStateOf<Color?>(null)
 
-    val Black: Color get() = if (isLightTheme) Color(0xFFF5F5F7) else Color(0xFF000000)
-    val Surface: Color get() = if (isLightTheme) Color(0xFFFFFFFF) else Color(0xFF0E0E10)
-    val SurfaceElevated: Color get() = if (isLightTheme) Color(0xFFECECF1) else Color(0xFF161619)
-    val Border: Color get() = if (isLightTheme) Color(0xFFDADAE2) else Color(0xFF26262C)
-    val BorderSubtle: Color get() = if (isLightTheme) Color(0xFFE6E6EC) else Color(0xFF1C1C22)
-    val White: Color get() = customTextColor ?: if (isLightTheme) Color(0xFF111114) else Color(0xFFFFFFFF)
-    val TextPrimary: Color get() = customTextColor ?: if (isLightTheme) Color(0xFF111114) else Color(0xFFFFFFFF)
-    val TextSecondary: Color get() = customTextColor?.copy(alpha = 0.72f) ?: if (isLightTheme) Color(0xFF555562) else Color(0xFF9A9AA6)
-    val TextMuted: Color get() = customTextColor?.copy(alpha = 0.52f) ?: if (isLightTheme) Color(0xFF828290) else Color(0xFF6B6B76)
+    val Black: Color get() = if (isLightTheme) Color(0xFFF6F7F9) else Color(0xFF08090C)
+    val Surface: Color get() = if (isLightTheme) Color(0xFFFFFFFF) else Color(0xFF111318)
+    val SurfaceElevated: Color get() = if (isLightTheme) Color(0xFFEDEEF2) else Color(0xFF191C23)
+    val Border: Color get() = if (isLightTheme) Color(0xFFD9DCE3) else Color(0xFF262A34)
+    val BorderSubtle: Color get() = if (isLightTheme) Color(0xFFE6E8EE) else Color(0xFF1C1F27)
+    val White: Color get() = customTextColor ?: if (isLightTheme) Color(0xFF111318) else Color(0xFFF3F4F7)
+    val TextPrimary: Color get() = customTextColor ?: if (isLightTheme) Color(0xFF111318) else Color(0xFFF3F4F7)
+    val TextSecondary: Color get() = customTextColor?.copy(alpha = 0.76f) ?: if (isLightTheme) Color(0xFF4E5361) else Color(0xFFADAFB9)
+    val TextMuted: Color get() = customTextColor?.copy(alpha = 0.58f) ?: if (isLightTheme) Color(0xFF5E6472) else Color(0xFF878B98)
     val Red: Color get() = accentColor
-    val RedGlow: Color get() = accentColor.copy(alpha = 0.20f)
-    val DotGrid: Color get() = if (isLightTheme) Color(0x18111114) else Color(0x22FFFFFF)
+    val RedGlow: Color get() = accentColor.copy(alpha = 0.18f)
+    val DotGrid: Color get() = if (isLightTheme) Color(0x12111318) else Color(0x16FFFFFF)
 }
 
 val NothingTypography = Typography(
     displayLarge = TextStyle(
-        fontFamily = FontFamily.Monospace,
+        fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Bold,
         fontSize = 26.sp,
-        letterSpacing = 1.6.sp
+        letterSpacing = (-0.6).sp,
+        fontFeatureSettings = "tnum"
     ),
     titleLarge = TextStyle(
-        fontFamily = FontFamily.Monospace,
-        fontWeight = FontWeight.Bold,
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 18.sp,
-        letterSpacing = 1.2.sp
+        letterSpacing = (-0.3).sp,
+        fontFeatureSettings = "tnum"
     ),
     titleMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp
+        fontSize = 15.sp,
+        letterSpacing = (-0.15).sp,
+        fontFeatureSettings = "tnum"
     ),
     bodyMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Normal,
-        fontSize = 14.sp
+        fontSize = 14.5.sp,
+        lineHeight = 20.sp,
+        fontFeatureSettings = "tnum"
     ),
     labelSmall = TextStyle(
-        fontFamily = FontFamily.Monospace,
-        fontWeight = FontWeight.Bold,
-        fontSize = 10.sp,
-        letterSpacing = 1.2.sp
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Medium,
+        fontSize = 12.5.sp,
+        fontFeatureSettings = "tnum"
     )
 )
 
@@ -94,7 +100,7 @@ fun NothingTubeTheme(content: @Composable () -> Unit) {
     }
     val animatedAccent by animateColorAsState(
         targetValue = targetAccent,
-        animationSpec = tween(if (accentId == "custom") 90 else 280),
+        animationSpec = tween(if (accentId == "custom") 90 else 220),
         label = "globalAccent"
     )
     if (NothingColors.accentColor != animatedAccent) {
@@ -124,26 +130,26 @@ fun NothingTubeTheme(content: @Composable () -> Unit) {
     val scheme = if (useDark) {
         darkColorScheme(
             primary = animatedAccent,
-            onPrimary = Color.White,
-            background = Color(0xFF000000),
-            onBackground = Color.White,
-            surface = Color(0xFF0E0E10),
-            onSurface = Color.White,
-            surfaceVariant = Color(0xFF161619),
-            onSurfaceVariant = Color(0xFF9A9AA6),
-            outline = Color(0xFF26262C)
+            onPrimary = Color(0xFFF3F4F7),
+            background = Color(0xFF08090C),
+            onBackground = Color(0xFFF3F4F7),
+            surface = Color(0xFF111318),
+            onSurface = Color(0xFFF3F4F7),
+            surfaceVariant = Color(0xFF191C23),
+            onSurfaceVariant = Color(0xFFADAFB9),
+            outline = Color(0xFF262A34)
         )
     } else {
         lightColorScheme(
             primary = animatedAccent,
-            onPrimary = Color.White,
-            background = Color(0xFFF5F5F7),
-            onBackground = Color(0xFF111114),
+            onPrimary = Color(0xFFFFFFFF),
+            background = Color(0xFFF6F7F9),
+            onBackground = Color(0xFF111318),
             surface = Color(0xFFFFFFFF),
-            onSurface = Color(0xFF111114),
-            surfaceVariant = Color(0xFFECECF1),
-            onSurfaceVariant = Color(0xFF555562),
-            outline = Color(0xFFDADAE2)
+            onSurface = Color(0xFF111318),
+            surfaceVariant = Color(0xFFEDEEF2),
+            onSurfaceVariant = Color(0xFF4E5361),
+            outline = Color(0xFFD9DCE3)
         )
     }
 

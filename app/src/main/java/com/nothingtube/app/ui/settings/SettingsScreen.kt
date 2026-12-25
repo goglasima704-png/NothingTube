@@ -2103,27 +2103,28 @@ private fun QuickSettingsTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val fill = if (isLight) Color(0xFAFFFFFF) else Color(0xEB15151B)
+    val fill = NothingColors.Surface.copy(alpha = if (isLight) 1f else 0.94f)
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = fill,
-        border = BorderStroke(0.65.dp, if (isLight) Color(0xFFE2E2EC) else Color(0x20FFFFFF)),
-        modifier = modifier.clip(RoundedCornerShape(18.dp)).bounceClickable(scaleDown = 0.96f, onClick = onClick)
+        border = BorderStroke(0.7.dp, NothingColors.BorderSubtle),
+        modifier = modifier.clip(RoundedCornerShape(18.dp)).bounceClickable(scaleDown = 0.97f, onClick = onClick)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp)
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 13.dp)
         ) {
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(tint.copy(alpha = 0.18f))
+                modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(tint.copy(alpha = 0.14f))
             ) {
-                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(19.dp))
             }
-            Spacer(modifier = Modifier.width(10.dp))
+            Spacer(modifier = Modifier.width(11.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(title, color = primaryFg, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(status, color = secondaryFg, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, color = primaryFg, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, letterSpacing = (-0.15).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(modifier = Modifier.height(1.dp))
+                Text(status, color = secondaryFg, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -2154,16 +2155,15 @@ private fun AdaptiveDivider(isYtMode: Boolean, isLight: Boolean, indented: Boole
 
 @Composable
 private fun InsetGroupCard(isLight: Boolean, content: @Composable ColumnScope.() -> Unit) {
-    val fill = if (isLight) Color(0xFAFFFFFF) else Color(0xEB15151B)
-    val borderBrush = Brush.verticalGradient(listOf(if (isLight) Color(0xFFE2E2EC) else Color(0x20FFFFFF), if (isLight) Color(0xFFEAEAF2) else Color(0x0AFFFFFF)))
-    Surface(shape = RoundedCornerShape(22.dp), color = fill, border = BorderStroke(0.65.dp, borderBrush), modifier = Modifier.fillMaxWidth()) {
+    val fill = NothingColors.Surface.copy(alpha = if (isLight) 1f else 0.94f)
+    Surface(shape = RoundedCornerShape(20.dp), color = fill, border = BorderStroke(0.7.dp, NothingColors.BorderSubtle), modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.fillMaxWidth(), content = content)
     }
 }
 
 @Composable
 private fun InsetDivider(isLight: Boolean, indented: Boolean = true) {
-    Box(modifier = Modifier.fillMaxWidth().padding(start = if (indented) 60.dp else 16.dp, end = 16.dp).height(0.55.dp).background(if (isLight) Color(0xFFE8E8F0) else Color(0x16FFFFFF)))
+    Box(modifier = Modifier.fillMaxWidth().padding(start = if (indented) 60.dp else 16.dp, end = 16.dp).height(0.65.dp).background(NothingColors.BorderSubtle))
 }
 
 @Composable

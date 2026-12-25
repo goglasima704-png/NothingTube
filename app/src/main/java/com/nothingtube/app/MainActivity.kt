@@ -2010,19 +2010,16 @@ private fun NothingTubeApp() {
                                         .padding(horizontal = 4.dp, vertical = 6.dp)
                                 ) {
                                     Text(
-                                        text = "ИСТОРИЯ ПОИСКА",
-                                        color = NothingColors.TextMuted,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 10.sp,
-                                        letterSpacing = 1.4.sp
+                                        text = "История поиска",
+                                        color = NothingColors.TextSecondary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp
                                     )
                                     Text(
-                                        text = "ОЧИСТИТЬ",
+                                        text = "Очистить",
                                         color = NothingColors.Red,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 13.sp,
                                         modifier = Modifier.clickable { WatchHistoryManager.clearSearchHistory() }
                                     )
                                 }
@@ -2161,7 +2158,17 @@ private fun NothingTubeApp() {
                 }
             } else {
                 if (selectedTab != "shorts") {
-                Column(modifier = Modifier.fillMaxWidth()) {
+                val isFeedScrolled by remember {
+                    derivedStateOf {
+                        selectedTab == "feed" && (feedListState.firstVisibleItemIndex > 0 || feedListState.firstVisibleItemScrollOffset > 16)
+                    }
+                }
+                val headerSurfaceBg by androidx.compose.animation.animateColorAsState(
+                    targetValue = if (isFeedScrolled && !isYoutubePreset) NothingColors.Black.copy(alpha = 0.90f) else Color.Transparent,
+                    animationSpec = tween(180, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)),
+                    label = "headerSurfaceBg"
+                )
+                Column(modifier = Modifier.fillMaxWidth().background(headerSurfaceBg)) {
                 if (selectedTab != "system" && !(isYoutubePreset && (selectedTab == "profile" || selectedTab == "downloads"))) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -2230,14 +2237,14 @@ private fun NothingTubeApp() {
                         } else {
                             Box {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    DotMatrixPlayEmblem(modifier = Modifier.size(23.dp))
+                                    DotMatrixPlayEmblem(modifier = Modifier.size(24.dp))
                                     Spacer(modifier = Modifier.width(9.dp))
                                     Text(
                                         text = "NothingTube",
-                                        color = NothingColors.White,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 17.sp,
-                                        letterSpacing = (-0.3).sp,
+                                        color = NothingColors.TextPrimary,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 20.sp,
+                                        letterSpacing = (-0.6).sp,
                                         maxLines = 1,
                                         softWrap = false,
                                         overflow = TextOverflow.Ellipsis
@@ -2255,23 +2262,13 @@ private fun NothingTubeApp() {
                                     )
                                 }
                             }
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Box(
-                                modifier = Modifier
-                                    .size(5.dp)
-                                    .clip(CircleShape)
-                                    .background(if (feedLoading) Color(0xFFFFB300) else NothingColors.Red)
-                            )
+
                         }
                     }
-                    val hdrBtnFill = if (isYoutubePreset) Color.Transparent else if (NothingColors.isLightTheme) Color(0xFFF2F2F7) else Color(0xCC16161E)
-                    val hdrBtnRim = if (isYoutubePreset) {
-                        androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
-                    } else androidx.compose.ui.graphics.Brush.verticalGradient(
-                        listOf(
-                            if (NothingColors.isLightTheme) Color(0xFFDADAE4) else Color(0x2EFFFFFF),
-                            if (NothingColors.isLightTheme) Color(0xFFE6E6EE) else Color(0x0EFFFFFF)
-                        )
+                    val hdrBtnFill = if (isYoutubePreset) Color.Transparent else NothingColors.SurfaceElevated.copy(alpha = if (NothingColors.isLightTheme) 0.92f else 0.85f)
+                    val hdrBtnRim = androidx.compose.ui.graphics.Brush.verticalGradient(
+                        if (isYoutubePreset) listOf(Color.Transparent, Color.Transparent)
+                        else listOf(NothingColors.BorderSubtle, NothingColors.BorderSubtle)
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -2405,6 +2402,9 @@ private fun NothingTubeApp() {
                         )
                     }
                 }
+                if (isFeedScrolled && !isYoutubePreset) {
+                    Box(modifier = Modifier.fillMaxWidth().height(0.7.dp).background(NothingColors.BorderSubtle))
+                }
                 }
                 }
 
@@ -2421,14 +2421,12 @@ private fun NothingTubeApp() {
                             val fromIdx = navTabOrder.indexOf(initialState).takeIf { it >= 0 } ?: 0
                             val toIdx = navTabOrder.indexOf(targetState).takeIf { it >= 0 } ?: 0
                             val dir = if (toIdx >= fromIdx) 1 else -1
-                            val glide = CubicBezierEasing(0.18f, 0.92f, 0.22f, 1f)
-                            (slideInHorizontally(spring(dampingRatio = 0.88f, stiffness = 420f)) { w -> dir * (w / 12) } +
-                                fadeIn(tween(200, easing = glide)) +
-                                scaleIn(initialScale = 0.985f, animationSpec = tween(210, easing = glide)))
+                            val glide = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+                            (slideInHorizontally(tween(190, easing = glide)) { w -> dir * (w / 16) } +
+                                fadeIn(tween(180, easing = glide)))
                                 .togetherWith(
-                                    slideOutHorizontally(tween(170, easing = glide)) { w -> -dir * (w / 20) } +
-                                        fadeOut(tween(130)) +
-                                        scaleOut(targetScale = 0.985f, animationSpec = tween(150))
+                                    slideOutHorizontally(tween(150, easing = glide)) { w -> -dir * (w / 24) } +
+                                        fadeOut(tween(120, easing = glide))
                                 )
                         }
                     },
@@ -4580,32 +4578,28 @@ private fun LoginPromptCard(
     onLogin: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = if (NothingColors.isLightTheme) NothingColors.Surface else Color(0xE8121219),
-        border = BorderStroke(
-            1.dp,
-            androidx.compose.ui.graphics.Brush.verticalGradient(listOf(NothingColors.Red.copy(alpha = 0.55f), NothingColors.Border))
-        ),
+        shape = RoundedCornerShape(20.dp),
+        color = NothingColors.Surface.copy(alpha = if (NothingColors.isLightTheme) 1f else 0.94f),
+        border = BorderStroke(0.7.dp, NothingColors.BorderSubtle),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
             Text(
-                text = title,
-                color = NothingColors.White,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
-                letterSpacing = 1.5.sp
+                text = title.lowercase().replaceFirstChar { it.uppercase() },
+                color = NothingColors.TextPrimary,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 17.sp,
+                letterSpacing = (-0.25).sp
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = desc,
                 color = NothingColors.TextSecondary,
-                fontSize = 12.sp,
-                lineHeight = 18.sp
+                fontSize = 14.sp,
+                lineHeight = 20.sp
             )
-            Spacer(modifier = Modifier.height(12.dp))
-            NothingPillTag(text = "ВОЙТИ В GOOGLE", accent = true, onClick = onLogin)
+            Spacer(modifier = Modifier.height(14.dp))
+            NothingPillTag(text = "Войти в Google", accent = true, onClick = onLogin)
         }
     }
 }
@@ -4618,42 +4612,61 @@ private fun ErrorCard(
 ) {
     val dpiState by com.nothingtube.app.data.DpiAutoReconnect.state.collectAsState()
     Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = if (NothingColors.isLightTheme) NothingColors.Surface else Color(0xE8161014),
-        border = BorderStroke(
-            1.dp,
-            androidx.compose.ui.graphics.Brush.verticalGradient(listOf(NothingColors.Red, NothingColors.Red.copy(alpha = 0.35f)))
-        ),
+        shape = RoundedCornerShape(20.dp),
+        color = NothingColors.Surface.copy(alpha = if (NothingColors.isLightTheme) 1f else 0.95f),
+        border = BorderStroke(0.75.dp, if (dpiState.isReconnecting) Color(0x66FFB300) else NothingColors.Border),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
             Text(
-                text = if (dpiState.isReconnecting) "АВТОПОДБОР ОБХОДА..." else "ОШИБКА ЗАГРУЗКИ",
-                color = if (dpiState.isReconnecting) Color(0xFFFFB300) else NothingColors.Red,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-                fontSize = 12.sp,
-                letterSpacing = 1.5.sp
+                text = if (dpiState.isReconnecting) "Подбираем рабочий обход" else "Не удалось загрузить ленту",
+                color = NothingColors.TextPrimary,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 17.sp,
+                letterSpacing = (-0.25).sp
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = if (dpiState.isReconnecting && dpiState.statusText.isNotBlank()) dpiState.statusText else message,
                 color = NothingColors.TextSecondary,
-                fontSize = 12.sp
+                fontSize = 13.5.sp,
+                lineHeight = 19.sp
             )
             if (!dpiState.isReconnecting && dpiState.statusText.isNotBlank()) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(text = dpiState.statusText, color = Color(0xFF30D158), fontSize = 11.5.sp)
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(text = dpiState.statusText, color = Color(0xFF30D158), fontSize = 13.sp, fontWeight = FontWeight.Medium)
             }
-            Spacer(modifier = Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Spacer(modifier = Modifier.height(16.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 NothingPillTag(
-                    text = if (dpiState.isReconnecting) "ПОДБОР..." else "ПОЧИНИТЬ ОБХОД",
+                    text = if (dpiState.isReconnecting) "Подбираем..." else "Починить обход",
                     accent = true,
                     onClick = { com.nothingtube.app.data.DpiAutoReconnect.forceReconnectAndSwitchAsync() }
                 )
-                NothingPillTag(text = "ПОВТОРИТЬ", accent = false, onClick = onRetry)
-                NothingPillTag(text = "НАСТРОЙКИ", accent = false, onClick = onDiagnostics)
+                Text(
+                    text = "Повторить",
+                    color = NothingColors.TextPrimary,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 14.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onRetry)
+                        .padding(horizontal = 4.dp, vertical = 6.dp)
+                )
+                Text(
+                    text = "Настройки",
+                    color = NothingColors.TextSecondary,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 14.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onDiagnostics)
+                        .padding(horizontal = 4.dp, vertical = 6.dp)
+                )
             }
         }
     }
@@ -4661,7 +4674,6 @@ private fun ErrorCard(
 
 @Composable
 private fun ModulePlaceholder(code: String, title: String, desc: String) {
-    val isLight = NothingColors.isLightTheme
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
@@ -4669,71 +4681,43 @@ private fun ModulePlaceholder(code: String, title: String, desc: String) {
             .padding(horizontal = 16.dp, vertical = 28.dp)
     ) {
         Surface(
-            shape = RoundedCornerShape(26.dp),
-            color = if (isLight) NothingColors.Surface else Color(0xE0121218),
-            border = BorderStroke(
-                1.dp,
-                androidx.compose.ui.graphics.Brush.verticalGradient(
-                    listOf(
-                        NothingColors.Red.copy(alpha = 0.45f),
-                        NothingColors.Border
-                    )
-                )
-            ),
+            shape = RoundedCornerShape(22.dp),
+            color = NothingColors.Surface.copy(alpha = if (NothingColors.isLightTheme) 1f else 0.94f),
+            border = BorderStroke(0.7.dp, NothingColors.BorderSubtle),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(horizontal = 22.dp, vertical = 26.dp)
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 28.dp)
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(54.dp)
+                        .size(52.dp)
                         .clip(CircleShape)
-                        .background(NothingColors.Red.copy(alpha = 0.16f))
-                        .border(1.dp, NothingColors.Red.copy(alpha = 0.55f), CircleShape)
+                        .background(NothingColors.Red.copy(alpha = 0.14f))
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Download,
                         contentDescription = null,
                         tint = NothingColors.Red,
-                        modifier = Modifier.size(26.dp)
+                        modifier = Modifier.size(24.dp)
                     )
                 }
                 Spacer(modifier = Modifier.height(14.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(NothingColors.Red)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = code,
-                        color = NothingColors.TextSecondary,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 10.sp,
-                        letterSpacing = 1.6.sp
-                    )
-                }
-                Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = title,
-                    color = NothingColors.White,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 17.sp,
-                    letterSpacing = 1.8.sp
+                    text = title.lowercase().replaceFirstChar { it.uppercase() },
+                    color = NothingColors.TextPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 18.sp,
+                    letterSpacing = (-0.3).sp
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = desc,
                     color = NothingColors.TextSecondary,
-                    fontSize = 12.5.sp,
-                    lineHeight = 18.sp,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center
                 )
             }
