@@ -9,7 +9,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import okhttp3.Request
 import java.io.EOFException
 import java.net.ConnectException
 import java.net.SocketException
@@ -46,6 +45,18 @@ object DpiAutoReconnect {
         consecutiveFailures.set(0)
     }
 
+    fun notifyExternalReconnect(presetTitle: String) {
+        consecutiveFailures.set(0)
+        YouTubeRepository.resetDirectFailureHint()
+        val prev = _state.value
+        _state.value = prev.copy(
+            isReconnecting = false,
+            statusText = "Подключено: $presetTitle",
+            lastSuccessPreset = presetTitle,
+            reconnectedNonce = prev.reconnectedNonce + 1
+        )
+    }
+
     fun onYouTubeNetworkFailure(error: Throwable) {
         if (NothingDpiProxy.isVpnActive.value) return
         if (AppSettings.dpiBypassMode.value == "off") return
@@ -63,7 +74,7 @@ object DpiAutoReconnect {
         if (fails < threshold) return
 
         val now = System.currentTimeMillis()
-        if (now - lastAttemptMs.get() < 12_000L) return
+        if (now - lastAttemptMs.get() < 15_000L) return
         triggerReconnect(forceRotate = error is SSLException || error.cause is SSLException)
     }
 
@@ -76,6 +87,7 @@ object DpiAutoReconnect {
     }
 
     private fun triggerReconnect(forceRotate: Boolean) {
+        val ctx = appContext ?: return
         if (!isRunning.compareAndSet(false, true)) return
         lastAttemptMs.set(System.currentTimeMillis())
         scope.launch {
@@ -85,94 +97,51 @@ object DpiAutoReconnect {
                     _state.value = _state.value.copy(isReconnecting = false, statusText = "Активен VPN")
                     return@launch
                 }
-                val ctx = appContext
-                val netType = if (ctx != null && !AppSettings.isWifiConnected(ctx)) "mobile" else "wifi"
-                val curPresetId = AppSettings.getPresetForNetwork(netType)
+                val netType = NothingDpiProxy.currentNetType()
+                val curPresetId = NativeByeDpiEngine.activePresetId ?: AppSettings.getPresetForNetwork(netType)
 
                 _state.value = _state.value.copy(
                     isReconnecting = true,
-                    statusText = "Переподключение обхода..."
+                    statusText = "Проверка ядра обхода..."
                 )
-                NetworkClient.log("DPI Watchdog: сбой TLS/сети ($netType), переподключаем...")
-                NothingDpiProxy.clearDnsCache()
-                NothingDpiProxy.applyMode("native_byedpi")
-                NetworkClient.evictAllConnections(prewarm = false)
-                delay(420L)
 
-                if (!forceRotate && probeYouTubeOk()) {
-                    onReconnectSuccess("Переподключено", curPresetId)
-                    return@launch
-                }
-
-                val allPresets = NativeByeDpiEngine.presets.filter { it.id != "custom" }
-                val ordered = if (netType == "mobile") {
-                    allPresets.sortedBy { if (it.mobilePriority > 0) it.mobilePriority else 50 }
-                } else {
-                    allPresets
-                }
-                val candidates = ordered.filter { it.id != curPresetId } + ordered.filter { it.id == curPresetId }
-
-                for (preset in candidates.take(7)) {
-                    _state.value = _state.value.copy(
-                        isReconnecting = true,
-                        statusText = "Пробуем: ${preset.title}..."
-                    )
-                    AppSettings.setPresetForNetwork(netType, preset.id, triggerRestart = true)
-                    NothingDpiProxy.clearDnsCache()
-                    NetworkClient.evictAllConnections(prewarm = false)
-                    delay(520L)
-                    if (probeYouTubeOk()) {
-                        NetworkClient.log("DPI Watchdog: найден рабочий обход (${preset.title})")
-                        onReconnectSuccess("Подключено: ${preset.title}", preset.title)
+                if (!forceRotate) {
+                    if (NativeByeDpiEngine.getRunningPort() <= 0) {
+                        NativeByeDpiEngine.hotSwap(ctx, curPresetId)
+                        delay(350L)
+                    }
+                    if (NativeByeDpiEngine.checkActiveHealth()) {
+                        NothingDpiProxy.clearDnsCache()
+                        NetworkClient.evictAllConnections(prewarm = true)
+                        notifyExternalReconnect(NativeByeDpiEngine.activePresetTitle.value)
                         return@launch
                     }
                 }
 
-                NetworkClient.log("DPI Watchdog: не удалось подобрать стратегию автоматически")
-                _state.value = _state.value.copy(
-                    isReconnecting = false,
-                    statusText = "Не удалось пробить сеть — попробуй VPN или ручной выбор DPI"
+                val result = NativeByeDpiEngine.autoPickBestPreset(
+                    context = ctx,
+                    netType = netType,
+                    excludePresetId = if (forceRotate) curPresetId else null,
+                    onProgress = { txt ->
+                        _state.value = _state.value.copy(isReconnecting = true, statusText = txt)
+                    }
                 )
+
+                if (result.success && result.preset != null) {
+                    NothingDpiProxy.clearDnsCache()
+                    NetworkClient.evictAllConnections(prewarm = true)
+                    notifyExternalReconnect(result.preset.title)
+                } else {
+                    _state.value = _state.value.copy(
+                        isReconnecting = false,
+                        statusText = result.summary.ifBlank { "Обход не пробил текущую сеть — включи VPN" }
+                    )
+                }
             } catch (_: Throwable) {
                 _state.value = _state.value.copy(isReconnecting = false)
             } finally {
                 isRunning.set(false)
             }
         }
-    }
-
-    private fun onReconnectSuccess(msg: String, presetLabel: String) {
-        consecutiveFailures.set(0)
-        YouTubeRepository.resetDirectFailureHint()
-        NetworkClient.prewarmConnectionsAsync()
-        val prev = _state.value
-        _state.value = prev.copy(
-            isReconnecting = false,
-            statusText = msg,
-            lastSuccessPreset = presetLabel,
-            reconnectedNonce = prev.reconnectedNonce + 1
-        )
-    }
-
-    private fun probeYouTubeOk(): Boolean {
-        val urls = listOf(
-            "https://www.youtube.com/generate_204",
-            "https://i.ytimg.com/generate_204"
-        )
-        for (u in urls) {
-            try {
-                val req = Request.Builder()
-                    .url(u)
-                    .header("User-Agent", NetworkClient.USER_AGENT)
-                    .header(INTERNAL_PROBE_HEADER, "1")
-                    .get()
-                    .build()
-                NetworkClient.probeHttpClient.newCall(req).execute().use { resp ->
-                    if (resp.code in 200..399) return true
-                }
-            } catch (_: Throwable) {
-            }
-        }
-        return false
     }
 }

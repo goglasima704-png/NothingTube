@@ -435,11 +435,14 @@ object NothingDpiProxy {
             if (_isVpnActive.value || activeMode != "native_byedpi") return@launch
             NetworkClient.log("$reason: текущая стратегия не пробила сеть -> фоновый подбор")
             lastAutoHealAtMs.set(System.currentTimeMillis())
-            NativeByeDpiEngine.autoPickBestPreset(
+            val res = NativeByeDpiEngine.autoPickBestPreset(
                 context = ctx,
                 netType = _networkType.value,
                 excludePresetId = NativeByeDpiEngine.activePresetId
             )
+            if (res.success && res.preset != null) {
+                DpiAutoReconnect.notifyExternalReconnect(res.preset.title)
+            }
             consecutiveFailures.set(0)
         }
     }
