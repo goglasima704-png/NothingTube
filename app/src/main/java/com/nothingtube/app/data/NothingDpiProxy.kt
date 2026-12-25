@@ -672,13 +672,21 @@ object NothingDpiProxy {
                         forwardFirstTlsPacketWithSplitV2(cIn, rOut, multi = true, isMediaHost = isMediaHost)
                     }
 
+                    val isImageHost = host.contains("ytimg.com", ignoreCase = true) ||
+                        host.contains("ggpht.com", ignoreCase = true) ||
+                        host.contains("googleusercontent.com", ignoreCase = true)
                     val pipeBufSize = if (isMediaHost) 131_072 else 65_536
                     val firstByteTimeout = when {
                         !isTarget -> 0
-                        isMediaHost -> 9_000
-                        else -> 7_500
+                        isImageHost -> 4_500
+                        isMediaHost -> 7_500
+                        else -> 6_500
                     }
-                    val ongoingTimeout = if (isMediaHost) 13_000 else 28_000
+                    val ongoingTimeout = when {
+                        isImageHost -> 10_000
+                        isMediaHost -> 11_000
+                        else -> 24_000
+                    }
                     val stallDetected = java.util.concurrent.atomic.AtomicBoolean(false)
                     val tDown = pool.submit<Long> {
                         val down = pipeStreams(rIn, cOut, pipeBufSize, remote, firstByteTimeout, ongoingTimeout, stallDetected)
@@ -750,11 +758,11 @@ object NothingDpiProxy {
 
     private fun resolveViaDoh(host: String): InetAddress? {
         val endpoints = listOf(
-            "https://1.1.1.1/dns-query?name=$host&type=A",
-            "https://8.8.8.8/resolve?name=$host&type=A",
-            "https://9.9.9.9:5053/dns-query?name=$host&type=A",
             "https://94.140.14.14/resolve?name=$host&type=A",
-            "https://8.8.4.4/resolve?name=$host&type=A"
+            "https://8.8.8.8/resolve?name=$host&type=A",
+            "https://8.8.4.4/resolve?name=$host&type=A",
+            "https://9.9.9.9:5053/dns-query?name=$host&type=A",
+            "https://1.1.1.1/dns-query?name=$host&type=A"
         )
         for (ep in endpoints) {
             try {

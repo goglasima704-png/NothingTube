@@ -39,7 +39,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 
 internal object SeamlessQualityCache {
-    private fun maxUrlBytes(): Long = if (AppSettings.liteModeEnabled.value) 12L * 1024L * 1024L else 28L * 1024L * 1024L
+    private fun maxUrlBytes(): Long = if (AppSettings.liteModeEnabled.value) 18L * 1024L * 1024L else 36L * 1024L * 1024L
 
     internal class UrlByteEntry {
         @Volatile var totalLength: Long = -1L
@@ -243,15 +243,25 @@ internal class CachedMediaDataSource(
 @OptIn(UnstableApi::class)
 internal suspend fun captureSwapFreezeFrame(playerView: PlayerView?): ImageBitmap? = withContext(Dispatchers.Main) {
     val view = playerView?.videoSurfaceView ?: return@withContext null
+    val vw = view.width
+    val vh = view.height
+    if (vw < 16 || vh < 16) return@withContext null
+    val targetW = minOf(vw, 720)
+    val targetH = ((vh.toFloat() / vw.toFloat()) * targetW).toInt().coerceAtLeast(16)
     when {
         view is TextureView -> {
-            try { view.bitmap?.asImageBitmap() } catch (_: Throwable) { null }
+            if (!view.isAvailable) return@withContext null
+            try {
+                view.getBitmap(targetW, targetH)?.asImageBitmap()
+            } catch (_: Throwable) {
+                null
+            }
         }
-        view is SurfaceView && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && view.width > 16 && view.height > 16 -> {
-            withTimeoutOrNull(220L) {
+        view is SurfaceView && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O -> {
+            withTimeoutOrNull(200L) {
                 suspendCancellableCoroutine<ImageBitmap?> { cont ->
                     try {
-                        val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+                        val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
                         PixelCopy.request(
                             view,
                             bmp,
@@ -285,10 +295,10 @@ internal suspend fun preloadQualityForSeamlessSwap(
     quality: VideoQualityOption,
     getCurrentPosMs: () -> Long,
     createUpstream: (String) -> DataSource,
-    timeoutMs: Long = 8_000L
+    timeoutMs: Long = 9_000L
 ): Boolean = withContext(Dispatchers.Main) {
     val loadControl = DefaultLoadControl.Builder()
-        .setBufferDurationsMs(7_000, 15_000, 2_000, 2_500)
+        .setBufferDurationsMs(8_000, 18_000, 1_500, 2_000)
         .setPrioritizeTimeOverSizeThresholds(true)
         .build()
     val staging = ExoPlayer.Builder(context.applicationContext)
@@ -332,7 +342,7 @@ internal suspend fun preloadQualityForSeamlessSwap(
                     )
                 }
                 val finalSource = if (sources.size == 1) sources[0] else MergingMediaSource(*sources.toTypedArray())
-                val startPosMs = getCurrentPosMs().coerceAtLeast(0L)
+                val startPosMs = (getCurrentPosMs() - 1_500L).coerceAtLeast(0L)
                 if (startPosMs > 500L) {
                     staging.setMediaSource(finalSource, startPosMs)
                 } else {
@@ -342,11 +352,11 @@ internal suspend fun preloadQualityForSeamlessSwap(
             }
         } ?: false
         if (ready) {
-            val extraDeadline = System.currentTimeMillis() + 3_500L
+            val extraDeadline = System.currentTimeMillis() + 4_500L
             while (System.currentTimeMillis() < extraDeadline) {
                 val livePos = getCurrentPosMs().coerceAtLeast(0L)
-                if (staging.bufferedPosition >= livePos + 5_200L) break
-                delay(90L)
+                if (staging.bufferedPosition >= livePos + 6_500L) break
+                delay(80L)
             }
         }
         ready
@@ -387,7 +397,6 @@ internal fun pickAutoTargetQuality(
     val cappedMaxH = if (isWifi) maxH else minOf(maxH, 1080)
     val candidate = vids.firstOrNull { it.height <= cappedMaxH } ?: vids.last()
     if (currentQuality != null && candidate.height < currentQuality.height && recentStalls < 2) {
-        // Не дёргаем качество вниз без реальных подвисаний при небольшом проседании оценки
         return currentQuality
     }
     return candidate

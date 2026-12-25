@@ -48,6 +48,7 @@ object AppSettings {
     private const val KEY_NATIVE_DPI_CUSTOM_ARGS = "net_native_dpi_custom_args"
     private const val KEY_DPI_MIGRATED_171 = "net_dpi_migrated_171"
     private const val KEY_DPI_MIGRATED_172 = "net_dpi_migrated_172"
+    private const val KEY_DPI_MIGRATED_2417 = "net_dpi_migrated_2417"
     private const val KEY_PL_SHOW_AI = "pl_show_ai"
     private const val KEY_PL_SHOW_NET_Q = "pl_show_net_q"
     private const val KEY_PL_SHOW_SB = "pl_show_sb"
@@ -452,8 +453,8 @@ object AppSettings {
                 val nextMode = if (_dpiBypassMode.value == "off") "off" else "native_byedpi"
                 _dpiBypassMode.value = nextMode
                 _dpiAutoVpn.value = true
-                if (_nativeDpiPresetWifi.value != "custom") _nativeDpiPresetWifi.value = "best_13_13"
-                if (_nativeDpiPresetMobile.value != "custom") _nativeDpiPresetMobile.value = "split_ladder_13"
+                if (_nativeDpiPresetWifi.value != "custom") _nativeDpiPresetWifi.value = "ru_cascade_2026"
+                if (_nativeDpiPresetMobile.value != "custom") _nativeDpiPresetMobile.value = "tspu_16kb_breaker"
                 sp.edit()
                     .putString(KEY_DPI_MODE, nextMode)
                     .putBoolean(KEY_DPI_AUTO_VPN, true)
@@ -461,6 +462,19 @@ object AppSettings {
                     .putString(KEY_NATIVE_DPI_PRESET_MOBILE, _nativeDpiPresetMobile.value)
                     .putBoolean(KEY_DPI_MIGRATED_171, true)
                     .putBoolean(KEY_DPI_MIGRATED_172, true)
+                    .putBoolean(KEY_DPI_MIGRATED_2417, true)
+                    .apply()
+            } else if (!sp.getBoolean(KEY_DPI_MIGRATED_2417, false)) {
+                if (_nativeDpiPresetWifi.value == "best_13_13") _nativeDpiPresetWifi.value = "ru_cascade_2026"
+                if (_nativeDpiPresetMobile.value == "split_ladder_13" || _nativeDpiPresetMobile.value == "best_13_13") {
+                    _nativeDpiPresetMobile.value = "tspu_16kb_breaker"
+                }
+                if (_nativeDpiPreset.value == "best_13_13") _nativeDpiPreset.value = "ru_cascade_2026"
+                sp.edit()
+                    .putString(KEY_NATIVE_DPI_PRESET, _nativeDpiPreset.value)
+                    .putString(KEY_NATIVE_DPI_PRESET_WIFI, _nativeDpiPresetWifi.value)
+                    .putString(KEY_NATIVE_DPI_PRESET_MOBILE, _nativeDpiPresetMobile.value)
+                    .putBoolean(KEY_DPI_MIGRATED_2417, true)
                     .apply()
             }
             _playerShowAi.value = sp.getBoolean(KEY_PL_SHOW_AI, true)

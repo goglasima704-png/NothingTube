@@ -45,6 +45,13 @@ data class AutoPickResult(
 object NativeByeDpiEngine {
     val presets: List<ByeDpiPreset> = listOf(
         ByeDpiPreset(
+            id = "ru_cascade_2026",
+            title = "РФ Универсал 2026",
+            desc = "Каскад: TLSRec + Split внутри SNI + Disorder -> OOB -> DisOOB + конец SNI -> Fake TTL3/5",
+            args = listOf("-r1+s", "-s1+s", "-d1", "-a1", "-At,r,s", "-o1", "-r1+s", "-s2+s", "-a1", "-At,r,s", "-q1+s", "-r-3+se", "-s1+s", "-a1", "-At,r,s", "-f-1", "-t3", "-n", "www.google.com", "-d1", "-r1+s", "-a1"),
+            mobilePriority = 1
+        ),
+        ByeDpiPreset(
             id = "turbo_sni_2026",
             title = "Турбо SNI 2026",
             desc = "Срез внутри SNI (+1/+2) + Disorder + TLSRec + авто-откат на OOB и Fake TTL4",

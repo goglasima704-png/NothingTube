@@ -323,14 +323,14 @@ object YouTubeAccountApi {
         val published = YouTubeRepository.localizeRelativeDateRu(extractText(obj.optJSONObject("publishedTimeText")))
         val meta = listOf(views, published).filter { it.isNotBlank() }.joinToString(" • ").ifBlank { "YouTube" }
 
-        val thumb = lastImageUrl(obj.optJSONObject("thumbnail")?.optJSONArray("thumbnails"))
+        val thumb = pickOptimalThumbnailUrl(obj.optJSONObject("thumbnail")?.optJSONArray("thumbnails"))
             ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
-        val avatar = lastImageUrl(
+        val avatar = pickOptimalAvatarUrl(
             obj.optJSONObject("channelThumbnailSupportedRenderers")
                 ?.optJSONObject("channelThumbnailWithLinkRenderer")
                 ?.optJSONObject("thumbnail")
                 ?.optJSONArray("thumbnails")
-        ) ?: lastImageUrl(obj.optJSONObject("channelThumbnail")?.optJSONArray("thumbnails"))
+        ) ?: pickOptimalAvatarUrl(obj.optJSONObject("channelThumbnail")?.optJSONArray("thumbnails"))
 
         val url = "https://www.youtube.com/watch?v=$videoId"
         return VideoCardItem(
@@ -385,9 +385,9 @@ object YouTubeAccountApi {
         }
 
         val thumbVm = obj.optJSONObject("contentImage")?.optJSONObject("thumbnailViewModel")
-        val thumb = lastImageUrl(thumbVm?.optJSONObject("image")?.optJSONArray("sources"))
+        val thumb = pickOptimalThumbnailUrl(thumbVm?.optJSONObject("image")?.optJSONArray("sources"))
             ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
-        val avatar = lastImageUrl(
+        val avatar = pickOptimalAvatarUrl(
             metaVm.optJSONObject("image")
                 ?.optJSONObject("decoratedAvatarViewModel")
                 ?.optJSONObject("avatar")
@@ -468,6 +468,49 @@ object YouTubeAccountApi {
             sb.append(runs.optJSONObject(i)?.optString("text", "").orEmpty())
         }
         return sb.toString().trim()
+    }
+
+    private fun pickOptimalThumbnailUrl(arr: JSONArray?): String? {
+        if (arr == null || arr.length() == 0) return null
+        var bestFit: String? = null
+        var bestFitWidth = 0
+        var fallback: String? = null
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val raw = item.optString("url", "").trim()
+            val u = when {
+                raw.startsWith("http") -> raw
+                raw.startsWith("//") -> "https:$raw"
+                else -> continue
+            }
+            fallback = u
+            val w = item.optInt("width", 0)
+            if (w in 360..760 && w >= bestFitWidth) {
+                bestFitWidth = w
+                bestFit = u
+            }
+        }
+        return bestFit ?: fallback
+    }
+
+    private fun pickOptimalAvatarUrl(arr: JSONArray?): String? {
+        if (arr == null || arr.length() == 0) return null
+        var chosen: String? = null
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val raw = item.optString("url", "").trim()
+            val u = when {
+                raw.startsWith("http") -> raw
+                raw.startsWith("//") -> "https:$raw"
+                else -> continue
+            }
+            val w = item.optInt("width", 0)
+            if (chosen == null || (w in 60..176)) {
+                chosen = u
+                if (w in 68..120) break
+            }
+        }
+        return chosen?.replace(Regex("=s\\d+-c"), "=s88-c")
     }
 
     private fun lastImageUrl(arr: JSONArray?): String? {

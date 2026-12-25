@@ -68,7 +68,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.platform.LocalContext
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
 import com.nothingtube.app.data.InnerTubeFallback
 import com.nothingtube.app.data.NothingHaptics
 import com.nothingtube.app.data.SavedGoogleAccount
@@ -470,7 +473,17 @@ fun YouTubeProfileScreen(
                                         .background(if (isLight) Color(0xFFEAEAEA) else Color(0xFF222222))
                                 ) {
                                     if (!v.thumbnailUrl.isNullOrBlank()) {
-                                        AsyncImage(model = v.thumbnailUrl, contentDescription = v.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                        val imgCtx = LocalContext.current
+                                        val req = remember(v.thumbnailUrl) {
+                                            ImageRequest.Builder(imgCtx)
+                                                .data(v.thumbnailUrl)
+                                                .size(360, 202)
+                                                .precision(Precision.INEXACT)
+                                                .allowRgb565(true)
+                                                .crossfade(120)
+                                                .build()
+                                        }
+                                        AsyncImage(model = req, contentDescription = v.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                     }
                                     if (v.durationText.isNotBlank()) {
                                         Box(
@@ -1102,7 +1115,17 @@ private fun YtLibraryShelfRow(
                 .background(if (isLight) Color(0xFFE8E8EE) else Color(0xFF212126))
         ) {
             if (!thumbUrl.isNullOrBlank()) {
-                AsyncImage(model = thumbUrl, contentDescription = title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                val imgCtx = LocalContext.current
+                val req = remember(thumbUrl) {
+                    ImageRequest.Builder(imgCtx)
+                        .data(thumbUrl)
+                        .size(320, 180)
+                        .precision(Precision.INEXACT)
+                        .allowRgb565(true)
+                        .crossfade(120)
+                        .build()
+                }
+                AsyncImage(model = req, contentDescription = title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 Box(modifier = Modifier.fillMaxSize().background(Color(0x38000000)))
             } else {
                 Icon(imageVector = badgeIcon, contentDescription = null, tint = secondaryFg, modifier = Modifier.align(Alignment.Center).size(26.dp))

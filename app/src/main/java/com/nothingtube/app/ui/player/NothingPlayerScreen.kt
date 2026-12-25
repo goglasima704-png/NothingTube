@@ -1027,6 +1027,8 @@ fun NothingPlayerScreen(
     var isAutoQualityMode by remember(initialVideo.url) { mutableStateOf(initialNetPrefHeight == 0) }
     var pendingDirectQuality by remember(initialVideo.url) { mutableStateOf<VideoQualityOption?>(null) }
     var seamlessSwitchInProgress by remember(initialVideo.url) { mutableStateOf(false) }
+    var awaitingSwapFrame by remember(initialVideo.url) { mutableStateOf(false) }
+    var exoRenderedFrameNonce by remember(initialVideo.url) { mutableStateOf(0) }
     var swapFreezeFrame by remember(initialVideo.url) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     var qualitySwitchToast by remember(initialVideo.url) { mutableStateOf<String?>(null) }
     var recentBufferingStalls by remember(initialVideo.url) { mutableStateOf(0) }
@@ -1121,10 +1123,10 @@ fun NothingPlayerScreen(
         val isLite = AppSettings.liteModeEnabled.value
         val fastLoadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                if (isLite) 8_000 else 15_000,
+                if (isLite) 8_000 else 16_000,
                 if (isLite) 25_000 else 50_000,
-                1_000,
-                2_000
+                350,
+                1_200
             )
             .setBackBuffer(if (isLite) 6_000 else 14_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
@@ -1252,7 +1254,7 @@ fun NothingPlayerScreen(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY || playbackState == Player.STATE_ENDED) {
                     exoReady = true
-                    seamlessSwitchInProgress = false
+                    if (!awaitingSwapFrame) seamlessSwitchInProgress = false
                 }
                 if (playbackState == Player.STATE_BUFFERING && exoFirstFrame && !seamlessSwitchInProgress) {
                     recentBufferingStalls++
@@ -1266,8 +1268,7 @@ fun NothingPlayerScreen(
             override fun onRenderedFirstFrame() {
                 exoFirstFrame = true
                 exoReady = true
-                seamlessSwitchInProgress = false
-                swapFreezeFrame = null
+                exoRenderedFrameNonce++
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -1392,10 +1393,12 @@ fun NothingPlayerScreen(
         }
     }
 
-    LaunchedEffect(usingExo, exoIsPlaying) {
+    LaunchedEffect(usingExo, exoIsPlaying, controlsVisible, scrubDragging, showStatsForNerds) {
         while (usingExo) {
             val nextPos = (exoPlayer.currentPosition.coerceAtLeast(0L)) / 1000f
-            if (kotlin.math.abs(nextPos - exoPositionSec) >= 0.2f) {
+            val hudActive = controlsVisible || scrubDragging || showStatsForNerds
+            val minDelta = if (hudActive) 0.2f else 0.45f
+            if (kotlin.math.abs(nextPos - exoPositionSec) >= minDelta) {
                 exoPositionSec = nextPos
             }
             val d = exoPlayer.duration
@@ -1403,7 +1406,13 @@ fun NothingPlayerScreen(
                 val nextDur = d / 1000f
                 if (nextDur != exoDurationSec) exoDurationSec = nextDur
             }
-            delay(if (exoIsPlaying) (if (appCfg.liteModeEnabled || isMinimized) 480L else 250L) else 750L)
+            val pollMs = when {
+                !exoIsPlaying -> 850L
+                appCfg.liteModeEnabled || isMinimized -> 600L
+                hudActive -> 220L
+                else -> 420L
+            }
+            delay(pollMs)
         }
     }
 
@@ -1507,10 +1516,22 @@ fun NothingPlayerScreen(
             qualitySwitchToast = null
         }
     }
-    LaunchedEffect(swapFreezeFrame) {
-        if (swapFreezeFrame != null) {
-            delay(3_500L)
+    LaunchedEffect(exoRenderedFrameNonce) {
+        if (exoRenderedFrameNonce > 0 && (awaitingSwapFrame || swapFreezeFrame != null || seamlessSwitchInProgress)) {
+            delay(85L)
             swapFreezeFrame = null
+            awaitingSwapFrame = false
+            seamlessSwitchInProgress = false
+            try { exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC) } catch (_: Throwable) {}
+        }
+    }
+    LaunchedEffect(swapFreezeFrame, awaitingSwapFrame) {
+        if (swapFreezeFrame != null || awaitingSwapFrame) {
+            delay(2_800L)
+            swapFreezeFrame = null
+            awaitingSwapFrame = false
+            seamlessSwitchInProgress = false
+            try { exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC) } catch (_: Throwable) {}
         }
     }
     LaunchedEffect(pendingDirectQuality, initialVideo.url) {
@@ -1538,6 +1559,7 @@ fun NothingPlayerScreen(
         if (pendingDirectQuality == target) {
             swapFreezeFrame = captureSwapFreezeFrame(playerViewRef)
             seamlessSwitchInProgress = true
+            awaitingSwapFrame = true
             selectedDirectQuality = target
             pendingDirectQuality = null
             qualitySwitchToast = when {
@@ -1545,9 +1567,7 @@ fun NothingPlayerScreen(
                 ok -> "Качество: ${target.label}"
                 else -> "Переключено на ${target.label}"
             }
-            delay(900L)
-            seamlessSwitchInProgress = false
-            delay(10_000L)
+            delay(12_000L)
             SeamlessQualityCache.clearForOtherUrls(target.videoUrl, target.audioUrl)
         }
     }
@@ -1705,6 +1725,11 @@ fun NothingPlayerScreen(
         }
         playerViewRef?.let { pv -> if (pv.player !== exoPlayer) pv.player = exoPlayer }
         val resumePlayNow = if (sameVideo) (keepPlaying || exoPlayer.isPlaying || seamlessSwitchInProgress) else true
+        if (sameVideo) {
+            awaitingSwapFrame = true
+            seamlessSwitchInProgress = true
+            try { exoPlayer.setSeekParameters(SeekParameters.PREVIOUS_SYNC) } catch (_: Throwable) {}
+        }
         if (resumeMs > 500L) {
             exoPlayer.setMediaSource(finalSource, resumeMs)
         } else {
@@ -4223,6 +4248,11 @@ fun NothingPlayerScreen(
                     when {
                         useMasterHls -> {
                             val h = if (id == "auto") 0 else (id.toIntOrNull() ?: 0)
+                            scope.launch {
+                                swapFreezeFrame = captureSwapFreezeFrame(playerViewRef)
+                                seamlessSwitchInProgress = true
+                                awaitingSwapFrame = true
+                            }
                             hlsTargetHeight = h
                             isAutoQualityMode = (h == 0)
                             qualitySwitchToast = if (h == 0) "Режим Авто включён" else "Применяю ${formatHeightLabel(h)}..."
