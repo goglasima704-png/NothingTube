@@ -81,6 +81,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -272,24 +273,24 @@ fun SettingsScreen(
                             CleanDivider()
                             CleanNavRow(
                                 icon = Icons.Rounded.Palette,
-                                title = "Настроить свой интерфейс",
-                                subtitle = "Цвет, обои, панели, карточки, Ambilight и снег",
-                                value = UiStyleManager.presetLabel(uiPreset),
+                                title = "Внешний вид",
+                                subtitle = "Цвет, обои, карточки, Ambilight и снег",
+                                value = when (uiPreset) { "nothing" -> "Glass"; "custom" -> "Свой"; else -> "YouTube" },
                                 swatchColor = liveAccent,
                                 onClick = { page = "mod_ui" }
                             )
                             CleanDivider()
                             CleanNavRow(
                                 icon = Icons.Rounded.Tune,
-                                title = "Конструктор панелей и вкладок",
-                                subtitle = "Порядок вкладок, позиция панели и скрытие блоков",
+                                title = "Панели и вкладки",
+                                subtitle = "Порядок вкладок, позиция панели и блоки",
                                 onClick = onOpenUiCustomizer
                             )
                             CleanDivider()
                             CleanNavRow(
                                 icon = Icons.Rounded.VideoLibrary,
-                                title = "Конструктор плеера и жестов",
-                                subtitle = "Кнопки поверх видео, двойной тап, удержание и щипок",
+                                title = "Плеер и жесты",
+                                subtitle = "Кнопки на видео, двойной тап и щипок",
                                 onClick = onOpenPlayerOverlayCustomizer
                             )
                         }
@@ -300,8 +301,8 @@ fun SettingsScreen(
                         CleanGroupedCard {
                             CleanNavRow(
                                 icon = Icons.Rounded.Public,
-                                title = "Автопилот сети (обход DPI)",
-                                subtitle = "ByeDPI без VPN для Wi-Fi и 4G/5G",
+                                title = "Автопилот DPI",
+                                subtitle = "Обход без VPN для Wi-Fi и 4G/5G",
                                 value = if (vpnActive) "VPN" else AppSettings.dpiModeLabel(dpiMode),
                                 onClick = onOpenDpiDialog
                             )
@@ -323,8 +324,8 @@ fun SettingsScreen(
                             CleanDivider()
                             CleanNavRow(
                                 icon = Icons.Rounded.Block,
-                                title = "Анти-спойлер (слова и каналы)",
-                                subtitle = "Скрывать ненужные темы и каналы из ленты",
+                                title = "Анти-спойлер",
+                                subtitle = "Стоп-слова и чёрный список каналов",
                                 value = if (!spoilerEnabled) "Выкл" else "${spoilerWords.size} / ${spoilerChannels.size}",
                                 onClick = { showAntiSpoilerDialog = true }
                             )
@@ -1168,7 +1169,8 @@ private fun YouTubeSettingsMainPage(
                             text = "${UiStyleManager.presetLabel(uiPreset)} • DPI: $dpiTxt • SponsorBlock",
                             color = NothingColors.TextSecondary,
                             fontSize = 11.5.sp,
-                            maxLines = 1,
+                            lineHeight = 15.sp,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -1417,10 +1419,10 @@ private fun CleanNavRow(
         }
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = NothingColors.White, fontWeight = FontWeight.Medium, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, color = NothingColors.White, fontWeight = FontWeight.Medium, fontSize = 14.5.sp, lineHeight = 19.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (!subtitle.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(1.dp))
-                Text(subtitle, color = NothingColors.TextSecondary, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(subtitle, color = NothingColors.TextSecondary, fontSize = 11.5.sp, lineHeight = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
         if (swatchColor != null) {
@@ -1481,7 +1483,7 @@ private fun CleanSwitchRow(
             },
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
-                checkedTrackColor = NothingColors.Red,
+                checkedTrackColor = if (!NothingColors.isLightTheme && NothingColors.Red.luminance() < 0.14f) Color(0xFF3EA6FF) else NothingColors.Red,
                 uncheckedThumbColor = NothingColors.TextSecondary,
                 uncheckedTrackColor = NothingColors.SurfaceElevated,
                 uncheckedBorderColor = NothingColors.Border

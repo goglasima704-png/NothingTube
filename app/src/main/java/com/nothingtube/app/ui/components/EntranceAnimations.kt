@@ -105,7 +105,9 @@ fun SmoothSegmentedControl(
     val liteMode by AppSettings.liteModeEnabled.collectAsState()
     val selectedIndex = options.indexOfFirst { it.first == selectedId }.coerceAtLeast(0)
     val trackBg = if (NothingColors.isLightTheme) Color(0xFFE6E6EE) else Color(0xFF17171E)
-    val thumbBg = NothingColors.Red
+    val rawThumb = NothingColors.Red
+    val isDarkLowLum = !NothingColors.isLightTheme && (rawThumb.red * 0.299f + rawThumb.green * 0.587f + rawThumb.blue * 0.114f) < 0.25f
+    val thumbBg = if (isDarkLowLum) Color(0xFF3E3E4B) else rawThumb
 
     BoxWithConstraints(
         modifier = modifier
@@ -130,6 +132,7 @@ fun SmoothSegmentedControl(
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(10.dp))
                 .background(thumbBg)
+                .then(if (isDarkLowLum) Modifier.border(0.8.dp, Color(0x45FFFFFF), RoundedCornerShape(10.dp)) else Modifier)
         )
         Row(modifier = Modifier.fillMaxSize()) {
             options.forEach { (id, label) ->

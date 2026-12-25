@@ -1276,14 +1276,18 @@ private fun NothingTubeApp() {
         return
     }
 
+    val isYoutubePreset = uiPreset == "youtube"
     val hasCustomWall = wallpaperPath.isNotBlank() && java.io.File(wallpaperPath).exists()
+    val showWallNow = hasCustomWall && selectedTab != "shorts" && !isYoutubePreset
+    val showNewYearNow = newYearModeEnabled && selectedTab != "shorts" && !isYoutubePreset
+    val rootBgColor = if (isYoutubePreset) (if (NothingColors.isLightTheme) Color.White else Color(0xFF0F0F0F)) else NothingColors.Black
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(NothingColors.Black)
-            .then(if (turboScrollEnabled || liteModeEnabled || hasCustomWall || !effectiveDotGrid) Modifier else Modifier.nothingDotGrid(spacing = 24.dp, dotRadius = 0.8.dp))
+            .background(rootBgColor)
+            .then(if (turboScrollEnabled || liteModeEnabled || showWallNow || !effectiveDotGrid) Modifier else Modifier.nothingDotGrid(spacing = 24.dp, dotRadius = 0.8.dp))
     ) {
-        if (hasCustomWall && selectedTab != "shorts") {
+        if (showWallNow) {
             coil.compose.AsyncImage(
                 model = java.io.File(wallpaperPath),
                 contentDescription = null,
@@ -1324,7 +1328,7 @@ private fun NothingTubeApp() {
                 )
             }
         }
-        if (newYearModeEnabled && selectedTab != "shorts") {
+        if (showNewYearNow) {
             com.nothingtube.app.ui.components.NewYearSnowfallOverlay(
                 liteMode = liteModeEnabled,
                 intensity = snowIntensity,
@@ -2034,12 +2038,13 @@ private fun NothingTubeApp() {
             } else {
                 if (selectedTab != "shorts") {
                 Column(modifier = Modifier.fillMaxWidth()) {
+                if (selectedTab != "system") {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -2084,7 +2089,7 @@ private fun NothingTubeApp() {
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            if (newYearModeEnabled) {
+                            if (showNewYearNow) {
                                 com.nothingtube.app.ui.components.SantaHatBadge(
                                     modifier = Modifier
                                         .align(Alignment.TopStart)
@@ -2104,8 +2109,10 @@ private fun NothingTubeApp() {
                                 .background(if (feedLoading) Color(0xFFFFB300) else NothingColors.Red)
                         )
                     }
-                    val hdrBtnFill = if (NothingColors.isLightTheme) Color(0xFFF2F2F7) else Color(0xCC16161E)
-                    val hdrBtnRim = androidx.compose.ui.graphics.Brush.verticalGradient(
+                    val hdrBtnFill = if (isYoutubePreset) Color.Transparent else if (NothingColors.isLightTheme) Color(0xFFF2F2F7) else Color(0xCC16161E)
+                    val hdrBtnRim = if (isYoutubePreset) {
+                        androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
+                    } else androidx.compose.ui.graphics.Brush.verticalGradient(
                         listOf(
                             if (NothingColors.isLightTheme) Color(0xFFDADAE4) else Color(0x2EFFFFFF),
                             if (NothingColors.isLightTheme) Color(0xFFE6E6EE) else Color(0x0EFFFFFF)
@@ -2203,6 +2210,7 @@ private fun NothingTubeApp() {
                             )
                         }
                     }
+                }
                 }
                 if (navBarPosition == "top" && !isSearchOpen) {
                     Box(
@@ -3982,7 +3990,7 @@ private fun NothingTubeApp() {
             }
         }
 
-        if (newYearModeEnabled && selectedTab != "shorts" && !isSearchOpen && snowOverContent) {
+        if (showNewYearNow && !isSearchOpen && snowOverContent) {
             com.nothingtube.app.ui.components.NewYearForegroundSnowOverlay(
                 liteMode = liteModeEnabled,
                 intensity = snowIntensity,
@@ -3997,6 +4005,7 @@ private fun NothingTubeApp() {
             )
         }
         if (!isSearchOpen && navBarPosition == "bottom") {
+            val isEdgeBar = effectiveNavStyle == "dock" || effectiveNavStyle == "youtube"
             CustomMainNavBar(
                 activeTab = selectedTab,
                 tabOrder = navTabOrder,
@@ -4007,8 +4016,7 @@ private fun NothingTubeApp() {
                 chatsBadgeCount = chatsBadgeCount,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(bottom = if (effectiveNavStyle == "dock" || effectiveNavStyle == "youtube") 0.dp else 14.dp)
+                    .then(if (isEdgeBar) Modifier else Modifier.navigationBarsPadding().padding(bottom = 14.dp))
                     .staggeredEntrance(startupAnimationEnabled && !liteModeEnabled, 3, 48f, 560, 0, startWhen = splashContentRevealed)
             )
         }

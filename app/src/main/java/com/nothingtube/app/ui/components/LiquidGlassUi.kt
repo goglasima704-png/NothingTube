@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -130,7 +131,10 @@ fun CustomMainNavBar(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceEvenly,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp, horizontal = 4.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (!isTopBar) Modifier.navigationBarsPadding() else Modifier)
+                        .padding(vertical = 6.dp, horizontal = 4.dp)
                 ) {
                     items.forEach { (id, rawLabel, icon) ->
                         val selected = id == activeTab
@@ -198,6 +202,7 @@ fun CustomMainNavBar(
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(if (!isTopBar) Modifier.navigationBarsPadding() else Modifier)
                         .padding(horizontal = 10.dp, vertical = 7.dp)
                 ) {
                     items.forEach { (id, label, icon) ->
