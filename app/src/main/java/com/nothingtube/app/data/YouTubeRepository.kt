@@ -126,15 +126,141 @@ object YouTubeRepository {
     @Volatile
     private var consecutiveDirectFailures: Int = 0
 
-    private val streamCache = LruCache<String, Pair<Long, StreamDetails>>(40)
+    private val streamCache = LruCache<String, Pair<Long, StreamDetails>>(64)
     private val inFlightStreams = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<StreamDetails?>>()
     private val shortsQueries = listOf("#shorts", "#shorts приколы", "#shorts майнкрафт", "#shorts игры", "#shorts топ")
+    @Volatile private var diskCachePrefs: android.content.SharedPreferences? = null
 
     @Volatile var lastStreamSource: String = "—"
     @Volatile var lastStreamLoadMs: Long = 0L
 
+    fun initStreamCache(context: android.content.Context) {
+        if (diskCachePrefs == null) {
+            diskCachePrefs = context.applicationContext.getSharedPreferences("nothingtube_stream_cache_v1", android.content.Context.MODE_PRIVATE)
+        }
+    }
+
+    private fun isUrlExpired(url: String): Boolean {
+        val idx = url.indexOf("expire=")
+        if (idx < 0) return false
+        val start = idx + 7
+        var end = start
+        while (end < url.length && url[end].isDigit()) end++
+        val expSec = url.substring(start, end).toLongOrNull() ?: return false
+        return expSec <= (System.currentTimeMillis() / 1000L) + 180L
+    }
+
+    private fun saveToDiskCache(videoUrl: String, details: StreamDetails) {
+        val sp = diskCachePrefs ?: return
+        val key = InnerTubeFallback.extractVideoId(videoUrl) ?: return
+        try {
+            val qArr = org.json.JSONArray()
+            details.qualities.take(10).forEach { q ->
+                qArr.put(org.json.JSONObject().apply {
+                    put("l", q.label)
+                    put("h", q.height)
+                    put("v", q.videoUrl)
+                    put("a", q.audioUrl ?: "")
+                    put("vo", q.isVideoOnly)
+                    put("m", q.isMp4)
+                    put("hl", q.isHls)
+                    put("ua", q.userAgent)
+                })
+            }
+            val sArr = org.json.JSONArray()
+            details.subtitles.take(8).forEach { s ->
+                sArr.put(org.json.JSONObject().apply {
+                    put("l", s.label)
+                    put("lg", s.languageTag)
+                    put("u", s.url)
+                    put("mt", s.mimeType)
+                    put("au", s.isAuto)
+                })
+            }
+            val obj = org.json.JSONObject().apply {
+                put("ts", System.currentTimeMillis())
+                put("url", details.url)
+                put("title", details.title)
+                put("ch", details.channel)
+                put("av", details.avatarUrl ?: "")
+                put("mt", details.metaText)
+                put("hls", details.hlsUrl ?: "")
+                put("ua", details.streamUserAgent)
+                put("desc", details.description.take(2500))
+                put("chUrl", details.channelUrl ?: "")
+                put("lk", details.likeCount)
+                put("qs", qArr)
+                put("ss", sArr)
+            }
+            val all = sp.all
+            val ed = sp.edit()
+            if (all.size > 24) {
+                all.keys.take(all.size - 18).forEach { ed.remove(it) }
+            }
+            ed.putString("s_$key", obj.toString()).apply()
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun loadFromDiskCache(videoUrl: String): StreamDetails? {
+        val sp = diskCachePrefs ?: return null
+        val key = InnerTubeFallback.extractVideoId(videoUrl) ?: return null
+        val raw = sp.getString("s_$key", null) ?: return null
+        return try {
+            val o = org.json.JSONObject(raw)
+            val ts = o.optLong("ts", 0L)
+            if (System.currentTimeMillis() - ts > 35 * 60_000L) {
+                sp.edit().remove("s_$key").apply()
+                return null
+            }
+            val qArr = o.optJSONArray("qs") ?: return null
+            val qs = ArrayList<VideoQualityOption>(qArr.length())
+            for (i in 0 until qArr.length()) {
+                val qi = qArr.optJSONObject(i) ?: continue
+                val vUrl = qi.optString("v", "")
+                if (vUrl.isBlank() || isUrlExpired(vUrl)) continue
+                val aUrl = qi.optString("a", "").takeIf { it.isNotBlank() && !isUrlExpired(it) }
+                val isVo = qi.optBoolean("vo", false)
+                if (isVo && aUrl == null) continue
+                qs.add(VideoQualityOption(qi.optString("l"), qi.optInt("h"), vUrl, aUrl, isVo, qi.optBoolean("m", true), qi.optBoolean("hl", false), qi.optString("ua", NetworkClient.USER_AGENT)))
+            }
+            val hls = o.optString("hls", "").takeIf { it.isNotBlank() && !isUrlExpired(it) }
+            if (qs.isEmpty() && hls == null) {
+                sp.edit().remove("s_$key").apply()
+                return null
+            }
+            val sArr = o.optJSONArray("ss")
+            val subs = ArrayList<SubtitleOption>()
+            if (sArr != null) {
+                for (i in 0 until sArr.length()) {
+                    val si = sArr.optJSONObject(i) ?: continue
+                    val su = si.optString("u", "")
+                    if (su.isNotBlank()) subs.add(SubtitleOption(si.optString("l"), si.optString("lg"), su, si.optString("mt", MimeTypes.TEXT_VTT), si.optBoolean("au", false)))
+                }
+            }
+            StreamDetails(
+                url = o.optString("url", videoUrl),
+                title = o.optString("title", ""),
+                channel = o.optString("ch", ""),
+                avatarUrl = o.optString("av", "").takeIf { it.isNotBlank() },
+                metaText = o.optString("mt", ""),
+                hlsUrl = hls,
+                streamUserAgent = o.optString("ua", NetworkClient.USER_AGENT),
+                qualities = qs,
+                subtitles = subs,
+                related = emptyList(),
+                description = o.optString("desc", ""),
+                channelUrl = o.optString("chUrl", "").takeIf { it.isNotBlank() },
+                likeCount = o.optLong("lk", -1L)
+            )
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     fun clearStreamCache() {
         synchronized(streamCache) { streamCache.evictAll() }
+        try { diskCachePrefs?.edit()?.clear()?.apply() } catch (_: Throwable) {}
         lastDirectFailureAt = 0L
         consecutiveDirectFailures = 0
         NetworkClient.log("Кэш потоков очищен")
@@ -143,6 +269,9 @@ object YouTubeRepository {
     fun invalidateStream(videoUrl: String) {
         if (videoUrl.isBlank()) return
         synchronized(streamCache) { streamCache.remove(videoUrl) }
+        InnerTubeFallback.extractVideoId(videoUrl)?.let { key ->
+            try { diskCachePrefs?.edit()?.remove("s_$key")?.apply() } catch (_: Throwable) {}
+        }
     }
 
     fun getStreamCacheSize(): Int = synchronized(streamCache) { streamCache.size() }
@@ -442,8 +571,17 @@ object YouTubeRepository {
     private val prefetchInFlight = Collections.synchronizedSet(HashSet<String>())
 
     fun getCachedStream(videoUrl: String): StreamDetails? {
-        val entry = synchronized(streamCache) { streamCache.get(videoUrl) } ?: return null
-        return if (System.currentTimeMillis() - entry.first < 20 * 60_000L) entry.second else null
+        val entry = synchronized(streamCache) { streamCache.get(videoUrl) }
+        if (entry != null && System.currentTimeMillis() - entry.first < 30 * 60_000L) {
+            val sample = entry.second.qualities.firstOrNull()?.videoUrl ?: entry.second.hlsUrl
+            if (sample == null || !isUrlExpired(sample)) return entry.second
+        }
+        val fromDisk = loadFromDiskCache(videoUrl)
+        if (fromDisk != null) {
+            synchronized(streamCache) { streamCache.put(videoUrl, Pair(System.currentTimeMillis(), fromDisk)) }
+            return fromDisk
+        }
+        return null
     }
 
     fun prefetchStreamAsync(videoUrl: String) {
@@ -461,11 +599,12 @@ object YouTubeRepository {
             var resolved: StreamDetails? = null
             try {
                 ensureInitialized()
-                val fast = withTimeoutOrNull(3_200L) {
+                val fast = withTimeoutOrNull(4_200L) {
                     InnerTubeFallback.fetchStreamDetailsFast(videoUrl)
                 }
                 if (fast != null && fast.qualities.any { it.height >= 480 }) {
                     synchronized(streamCache) { streamCache.put(videoUrl, Pair(System.currentTimeMillis(), fast)) }
+                    saveToDiskCache(videoUrl, fast)
                     resolved = fast
                     val warmUrl = fast.qualities.firstOrNull { !it.isHls && it.height in 360..1080 }?.videoUrl
                     if (!warmUrl.isNullOrBlank()) {
@@ -515,62 +654,67 @@ object YouTubeRepository {
             }
         }
         ensureInitialized()
+        val raceTimeoutMs = if (forceRefresh) 8_000L else 5_500L
         var stage1Err: String? = null
-        var stage1Result: StreamDetails? = null
-
-        val stage1TimeoutMs = if (forceRefresh) 6_000L else 3_800L
-        try {
-            val fast = withTimeoutOrNull(stage1TimeoutMs) {
-                InnerTubeFallback.fetchStreamDetailsFast(videoUrl)
-            }
-            if (fast == null) {
-                stage1Err = "Таймаут прямого этапа"
-                NetworkClient.log("Этап 1 ($vid): таймаут ${stage1TimeoutMs}мс")
-            } else {
-                stage1Result = fast
-                if (fast.qualities.any { it.height >= 480 }) {
-                    lastDirectFailureAt = 0L
-                    consecutiveDirectFailures = 0
-                    lastStreamSource = "InnerTube (${InnerTubeFallback.lastWorkingProfileLabel ?: "Direct"})"
-                    lastStreamLoadMs = System.currentTimeMillis() - startedMs
-                    NetworkClient.log("Поток $vid OK: $lastStreamSource (${lastStreamLoadMs} мс)")
-                    synchronized(streamCache) { streamCache.put(videoUrl, Pair(System.currentTimeMillis(), fast)) }
-                    return fast
+        val winner = withTimeoutOrNull(raceTimeoutMs) {
+            coroutineScope {
+                val ch = Channel<Pair<String, StreamDetails>?>(2)
+                val jInner = launch(Dispatchers.IO) {
+                    try {
+                        val res = InnerTubeFallback.fetchStreamDetailsFast(videoUrl)
+                        ch.trySend("InnerTube (${InnerTubeFallback.lastWorkingProfileLabel ?: "Direct"})" to res)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (t: Throwable) {
+                        stage1Err = t.message
+                        NetworkClient.log("Гонка InnerTube ($vid): ${t.message ?: t.javaClass.simpleName}")
+                        ch.trySend(null)
+                    }
                 }
-            }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (t: Throwable) {
-            stage1Err = t.message
-            NetworkClient.log("Этап 1 ($vid): ${t.message ?: t.javaClass.simpleName}")
-        }
-
-        val stage2Start = System.currentTimeMillis()
-        val stage2TimeoutMs = if (forceRefresh) 8_500L else 4_200L
-        val stage2 = try {
-            withTimeoutOrNull(stage2TimeoutMs) {
-                raceBackupProviders(videoUrl)
-            }.also {
-                if (it == null) {
-                    val s2Ms = System.currentTimeMillis() - stage2Start
-                    NetworkClient.log("Этап 2 ($vid): резерв не дал поток (${s2Ms} мс)")
+                val jBackup = launch(Dispatchers.IO) {
+                    try {
+                        kotlinx.coroutines.delay(380L)
+                        val res = raceBackupProviders(videoUrl)
+                        ch.trySend(if (res != null) "Гонка (NewPipe/Invidious)" to res else null)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (t: Throwable) {
+                        NetworkClient.log("Гонка Резерв ($vid): ${t.message ?: t.javaClass.simpleName}")
+                        ch.trySend(null)
+                    }
                 }
+                var acc: Pair<String, StreamDetails>? = null
+                try {
+                    for (i in 0 until 2) {
+                        val item = ch.receive()
+                        if (item != null) {
+                            val (src, det) = item
+                            val hasHd = det.qualities.any { it.height >= 480 } || !det.hlsUrl.isNullOrBlank()
+                            if (hasHd) {
+                                jInner.cancel()
+                                jBackup.cancel()
+                                return@coroutineScope src to (mergeDetails(det, acc?.second) ?: det)
+                            }
+                            acc = src to (mergeDetails(det, acc?.second) ?: det)
+                        }
+                    }
+                } finally {
+                    jInner.cancel()
+                    jBackup.cancel()
+                    ch.close()
+                }
+                acc
             }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (t: Throwable) {
-            NetworkClient.log("Этап 2 ($vid): ${t.message ?: t.javaClass.simpleName}")
-            null
         }
-        val merged = mergeDetails(stage2, stage1Result)
-        if (merged != null && (merged.qualities.isNotEmpty() || !merged.hlsUrl.isNullOrBlank())) {
+        if (winner != null && (winner.second.qualities.isNotEmpty() || !winner.second.hlsUrl.isNullOrBlank())) {
             lastDirectFailureAt = 0L
             consecutiveDirectFailures = 0
-            lastStreamSource = if (stage2 != null) "Резерв (Invidious/NewPipe)" else "InnerTube (SD)"
+            lastStreamSource = winner.first
             lastStreamLoadMs = System.currentTimeMillis() - startedMs
             NetworkClient.log("Поток $vid OK: $lastStreamSource (${lastStreamLoadMs} мс)")
-            synchronized(streamCache) { streamCache.put(videoUrl, Pair(System.currentTimeMillis(), merged)) }
-            return merged
+            synchronized(streamCache) { streamCache.put(videoUrl, Pair(System.currentTimeMillis(), winner.second)) }
+            saveToDiskCache(videoUrl, winner.second)
+            return winner.second
         }
 
         consecutiveDirectFailures++

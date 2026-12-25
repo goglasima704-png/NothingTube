@@ -241,6 +241,22 @@ internal class CachedMediaDataSource(
 }
 
 @OptIn(UnstableApi::class)
+internal fun captureSwapFreezeFrameSync(playerView: PlayerView?): ImageBitmap? {
+    val view = playerView?.videoSurfaceView ?: return null
+    if (view !is TextureView || !view.isAvailable) return null
+    val vw = view.width
+    val vh = view.height
+    if (vw < 16 || vh < 16) return null
+    val targetW = minOf(vw, 720)
+    val targetH = ((vh.toFloat() / vw.toFloat()) * targetW).toInt().coerceAtLeast(16)
+    return try {
+        view.getBitmap(targetW, targetH)?.asImageBitmap()
+    } catch (_: Throwable) {
+        null
+    }
+}
+
+@OptIn(UnstableApi::class)
 internal suspend fun captureSwapFreezeFrame(playerView: PlayerView?): ImageBitmap? = withContext(Dispatchers.Main) {
     val view = playerView?.videoSurfaceView ?: return@withContext null
     val vw = view.width

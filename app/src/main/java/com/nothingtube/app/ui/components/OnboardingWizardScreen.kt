@@ -25,28 +25,29 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,49 +63,47 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nothingtube.app.data.AppSettings
 import com.nothingtube.app.data.ContentFilterManager
-import com.nothingtube.app.data.DisplayRefreshManager
 import com.nothingtube.app.data.NothingHaptics
+import com.nothingtube.app.data.UiStyleManager
 import com.nothingtube.app.data.YouTubeAuthManager
 import com.nothingtube.app.ui.theme.NothingColors
+import kotlin.math.roundToInt
 
 @Composable
 fun OnboardingWizardScreen(
+    isLoggedIn: Boolean = YouTubeAuthManager.isLoggedIn(),
     onOpenLogin: (() -> Unit)? = null,
     onFinish: () -> Unit
 ) {
-    var step by remember { mutableIntStateOf(0) }
-    var selectedPreset by remember { mutableStateOf("auto") }
+    var step by remember { mutableIntStateOf(if (isLoggedIn) 1 else 0) }
+    LaunchedEffect(isLoggedIn) {
+        if (isLoggedIn && step == 0) step = 1
+    }
+
+    val uiPreset by UiStyleManager.uiPreset.collectAsState()
+    val customFeed by UiStyleManager.customFeedStyle.collectAsState()
+    val customNav by UiStyleManager.customNavStyle.collectAsState()
+    val customDots by UiStyleManager.customDotGrid.collectAsState()
+    val customGlow by UiStyleManager.customTopGlow.collectAsState()
+    val cardRadius by UiStyleManager.customCardRadius.collectAsState()
+    val thumbRadius by UiStyleManager.customThumbRadius.collectAsState()
+    val cardAlpha by UiStyleManager.customCardAlpha.collectAsState()
+    val fontScale by UiStyleManager.customFontScale.collectAsState()
+    val avatarSize by UiStyleManager.customAvatarSize.collectAsState()
+    val showAvatar by UiStyleManager.customShowAvatar.collectAsState()
+    val showDuration by UiStyleManager.customShowDuration.collectAsState()
+    val showMeta by UiStyleManager.customShowMeta.collectAsState()
+    val showProgress by UiStyleManager.customShowProgress.collectAsState()
+    val showMenu by UiStyleManager.customShowMenuBtn.collectAsState()
 
     val themeMode by AppSettings.themeMode.collectAsState()
     val accentId by AppSettings.accentColor.collectAsState()
     val customArgb by AppSettings.customAccentArgb.collectAsState()
+    val customTextOn by AppSettings.customTextColorEnabled.collectAsState()
+    val customTextArgb by AppSettings.customTextArgb.collectAsState()
     val liveAccent = rememberLiquidGlassAccentColor()
-    val miniEnabled by AppSettings.miniPlayerEnabled.collectAsState()
-    val miniStyle by AppSettings.miniPlayerStyle.collectAsState()
-    val navStyle by AppSettings.navBarStyle.collectAsState()
     val compactCards by AppSettings.compactFeedCards.collectAsState()
-    val ambEnabled by AppSettings.ambilightEnabled.collectAsState()
-    val ambLive by AppSettings.ambilightLiveMode.collectAsState()
-    val newYearMode by AppSettings.newYearModeEnabled.collectAsState()
-    val snowOverContent by AppSettings.snowOverContent.collectAsState()
-    val autoYtRu by AppSettings.autoYtRuDub.collectAsState()
-    val nightAudio by AppSettings.nightAudioEnabled.collectAsState()
-    val autoSkipAds by AppSettings.autoSkipAds.collectAsState()
-    val sbEnabled by AppSettings.sbEnabled.collectAsState()
-    val livePreviewOn by AppSettings.feedLivePreviewEnabled.collectAsState()
-    val autoDlFavOn by AppSettings.autoDownloadFavChannels.collectAsState()
-    val dpiMode by AppSettings.dpiBypassMode.collectAsState()
-    val bgPlay by AppSettings.backgroundPlaybackEnabled.collectAsState()
-    val screenOffPlay by AppSettings.screenOffPlaybackEnabled.collectAsState()
-    val pipEnabled by AppSettings.pipEnabled.collectAsState()
-    val swipeGestures by AppSettings.swipeGesturesEnabled.collectAsState()
-    val askLinks by AppSettings.askBeforeOpeningLinks.collectAsState()
-    val wifiQ by AppSettings.wifiQualityHeight.collectAsState()
-    val mobileQ by AppSettings.mobileQualityHeight.collectAsState()
-    val targetFps by AppSettings.targetFps.collectAsState()
-    val availFps by DisplayRefreshManager.availableTargets.collectAsState()
-    val maxHz by DisplayRefreshManager.maxSupportedHz.collectAsState()
-    val spoilerOn by ContentFilterManager.enabled.collectAsState()
+    val activeAccount by YouTubeAuthManager.activeAccount.collectAsState()
 
     val activeArgb = if (accentId == "custom") customArgb else AppSettings.accentColorArgb(accentId)
     val isLight = NothingColors.isLightTheme
@@ -118,74 +117,21 @@ fun OnboardingWizardScreen(
         }
     }
     val onAccentText = if (liveAccent.luminance() > 0.62f) Color.Black else Color.White
+    val totalSteps = if (uiPreset == "custom") 3 else 2
 
-    fun applyBundlePreset(id: String) {
-        selectedPreset = id
-        when (id) {
-            "max" -> {
-                AppSettings.applyPerformancePreset(lite = false)
-                AppSettings.setWifiQualityHeight(2160)
-                AppSettings.setMobileQualityHeight(1080)
-                AppSettings.setDpiBypassMode("native_byedpi")
-                AppSettings.setAutoSkipAds(true)
-                AppSettings.setSbEnabled(true)
-                AppSettings.setAutoYtRuDub(true)
-                AppSettings.setBackgroundPlaybackEnabled(true)
-                AppSettings.setScreenOffPlaybackEnabled(true)
-                AppSettings.setPipEnabled(true)
-                AppSettings.setMiniPlayerEnabled(true)
-                AppSettings.setSwipeGesturesEnabled(true)
-                AppSettings.setFeedLivePreviewEnabled(true)
-                AppSettings.setAutoDownloadFavChannels(true)
-                AppSettings.setAmbilightEnabled(true)
-                AppSettings.setAmbilightLiveMode(true)
-                AppSettings.setNewYearModeEnabled(true)
-                AppSettings.setSnowOverContent(false)
-                AppSettings.setTargetFps(maxHz.coerceAtLeast(60))
-                ContentFilterManager.setEnabled(true)
-            }
-            "lite" -> {
-                AppSettings.applyPerformancePreset(lite = true)
-                AppSettings.setWifiQualityHeight(720)
-                AppSettings.setMobileQualityHeight(480)
-                AppSettings.setDpiBypassMode("native_byedpi")
-                AppSettings.setAutoSkipAds(true)
-                AppSettings.setSbEnabled(true)
-                AppSettings.setAutoYtRuDub(true)
-                AppSettings.setBackgroundPlaybackEnabled(true)
-                AppSettings.setScreenOffPlaybackEnabled(true)
-                AppSettings.setPipEnabled(false)
-                AppSettings.setMiniPlayerEnabled(true)
-                AppSettings.setFeedLivePreviewEnabled(false)
-                AppSettings.setAutoDownloadFavChannels(false)
-                AppSettings.setAmbilightEnabled(false)
-                AppSettings.setAmbilightLiveMode(false)
-                AppSettings.setNewYearModeEnabled(false)
-                AppSettings.setTargetFps(60)
-            }
-            else -> {
-                AppSettings.applyPerformancePreset(lite = false)
-                AppSettings.setWifiQualityHeight(0)
-                AppSettings.setMobileQualityHeight(0)
-                AppSettings.setDpiBypassMode("native_byedpi")
-                AppSettings.setAutoSkipAds(true)
-                AppSettings.setSbEnabled(true)
-                AppSettings.setAutoYtRuDub(true)
-                AppSettings.setBackgroundPlaybackEnabled(true)
-                AppSettings.setScreenOffPlaybackEnabled(true)
-                AppSettings.setPipEnabled(true)
-                AppSettings.setMiniPlayerEnabled(true)
-                AppSettings.setSwipeGesturesEnabled(true)
-                AppSettings.setFeedLivePreviewEnabled(true)
-                AppSettings.setAutoDownloadFavChannels(true)
-                AppSettings.setAmbilightEnabled(true)
-                AppSettings.setAmbilightLiveMode(true)
-                AppSettings.setNewYearModeEnabled(true)
-                AppSettings.setSnowOverContent(false)
-                AppSettings.setTargetFps(0)
-                ContentFilterManager.setEnabled(true)
-            }
-        }
+    fun finishSetup() {
+        AppSettings.setDpiBypassMode("native_byedpi")
+        AppSettings.setAutoSkipAds(true)
+        AppSettings.setSbEnabled(true)
+        AppSettings.setAutoYtRuDub(true)
+        AppSettings.setBackgroundPlaybackEnabled(true)
+        AppSettings.setScreenOffPlaybackEnabled(true)
+        AppSettings.setPipEnabled(true)
+        AppSettings.setMiniPlayerEnabled(true)
+        ContentFilterManager.setEnabled(true)
+        AppSettings.setOnboardingCompleted(true)
+        NothingHaptics.confirm()
+        onFinish()
     }
 
     Column(
@@ -204,33 +150,20 @@ fun OnboardingWizardScreen(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 DotMatrixPlayEmblem(modifier = Modifier.size(22.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "NothingTube",
-                    color = NothingColors.White,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp
-                )
+                Text("NothingTube", color = NothingColors.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
             }
             Text(
-                text = "Пропустить",
+                text = "Шаг ${step + 1} из $totalSteps",
                 color = NothingColors.TextSecondary,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .clickable {
-                        NothingHaptics.tick()
-                        AppSettings.setOnboardingCompleted(true)
-                        onFinish()
-                    }
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium
             )
         }
 
         Spacer(modifier = Modifier.height(14.dp))
 
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-            for (i in 0..3) {
+            for (i in 0 until totalSteps) {
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -248,8 +181,8 @@ fun OnboardingWizardScreen(
             transitionSpec = {
                 val glide = CubicBezierEasing(0.2f, 1f, 0.3f, 1f)
                 val dir = if (targetState >= initialState) 1 else -1
-                (slideInHorizontally(tween(240, easing = glide)) { dir * it / 4 } + fadeIn(tween(180)))
-                    .togetherWith(slideOutHorizontally(tween(180, easing = glide)) { -dir * it / 6 } + fadeOut(tween(130)))
+                (slideInHorizontally(tween(220, easing = glide)) { dir * it / 4 } + fadeIn(tween(160)))
+                    .togetherWith(slideOutHorizontally(tween(170, easing = glide)) { -dir * it / 6 } + fadeOut(tween(120)))
             },
             label = "onbStep",
             modifier = Modifier.weight(1f).fillMaxWidth()
@@ -260,74 +193,132 @@ fun OnboardingWizardScreen(
             ) {
                 when (curStep) {
                     0 -> {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(readableAccent.copy(alpha = 0.16f))
+                                .border(1.dp, readableAccent.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
+                        ) {
+                            Icon(Icons.Rounded.Person, contentDescription = null, tint = readableAccent, modifier = Modifier.size(32.dp))
+                        }
                         Text(
-                            text = "Настрой клиент за 5 секунд",
+                            text = "Вход в аккаунт Google",
+                            color = NothingColors.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 24.sp,
+                            lineHeight = 29.sp
+                        )
+                        Text(
+                            text = "Для работы NothingTube и персональных рекомендаций YouTube необходимо войти в аккаунт Google. Позже в настройках можно добавить сразу несколько аккаунтов.",
+                            color = NothingColors.TextSecondary,
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = cardBg,
+                            border = BorderStroke(0.8.dp, NothingColors.Border),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(16.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon(Icons.Rounded.Lock, contentDescription = null, tint = Color(0xFF30D158), modifier = Modifier.size(18.dp))
+                                    Text("Безопасный прямой вход", color = NothingColors.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                }
+                                Text(
+                                    text = "Авторизация идёт напрямую на официальной странице Google. Ваши данные хранятся только на этом телефоне.",
+                                    color = NothingColors.TextSecondary,
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 18.sp
+                                )
+                            }
+                        }
+                    }
+
+                    1 -> {
+                        Text(
+                            text = "Выбери интерфейс клиента",
                             color = NothingColors.White,
                             fontWeight = FontWeight.Bold,
                             fontSize = 23.sp,
                             lineHeight = 28.sp
                         )
                         Text(
-                            text = "Выбери готовый профиль — он сам выставит качество, обход DPI, фон и рекламу. Или пройди быстрые шаги вручную.",
+                            text = if (activeAccount != null) "Аккаунт ${activeAccount!!.name} подключён. Какой стиль интерфейса поставить?" else "Аккаунт подключён. Переключить стиль можно в любой момент в «Настройках мода».",
                             color = NothingColors.TextSecondary,
-                            fontSize = 13.sp,
-                            lineHeight = 18.sp
+                            fontSize = 13.5.sp,
+                            lineHeight = 18.5.sp
                         )
 
-                        PerfPresetCard(
+                        ModeChoiceCard(
+                            icon = Icons.Rounded.PlayArrow,
+                            title = "YouTube",
+                            badge = "ОРИГИНАЛЬНЫЙ ВИД 1-В-1",
+                            desc = "Чистый интерфейс официального YouTube (лента, плеер, профиль, настройки) + сверху «Настройки мода» с DPI и SponsorBlock.",
+                            selected = uiPreset == "youtube",
+                            accent = Color(0xFFFF0033),
+                            cardBg = cardBg,
+                            onClick = {
+                                NothingHaptics.confirm()
+                                UiStyleManager.setUiPreset("youtube")
+                            }
+                        )
+
+                        ModeChoiceCard(
                             icon = Icons.Rounded.AutoAwesome,
-                            title = "Авто (рекомендуем)",
-                            badge = "ВСЁ ГОТОВО ИЗ КОРОБКИ",
-                            desc = "Авто-качество под сеть, Автопилот DPI без VPN, SponsorBlock, фоновый звук, живое превью и Ambilight.",
-                            selected = selectedPreset == "auto",
+                            title = "NothingTube",
+                            badge = "ФИРМЕННЫЙ СТИЛЬ",
+                            desc = "Стеклянные панели, сетка точек, обои из галереи, живой Ambilight, выбор цвета акцента и текста.",
+                            selected = uiPreset == "nothing",
                             accent = readableAccent,
                             cardBg = cardBg,
                             onClick = {
                                 NothingHaptics.confirm()
-                                applyBundlePreset("auto")
+                                UiStyleManager.setUiPreset("nothing")
                             }
                         )
 
-                        PerfPresetCard(
-                            icon = Icons.Rounded.Speed,
-                            title = "Максимум (4K и все фичи)",
-                            badge = "ДЛЯ ФЛАГМАНОВ • ${maxHz} ГЦ",
-                            desc = "4K по Wi-Fi, 1080p по 4G, живой Ambilight, макс. частота экрана, фоновый режим, PiP и автозагрузка новинок.",
-                            selected = selectedPreset == "max",
-                            accent = readableAccent,
+                        ModeChoiceCard(
+                            icon = Icons.Rounded.Tune,
+                            title = "Свой",
+                            badge = "ПОЛНЫЙ КОНСТРУКТОР",
+                            desc = "Настрой буквально всё сам: скругления, прозрачность карточек, размер шрифтов и аватаров, скрытие любых блоков и цвета.",
+                            selected = uiPreset == "custom",
+                            accent = Color(0xFF3EA6FF),
                             cardBg = cardBg,
                             onClick = {
                                 NothingHaptics.confirm()
-                                applyBundlePreset("max")
-                            }
-                        )
-
-                        PerfPresetCard(
-                            icon = Icons.Rounded.Bolt,
-                            title = "Эконом / Lite",
-                            badge = "ДЛЯ СЛАБЫХ ТЕЛЕФОНОВ И ТРАФИКА",
-                            desc = "720p/480p, 60 Гц, минимум RAM и батареи, без тяжёлых эффектов и превью, но с DPI и фоновым звуком.",
-                            selected = selectedPreset == "lite",
-                            accent = readableAccent,
-                            cardBg = cardBg,
-                            onClick = {
-                                NothingHaptics.confirm()
-                                applyBundlePreset("lite")
+                                UiStyleManager.setUiPreset("custom")
                             }
                         )
                     }
 
-                    1 -> {
+                    else -> {
                         Text(
-                            text = "Оформление и интерфейс",
+                            text = "Конструктор режима «Свой»",
                             color = NothingColors.White,
                             fontWeight = FontWeight.Bold,
                             fontSize = 22.sp
                         )
                         Text(
-                            text = "Цвет, тема, стиль панелей и визуальные эффекты.",
+                            text = "Меняй параметры и сразу смотри результат на карточке ниже.",
                             color = NothingColors.TextSecondary,
                             fontSize = 13.sp
+                        )
+
+                        NothingWatchedVideoCard(
+                            title = "Пример карточки в твоём стиле NothingTube",
+                            channel = "Мой канал",
+                            meta = "125 тыс. просм. • 2 ч. назад",
+                            duration = "14:28",
+                            thumbnailUrl = null,
+                            avatarUrl = null,
+                            isLive = false,
+                            watchProgress = 0.45f,
+                            onClick = {}
                         )
 
                         Surface(
@@ -336,8 +327,47 @@ fun OnboardingWizardScreen(
                             border = BorderStroke(0.8.dp, NothingColors.Border),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(14.dp)) {
-                                Text("Цвет акцента", color = NothingColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
+                                Text("Тема и разметка", color = NothingColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                SmoothSegmentedControl(listOf("system" to "Авто", "dark" to "Тёмная", "light" to "Светлая"), themeMode) { AppSettings.setThemeMode(it) }
+                                SmoothSegmentedControl(listOf("cards" to "Плитки", "youtube" to "Во всю ширину"), customFeed) { UiStyleManager.setCustomFeedStyle(it) }
+                                SmoothSegmentedControl(listOf("liquid" to "Стекло", "dock" to "Док", "compact" to "Компакт", "youtube" to "YouTube"), customNav) { UiStyleManager.setCustomNavStyle(it) }
+
+                                OnbSliderRow("Скругление карточек", "${cardRadius}dp", cardRadius.toFloat(), 0f..28f, readableAccent) { UiStyleManager.setCustomCardRadius(it.roundToInt()) }
+                                OnbSliderRow("Скругление обложки", "${thumbRadius}dp", thumbRadius.toFloat(), 0f..24f, readableAccent) { UiStyleManager.setCustomThumbRadius(it.roundToInt()) }
+                                OnbSliderRow("Прозрачность карточек", "${(cardAlpha * 100f).roundToInt()}%", cardAlpha, 0.25f..1.0f, readableAccent) { UiStyleManager.setCustomCardAlpha(it) }
+                                OnbSliderRow("Размер шрифта", "${(fontScale * 100f).roundToInt()}%", fontScale, 0.80f..1.30f, readableAccent) { UiStyleManager.setCustomFontScale(it) }
+                                OnbSliderRow("Размер аватара", "${avatarSize}dp", avatarSize.toFloat(), 24f..48f, readableAccent) { UiStyleManager.setCustomAvatarSize(it.roundToInt()) }
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = cardBg,
+                            border = BorderStroke(0.8.dp, NothingColors.Border),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(14.dp)) {
+                                Text("Элементы и эффекты", color = NothingColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                OnbToggleRow("Компактные карточки", "Миниатюра слева, текст справа", compactCards) { AppSettings.setCompactFeedCards(it) }
+                                OnbToggleRow("Аватар канала", "Показывать кружок автора под видео", showAvatar) { UiStyleManager.setCustomShowAvatar(it) }
+                                OnbToggleRow("Длительность видео", "Плашка времени на обложке", showDuration) { UiStyleManager.setCustomShowDuration(it) }
+                                OnbToggleRow("Просмотры и дата", "Подпись канала под заголовком", showMeta) { UiStyleManager.setCustomShowMeta(it) }
+                                OnbToggleRow("Полоса просмотра", "Красная шкала просмотренного", showProgress) { UiStyleManager.setCustomShowProgress(it) }
+                                OnbToggleRow("Кнопка меню (⋮)", "Быстрое меню на карточках", showMenu) { UiStyleManager.setCustomShowMenuBtn(it) }
+                                OnbToggleRow("Точечная сетка", "Фирменная сетка на фоне", customDots) { UiStyleManager.setCustomDotGrid(it) }
+                                OnbToggleRow("Верхнее свечение", "Мягкий градиент сверху", customGlow) { UiStyleManager.setCustomTopGlow(it) }
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = cardBg,
+                            border = BorderStroke(0.8.dp, NothingColors.Border),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
+                                Text("Цвет акцента (поддерживает #000000)", color = NothingColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                 FullColorPalettePicker(
                                     selectedAccentId = accentId,
                                     currentArgb = activeArgb,
@@ -345,273 +375,17 @@ fun OnboardingWizardScreen(
                                     onPickCustomArgb = { AppSettings.setCustomAccentArgb(it) },
                                     onSelectPreset = { AppSettings.setAccentColor(it) }
                                 )
-                            }
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = cardBg,
-                            border = BorderStroke(0.8.dp, NothingColors.Border),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
-                                Text("Тема", color = NothingColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                SmoothSegmentedControl(
-                                    options = listOf("system" to "Авто", "dark" to "Тёмная", "light" to "Светлая"),
-                                    selectedId = themeMode,
-                                    onSelect = { AppSettings.setThemeMode(it) }
-                                )
-                                Text("Нижняя панель", color = NothingColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                SmoothSegmentedControl(
-                                    options = listOf("liquid" to "Стекло", "dock" to "Док", "compact" to "Компакт"),
-                                    selectedId = navStyle,
-                                    onSelect = { AppSettings.setNavBarStyle(it) }
-                                )
-                                Text("Мини-плеер", color = NothingColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                SmoothSegmentedControl(
-                                    options = listOf("docked" to "Полоса снизу", "floating" to "Плавающее окно"),
-                                    selectedId = miniStyle,
-                                    onSelect = { AppSettings.setMiniPlayerStyle(it) }
-                                )
-                                OnbToggleRow(
-                                    title = "Компактные карточки ленты",
-                                    subtitle = "Больше видео помещается на экране",
-                                    checked = compactCards,
-                                    onCheckedChange = { AppSettings.setCompactFeedCards(it) }
-                                )
-                                OnbToggleRow(
-                                    title = "Подсветка Ambilight",
-                                    subtitle = "Мягкое свечение вокруг видео",
-                                    checked = ambEnabled,
-                                    onCheckedChange = { AppSettings.setAmbilightEnabled(it) }
-                                )
-                                if (ambEnabled) {
-                                    OnbToggleRow(
-                                        title = "Живое переливание по кадрам",
-                                        subtitle = "Выключи для экономии батареи",
-                                        checked = ambLive,
-                                        onCheckedChange = { AppSettings.setAmbilightLiveMode(it) }
+                                OnbToggleRow("Свой цвет текста", "Красить шрифт по всему клиенту", customTextOn) { AppSettings.setCustomTextColorEnabled(it) }
+                                if (customTextOn) {
+                                    FullColorPalettePicker(
+                                        selectedAccentId = "custom",
+                                        currentArgb = customTextArgb,
+                                        liveColor = Color(customTextArgb),
+                                        onPickCustomArgb = { AppSettings.setCustomTextArgb(it) },
+                                        onSelectPreset = {},
+                                        showPresets = false
                                     )
                                 }
-                                OnbToggleRow(
-                                    title = "Новогодний снег и шапочка",
-                                    subtitle = "Снегопад, сугробы и шапка на логотипе",
-                                    checked = newYearMode,
-                                    onCheckedChange = { AppSettings.setNewYearModeEnabled(it) }
-                                )
-                                if (newYearMode) {
-                                    OnbToggleRow(
-                                        title = "Не перекрывать видео и обложки",
-                                        subtitle = "Снег и сугробы остаются строго на фоне",
-                                        checked = !snowOverContent,
-                                        onCheckedChange = { AppSettings.setSnowOverContent(!it) }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    2 -> {
-                        Text(
-                            text = "Видео, звук и лента",
-                            color = NothingColors.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 22.sp
-                        )
-                        Text(
-                            text = "Качество потока, озвучка, реклама и умные фичи ленты.",
-                            color = NothingColors.TextSecondary,
-                            fontSize = 13.sp
-                        )
-
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = cardBg,
-                            border = BorderStroke(0.8.dp, NothingColors.Border),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
-                                Text("Качество по Wi-Fi", color = NothingColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    items(listOf(0 to "Авто", 2160 to "4K", 1440 to "2K", 1080 to "1080p", 720 to "720p")) { (h, lbl) ->
-                                        NothingPillTag(text = lbl, accent = wifiQ == h, onClick = { AppSettings.setWifiQualityHeight(h) })
-                                    }
-                                }
-                                Text("Качество по 4G / 5G", color = NothingColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    items(listOf(0 to "Авто", 1080 to "1080p", 720 to "720p", 480 to "480p")) { (h, lbl) ->
-                                        NothingPillTag(text = lbl, accent = mobileQ == h, onClick = { AppSettings.setMobileQualityHeight(h) })
-                                    }
-                                }
-                            }
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = cardBg,
-                            border = BorderStroke(0.8.dp, NothingColors.Border),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(14.dp)) {
-                                OnbToggleRow(
-                                    title = "Автопропуск рекламы и SponsorBlock",
-                                    subtitle = "Пропускает рекламу и спонсорские интеграции",
-                                    checked = autoSkipAds && sbEnabled,
-                                    onCheckedChange = {
-                                        AppSettings.setAutoSkipAds(it)
-                                        AppSettings.setSbEnabled(it)
-                                    }
-                                )
-                                Box(modifier = Modifier.fillMaxWidth().height(0.6.dp).background(NothingColors.Border))
-                                OnbToggleRow(
-                                    title = "Русская озвучка YouTube",
-                                    subtitle = "Автоматически включает официальный русский дубляж",
-                                    checked = autoYtRu,
-                                    onCheckedChange = { AppSettings.setAutoYtRuDub(it) }
-                                )
-                                Box(modifier = Modifier.fillMaxWidth().height(0.6.dp).background(NothingColors.Border))
-                                OnbToggleRow(
-                                    title = "Ночной режим звука",
-                                    subtitle = "Выравнивает тихую речь и приглушает резкие крики",
-                                    checked = nightAudio,
-                                    onCheckedChange = { AppSettings.setNightAudioEnabled(it) }
-                                )
-                                Box(modifier = Modifier.fillMaxWidth().height(0.6.dp).background(NothingColors.Border))
-                                OnbToggleRow(
-                                    title = "Живое превью в ленте",
-                                    subtitle = "Тихий запуск видео внутри обложки при остановке скролла",
-                                    checked = livePreviewOn,
-                                    onCheckedChange = { AppSettings.setFeedLivePreviewEnabled(it) }
-                                )
-                                Box(modifier = Modifier.fillMaxWidth().height(0.6.dp).background(NothingColors.Border))
-                                OnbToggleRow(
-                                    title = "Автозагрузка любимых каналов (Wi-Fi)",
-                                    subtitle = "Тихо сохраняет новинки выбранных каналов в офлайн",
-                                    checked = autoDlFavOn,
-                                    onCheckedChange = { AppSettings.setAutoDownloadFavChannels(it) }
-                                )
-                                Box(modifier = Modifier.fillMaxWidth().height(0.6.dp).background(NothingColors.Border))
-                                OnbToggleRow(
-                                    title = "Анти-спойлер для ленты",
-                                    subtitle = "Фильтрация по стоп-словам и скрытым каналам",
-                                    checked = spoilerOn,
-                                    onCheckedChange = { ContentFilterManager.setEnabled(it) }
-                                )
-                            }
-                        }
-                    }
-
-                    else -> {
-                        Text(
-                            text = "Сеть, фон и управление",
-                            color = NothingColors.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 22.sp
-                        )
-                        Text(
-                            text = "Последний шаг — после этого всё работает на автомате.",
-                            color = NothingColors.TextSecondary,
-                            fontSize = 13.sp
-                        )
-
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = cardBg,
-                            border = BorderStroke(0.8.dp, NothingColors.Border),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(14.dp)) {
-                                OnbToggleRow(
-                                    title = "Автопилот DPI без VPN",
-                                    subtitle = "Сам подбирает обход для Wi-Fi и 4G/5G и ставится на паузу при VPN",
-                                    checked = dpiMode != "off",
-                                    onCheckedChange = { AppSettings.setDpiBypassMode(if (it) "native_byedpi" else "off") }
-                                )
-                                Box(modifier = Modifier.fillMaxWidth().height(0.6.dp).background(NothingColors.Border))
-                                OnbToggleRow(
-                                    title = "Фоновое воспроизведение",
-                                    subtitle = "Звук продолжает играть при сворачивании клиента",
-                                    checked = bgPlay,
-                                    onCheckedChange = { AppSettings.setBackgroundPlaybackEnabled(it) }
-                                )
-                                Box(modifier = Modifier.fillMaxWidth().height(0.6.dp).background(NothingColors.Border))
-                                OnbToggleRow(
-                                    title = "Играть с выключенным экраном",
-                                    subtitle = "Не ставить на паузу при блокировке телефона",
-                                    checked = screenOffPlay,
-                                    onCheckedChange = { AppSettings.setScreenOffPlaybackEnabled(it) }
-                                )
-                                Box(modifier = Modifier.fillMaxWidth().height(0.6.dp).background(NothingColors.Border))
-                                OnbToggleRow(
-                                    title = "Картинка в картинке (PiP)",
-                                    subtitle = "Маленькое окно поверх других приложений",
-                                    checked = pipEnabled,
-                                    onCheckedChange = { AppSettings.setPipEnabled(it) }
-                                )
-                                Box(modifier = Modifier.fillMaxWidth().height(0.6.dp).background(NothingColors.Border))
-                                OnbToggleRow(
-                                    title = "Мини-плеер внутри приложения",
-                                    subtitle = "Сворачивает видео вниз при поиске других роликов",
-                                    checked = miniEnabled,
-                                    onCheckedChange = { AppSettings.setMiniPlayerEnabled(it) }
-                                )
-                                Box(modifier = Modifier.fillMaxWidth().height(0.6.dp).background(NothingColors.Border))
-                                OnbToggleRow(
-                                    title = "Свайпы яркости и громкости",
-                                    subtitle = "В горизонтальном полном экране",
-                                    checked = swipeGestures,
-                                    onCheckedChange = { AppSettings.setSwipeGesturesEnabled(it) }
-                                )
-                                Box(modifier = Modifier.fillMaxWidth().height(0.6.dp).background(NothingColors.Border))
-                                OnbToggleRow(
-                                    title = "Спрашивать при открытии ссылок",
-                                    subtitle = "Выбор между NothingTube и обычным YouTube",
-                                    checked = askLinks,
-                                    onCheckedChange = { AppSettings.setAskBeforeOpeningLinks(it) }
-                                )
-                            }
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = cardBg,
-                            border = BorderStroke(0.8.dp, NothingColors.Border),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
-                                Text("Частота кадров экрана", color = NothingColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    items(availFps) { hz ->
-                                        NothingPillTag(text = AppSettings.fpsLabel(hz), accent = targetFps == hz, onClick = { AppSettings.setTargetFps(hz) })
-                                    }
-                                }
-                            }
-                        }
-
-                        if (onOpenLogin != null && !YouTubeAuthManager.isLoggedIn()) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(cardBg)
-                                    .border(0.9.dp, readableAccent.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
-                                    .bounceClickable(scaleDown = 0.98f) {
-                                        NothingHaptics.confirm()
-                                        onOpenLogin()
-                                    }
-                                    .padding(horizontal = 14.dp, vertical = 12.dp)
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                    Icon(Icons.Rounded.Person, contentDescription = null, tint = readableAccent, modifier = Modifier.size(20.dp))
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Column {
-                                        Text("Войти в аккаунт Google", color = NothingColors.White, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
-                                        Text("Подтянет твои подписки и рекомендации (по желанию)", color = NothingColors.TextSecondary, fontSize = 11.sp)
-                                    }
-                                }
-                                Text("Войти", color = readableAccent, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
                             }
                         }
                     }
@@ -621,8 +395,8 @@ fun OnboardingWizardScreen(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        if (step == 0) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        when (step) {
+            0 -> {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -631,77 +405,68 @@ fun OnboardingWizardScreen(
                         .background(liveAccent)
                         .bounceClickable(scaleDown = 0.96f) {
                             NothingHaptics.confirm()
-                            applyBundlePreset(selectedPreset)
-                            AppSettings.setOnboardingCompleted(true)
-                            onFinish()
+                            if (isLoggedIn) step = 1 else onOpenLogin?.invoke()
                         }
-                        .padding(vertical = 14.dp)
+                        .padding(vertical = 15.dp)
                 ) {
                     Text(
-                        text = "Применить и начать",
+                        text = if (isLoggedIn) "Продолжить" else "Войти в аккаунт Google",
                         color = onAccentText,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
+                        fontSize = 15.sp
                     )
                 }
+            }
+            1 -> {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(CircleShape)
-                        .background(NothingColors.SurfaceElevated)
-                        .border(0.8.dp, NothingColors.Border, CircleShape)
+                        .background(liveAccent)
                         .bounceClickable(scaleDown = 0.96f) {
-                            applyBundlePreset(selectedPreset)
-                            step = 1
+                            if (uiPreset == "custom") {
+                                NothingHaptics.tick()
+                                step = 2
+                            } else {
+                                finishSetup()
+                            }
                         }
-                        .padding(vertical = 12.dp)
+                        .padding(vertical = 15.dp)
                 ) {
                     Text(
-                        text = "Настроить детали по шагам →",
-                        color = NothingColors.White,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp
+                        text = if (uiPreset == "custom") "Настроить режим «Свой» →" else "Начать просмотр",
+                        color = onAccentText,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp
                     )
                 }
             }
-        } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .weight(0.42f)
-                        .clip(CircleShape)
-                        .background(NothingColors.SurfaceElevated)
-                        .border(0.8.dp, NothingColors.Border, CircleShape)
-                        .bounceClickable(scaleDown = 0.96f) { step -= 1 }
-                        .padding(vertical = 14.dp)
-                ) {
-                    Text("Назад", color = NothingColors.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                }
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(CircleShape)
-                        .background(liveAccent)
-                        .bounceClickable(scaleDown = 0.96f) {
-                            if (step < 3) {
-                                step += 1
-                            } else {
-                                NothingHaptics.confirm()
-                                AppSettings.setOnboardingCompleted(true)
-                                onFinish()
-                            }
-                        }
-                        .padding(vertical = 14.dp)
-                ) {
-                    Text(
-                        text = if (step < 3) "Далее" else "Готово, поехали!",
-                        color = onAccentText,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
-                    )
+            else -> {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(0.42f)
+                            .clip(CircleShape)
+                            .background(NothingColors.SurfaceElevated)
+                            .border(0.8.dp, NothingColors.Border, CircleShape)
+                            .bounceClickable(scaleDown = 0.96f) { step = 1 }
+                            .padding(vertical = 14.dp)
+                    ) {
+                        Text("Назад", color = NothingColors.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(CircleShape)
+                            .background(liveAccent)
+                            .bounceClickable(scaleDown = 0.96f) { finishSetup() }
+                            .padding(vertical = 14.dp)
+                    ) {
+                        Text("Готово, поехали!", color = onAccentText, fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+                    }
                 }
             }
         }
@@ -709,7 +474,34 @@ fun OnboardingWizardScreen(
 }
 
 @Composable
-private fun PerfPresetCard(
+private fun OnbSliderRow(
+    title: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    accent: Color,
+    onChange: (Float) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+            Text(title, color = NothingColors.TextSecondary, fontSize = 12.sp)
+            Text(valueText, color = NothingColors.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Slider(
+            value = value,
+            onValueChange = onChange,
+            valueRange = range,
+            colors = SliderDefaults.colors(
+                thumbColor = Color.White,
+                activeTrackColor = accent,
+                inactiveTrackColor = NothingColors.Border
+            )
+        )
+    }
+}
+
+@Composable
+private fun ModeChoiceCard(
     icon: ImageVector,
     title: String,
     badge: String,
@@ -732,7 +524,7 @@ private fun PerfPresetCard(
             .clip(RoundedCornerShape(22.dp))
             .bounceClickable(scaleDown = 0.975f, onClick = onClick)
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(15.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -741,29 +533,23 @@ private fun PerfPresetCard(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(if (selected) accent else NothingColors.SurfaceElevated)
+                        modifier = Modifier.size(38.dp).clip(CircleShape).background(if (selected) accent else NothingColors.SurfaceElevated)
                     ) {
-                        Icon(icon, contentDescription = null, tint = if (selected) onBadgeFg else NothingColors.White, modifier = Modifier.size(19.dp))
+                        Icon(icon, contentDescription = null, tint = if (selected) onBadgeFg else NothingColors.White, modifier = Modifier.size(20.dp))
                     }
                     Column {
-                        Text(title, color = NothingColors.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text(title, color = NothingColors.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                         Text(badge, color = if (selected) accent else NothingColors.TextMuted, fontWeight = FontWeight.SemiBold, fontSize = 9.5.sp)
                     }
                 }
                 if (selected) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.size(22.dp).clip(CircleShape).background(accent)
-                    ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(22.dp).clip(CircleShape).background(accent)) {
                         Icon(Icons.Rounded.Check, contentDescription = null, tint = onBadgeFg, modifier = Modifier.size(14.dp))
                     }
                 }
             }
             Spacer(modifier = Modifier.height(7.dp))
-            Text(desc, color = NothingColors.TextSecondary, fontSize = 12.sp, lineHeight = 16.5.sp)
+            Text(desc, color = NothingColors.TextSecondary, fontSize = 12.5.sp, lineHeight = 17.sp)
         }
     }
 }

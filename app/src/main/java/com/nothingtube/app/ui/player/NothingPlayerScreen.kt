@@ -1272,7 +1272,11 @@ fun NothingPlayerScreen(
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (videoSize.height > 0) {
+                    val prevH = exoLiveHeight
                     exoLiveHeight = videoSize.height
+                    if (awaitingSwapFrame && videoSize.height != prevH) {
+                        exoRenderedFrameNonce++
+                    }
                     if (videoSize.width > 0) {
                         val ratio = videoSize.width.toFloat() / videoSize.height.toFloat()
                         if (ratio in 0.45f..2.35f) {
@@ -1415,8 +1419,9 @@ fun NothingPlayerScreen(
         }
     }
 
-    val isBufferingNow = if (usingExo) (exoBuffering && !seamlessSwitchInProgress) else webState.isBuffering
-    val currentlyPlaying = if (usingExo) ((exoIsPlaying && !exoBuffering) || (seamlessSwitchInProgress && exoPlayer.playWhenReady)) else (webState.isPlaying && !webState.isBuffering)
+    val isQualitySwapping = seamlessSwitchInProgress || awaitingSwapFrame || swapFreezeFrame != null
+    val isBufferingNow = if (usingExo) (exoBuffering && !isQualitySwapping) else webState.isBuffering
+    val currentlyPlaying = if (usingExo) ((exoIsPlaying && !exoBuffering) || (isQualitySwapping && exoPlayer.playWhenReady)) else (webState.isPlaying && !webState.isBuffering)
     val a11yControlsOn by AppSettings.a11yControlsEnabled.collectAsState()
     val a11yHideSec by AppSettings.a11yHideDelaySec.collectAsState()
     LaunchedEffect(controlsVisible, currentlyPlaying, hudTouchNonce, showSettingsSheet, a11yControlsOn, a11yHideSec) {
@@ -1525,7 +1530,12 @@ fun NothingPlayerScreen(
     }
     LaunchedEffect(exoRenderedFrameNonce) {
         if (exoRenderedFrameNonce > 0 && (awaitingSwapFrame || swapFreezeFrame != null || seamlessSwitchInProgress)) {
-            delay(85L)
+            var waited = 0L
+            while (exoPlayer.playbackState != Player.STATE_READY && waited < 1_400L) {
+                delay(40L)
+                waited += 40L
+            }
+            delay(95L)
             swapFreezeFrame = null
             awaitingSwapFrame = false
             seamlessSwitchInProgress = false
@@ -1564,7 +1574,7 @@ fun NothingPlayerScreen(
             }
         )
         if (pendingDirectQuality == target) {
-            swapFreezeFrame = captureSwapFreezeFrame(playerViewRef)
+            swapFreezeFrame = captureSwapFreezeFrameSync(playerViewRef) ?: captureSwapFreezeFrame(playerViewRef)
             seamlessSwitchInProgress = true
             awaitingSwapFrame = true
             selectedDirectQuality = target
@@ -1704,7 +1714,7 @@ fun NothingPlayerScreen(
 
         val finalSource = if (sources.size == 1) sources[0] else MergingMediaSource(*sources.toTypedArray())
         if (sameVideo && swapFreezeFrame == null && exoFirstFrame) {
-            swapFreezeFrame = captureSwapFreezeFrame(playerViewRef)
+            swapFreezeFrame = captureSwapFreezeFrameSync(playerViewRef) ?: captureSwapFreezeFrame(playerViewRef)
         }
         lastPlayedUrl = initialVideo.url
         try {
@@ -2826,27 +2836,11 @@ fun NothingPlayerScreen(
     val isYtUiMode = uiPresetNow == "youtube"
     val compactMini = isMinimized && !inPip
     val isDockedMini = compactMini && !isYtUiMode && appCfg.miniPlayerStyle == "docked"
-    var miniSettled by remember { mutableStateOf(false) }
     LaunchedEffect(compactMini) {
-        if (compactMini) {
-            miniControlsVisible = false
-            miniSettled = false
-            delay(75L)
-            miniSettled = true
-        } else {
-            miniSettled = false
-        }
+        if (compactMini) miniControlsVisible = false
     }
-    val miniEnterAlpha by animateFloatAsState(
-        targetValue = if (!compactMini || miniSettled || appCfg.liteModeEnabled) 1f else 0f,
-        animationSpec = tween(160),
-        label = "miniEnterAlpha"
-    )
-    val miniEnterScale by animateFloatAsState(
-        targetValue = if (!compactMini || miniSettled || appCfg.liteModeEnabled) 1f else 0.93f,
-        animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
-        label = "miniEnterScale"
-    )
+    val miniEnterAlpha = 1f
+    val miniEnterScale = 1f
     LaunchedEffect(showStatsForNerds, usingExo, initialVideo.url) {
         if (!showStatsForNerds) {
             statsSnapshot = null
@@ -3185,7 +3179,7 @@ fun NothingPlayerScreen(
                 androidx.compose.animation.AnimatedVisibility(
                     visible = swapFreezeFrame != null,
                     enter = fadeIn(tween(0)),
-                    exit = fadeOut(tween(140)),
+                    exit = fadeOut(tween(110)),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     swapFreezeFrame?.let { bmp ->
@@ -3193,7 +3187,7 @@ fun NothingPlayerScreen(
                             bitmap = bmp,
                             contentDescription = null,
                             contentScale = if (isFullscreen && isZoomFill) ContentScale.Crop else ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier.fillMaxSize().background(Color.Black)
                         )
                     }
                 }
@@ -3861,19 +3855,7 @@ fun NothingPlayerScreen(
                         )
                     }
                 }
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = compactMini && !miniSettled && !initialVideo.thumbnailUrl.isNullOrBlank(),
-                    enter = fadeIn(tween(0)),
-                    exit = fadeOut(tween(150)),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    AsyncImage(
-                        model = initialVideo.thumbnailUrl,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
+
                 if (isDockedMini) {
                     Box(
                         modifier = Modifier
@@ -4277,11 +4259,9 @@ fun NothingPlayerScreen(
                     when {
                         useMasterHls -> {
                             val h = if (id == "auto") 0 else (id.toIntOrNull() ?: 0)
-                            scope.launch {
-                                swapFreezeFrame = captureSwapFreezeFrame(playerViewRef)
-                                seamlessSwitchInProgress = true
-                                awaitingSwapFrame = true
-                            }
+                            swapFreezeFrame = captureSwapFreezeFrameSync(playerViewRef)
+                            seamlessSwitchInProgress = true
+                            awaitingSwapFrame = true
                             hlsTargetHeight = h
                             isAutoQualityMode = (h == 0)
                             qualitySwitchToast = if (h == 0) "Режим Авто включён" else "Применяю ${formatHeightLabel(h)}..."

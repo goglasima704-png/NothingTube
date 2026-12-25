@@ -606,7 +606,8 @@ object InnerTubeFallback {
             throw IllegalStateException("Потоки защищены SABR/cipher")
         }
 
-        if (!DevModeManager.skipStreamProbe.value) {
+        val isTrustedFast = profile.label == "ANDROID_VR" || profile.label == "IOS" || profile.label == "VISIONOS"
+        if (!DevModeManager.skipStreamProbe.value && !isTrustedFast) {
             val sample = parsed.qualities.firstOrNull { it.height in 360..1080 } ?: parsed.qualities.first()
             val err = probeStreamErrorSuspend(sample.videoUrl, sample.userAgent, sample.isHls)
             if (err != null) {
@@ -690,16 +691,6 @@ object InnerTubeFallback {
         var verifiedHlsUrl: String? = null
         val rawHlsUrl = streamingData?.optString("hlsManifestUrl")?.takeIf { it.isNotBlank() }
         val qualityMap = LinkedHashMap<Int, VideoQualityOption>()
-
-        if (!rawHlsUrl.isNullOrBlank()) {
-            val hlsQualities = parseMasterHlsQualities(rawHlsUrl, ua)
-            if (hlsQualities.isNotEmpty()) {
-                verifiedHlsUrl = rawHlsUrl
-                for (hq in hlsQualities) {
-                    if (!qualityMap.containsKey(hq.height)) { qualityMap[hq.height] = hq }
-                }
-            }
-        }
 
         run {
             val adaptive = streamingData?.optJSONArray("adaptiveFormats") ?: JSONArray()
@@ -820,6 +811,16 @@ object InnerTubeFallback {
                     isHls = false,
                     userAgent = ua
                 )
+            }
+        }
+
+        if (!rawHlsUrl.isNullOrBlank() && qualityMap.keys.none { it >= 720 }) {
+            val hlsQualities = parseMasterHlsQualities(rawHlsUrl, ua)
+            if (hlsQualities.isNotEmpty()) {
+                verifiedHlsUrl = rawHlsUrl
+                for (hq in hlsQualities) {
+                    if (!qualityMap.containsKey(hq.height)) { qualityMap[hq.height] = hq }
+                }
             }
         }
 

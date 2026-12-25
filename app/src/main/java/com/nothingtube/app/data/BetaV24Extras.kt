@@ -102,6 +102,16 @@ object UiStyleManager {
     private const val KEY_CUSTOM_NAV = "custom_nav_style"
     private const val KEY_CUSTOM_DOTS = "custom_dot_grid"
     private const val KEY_CUSTOM_GLOW = "custom_top_glow"
+    private const val KEY_CUSTOM_CARD_RADIUS = "custom_card_radius_dp"
+    private const val KEY_CUSTOM_THUMB_RADIUS = "custom_thumb_radius_dp"
+    private const val KEY_CUSTOM_CARD_ALPHA = "custom_card_alpha"
+    private const val KEY_CUSTOM_FONT_SCALE = "custom_font_scale"
+    private const val KEY_CUSTOM_AVATAR_SIZE = "custom_avatar_size_dp"
+    private const val KEY_CUSTOM_SHOW_AVATAR = "custom_show_avatar"
+    private const val KEY_CUSTOM_SHOW_DURATION = "custom_show_duration"
+    private const val KEY_CUSTOM_SHOW_META = "custom_show_meta"
+    private const val KEY_CUSTOM_SHOW_PROGRESS = "custom_show_progress"
+    private const val KEY_CUSTOM_SHOW_MENU = "custom_show_menu"
     private const val KEY_THREE_MODES_MIGRATED = "three_modes_migrated_v3"
 
     @Volatile private var prefs: SharedPreferences? = null
@@ -120,6 +130,36 @@ object UiStyleManager {
 
     private val _customTopGlow = MutableStateFlow(true)
     val customTopGlow: StateFlow<Boolean> = _customTopGlow.asStateFlow()
+
+    private val _customCardRadius = MutableStateFlow(22)
+    val customCardRadius: StateFlow<Int> = _customCardRadius.asStateFlow()
+
+    private val _customThumbRadius = MutableStateFlow(16)
+    val customThumbRadius: StateFlow<Int> = _customThumbRadius.asStateFlow()
+
+    private val _customCardAlpha = MutableStateFlow(0.90f)
+    val customCardAlpha: StateFlow<Float> = _customCardAlpha.asStateFlow()
+
+    private val _customFontScale = MutableStateFlow(1.0f)
+    val customFontScale: StateFlow<Float> = _customFontScale.asStateFlow()
+
+    private val _customAvatarSize = MutableStateFlow(36)
+    val customAvatarSize: StateFlow<Int> = _customAvatarSize.asStateFlow()
+
+    private val _customShowAvatar = MutableStateFlow(true)
+    val customShowAvatar: StateFlow<Boolean> = _customShowAvatar.asStateFlow()
+
+    private val _customShowDuration = MutableStateFlow(true)
+    val customShowDuration: StateFlow<Boolean> = _customShowDuration.asStateFlow()
+
+    private val _customShowMeta = MutableStateFlow(true)
+    val customShowMeta: StateFlow<Boolean> = _customShowMeta.asStateFlow()
+
+    private val _customShowProgress = MutableStateFlow(true)
+    val customShowProgress: StateFlow<Boolean> = _customShowProgress.asStateFlow()
+
+    private val _customShowMenuBtn = MutableStateFlow(true)
+    val customShowMenuBtn: StateFlow<Boolean> = _customShowMenuBtn.asStateFlow()
 
     fun init(context: Context) {
         if (prefs != null) return
@@ -141,7 +181,89 @@ object UiStyleManager {
             _customNavStyle.value = sp.getString(KEY_CUSTOM_NAV, "liquid") ?: "liquid"
             _customDotGrid.value = sp.getBoolean(KEY_CUSTOM_DOTS, true)
             _customTopGlow.value = sp.getBoolean(KEY_CUSTOM_GLOW, true)
+            _customCardRadius.value = sp.getInt(KEY_CUSTOM_CARD_RADIUS, 22).coerceIn(0, 28)
+            _customThumbRadius.value = sp.getInt(KEY_CUSTOM_THUMB_RADIUS, 16).coerceIn(0, 24)
+            _customCardAlpha.value = sp.getFloat(KEY_CUSTOM_CARD_ALPHA, 0.90f).coerceIn(0.25f, 1.0f)
+            _customFontScale.value = sp.getFloat(KEY_CUSTOM_FONT_SCALE, 1.0f).coerceIn(0.80f, 1.30f)
+            _customAvatarSize.value = sp.getInt(KEY_CUSTOM_AVATAR_SIZE, 36).coerceIn(24, 48)
+            _customShowAvatar.value = sp.getBoolean(KEY_CUSTOM_SHOW_AVATAR, true)
+            _customShowDuration.value = sp.getBoolean(KEY_CUSTOM_SHOW_DURATION, true)
+            _customShowMeta.value = sp.getBoolean(KEY_CUSTOM_SHOW_META, true)
+            _customShowProgress.value = sp.getBoolean(KEY_CUSTOM_SHOW_PROGRESS, true)
+            _customShowMenuBtn.value = sp.getBoolean(KEY_CUSTOM_SHOW_MENU, true)
         }
+    }
+
+    fun setCustomCardRadius(dp: Int) {
+        val safe = dp.coerceIn(0, 28)
+        _customCardRadius.value = safe
+        prefs?.edit()?.putInt(KEY_CUSTOM_CARD_RADIUS, safe)?.apply()
+    }
+
+    fun setCustomThumbRadius(dp: Int) {
+        val safe = dp.coerceIn(0, 24)
+        _customThumbRadius.value = safe
+        prefs?.edit()?.putInt(KEY_CUSTOM_THUMB_RADIUS, safe)?.apply()
+    }
+
+    fun setCustomCardAlpha(alpha: Float) {
+        val safe = alpha.coerceIn(0.25f, 1.0f)
+        _customCardAlpha.value = safe
+        prefs?.edit()?.putFloat(KEY_CUSTOM_CARD_ALPHA, safe)?.apply()
+    }
+
+    fun setCustomFontScale(scale: Float) {
+        val safe = scale.coerceIn(0.80f, 1.30f)
+        _customFontScale.value = safe
+        prefs?.edit()?.putFloat(KEY_CUSTOM_FONT_SCALE, safe)?.apply()
+    }
+
+    fun setCustomAvatarSize(dp: Int) {
+        val safe = dp.coerceIn(24, 48)
+        _customAvatarSize.value = safe
+        prefs?.edit()?.putInt(KEY_CUSTOM_AVATAR_SIZE, safe)?.apply()
+    }
+
+    fun setCustomShowAvatar(show: Boolean) {
+        _customShowAvatar.value = show
+        prefs?.edit()?.putBoolean(KEY_CUSTOM_SHOW_AVATAR, show)?.apply()
+    }
+
+    fun setCustomShowDuration(show: Boolean) {
+        _customShowDuration.value = show
+        prefs?.edit()?.putBoolean(KEY_CUSTOM_SHOW_DURATION, show)?.apply()
+    }
+
+    fun setCustomShowMeta(show: Boolean) {
+        _customShowMeta.value = show
+        prefs?.edit()?.putBoolean(KEY_CUSTOM_SHOW_META, show)?.apply()
+    }
+
+    fun setCustomShowProgress(show: Boolean) {
+        _customShowProgress.value = show
+        prefs?.edit()?.putBoolean(KEY_CUSTOM_SHOW_PROGRESS, show)?.apply()
+    }
+
+    fun setCustomShowMenuBtn(show: Boolean) {
+        _customShowMenuBtn.value = show
+        prefs?.edit()?.putBoolean(KEY_CUSTOM_SHOW_MENU, show)?.apply()
+    }
+
+    fun resetCustomStyle() {
+        setCustomFeedStyle("cards")
+        setCustomNavStyle("liquid")
+        setCustomDotGrid(true)
+        setCustomTopGlow(true)
+        setCustomCardRadius(22)
+        setCustomThumbRadius(16)
+        setCustomCardAlpha(0.90f)
+        setCustomFontScale(1.0f)
+        setCustomAvatarSize(36)
+        setCustomShowAvatar(true)
+        setCustomShowDuration(true)
+        setCustomShowMeta(true)
+        setCustomShowProgress(true)
+        setCustomShowMenuBtn(true)
     }
 
     fun setUiPreset(preset: String) {

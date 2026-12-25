@@ -185,6 +185,114 @@ object WatchHistoryManager {
         return imported.size
     }
 
+    fun importGoogleTakeout(rawContent: String): Int {
+        val text = rawContent.trim().removePrefix("\uFEFF")
+        if (text.isBlank()) return 0
+        val parsed = ArrayList<SubscribedChannel>()
+        if (text.startsWith("[") || text.startsWith("{")) {
+            try {
+                val arr = if (text.startsWith("[")) {
+                    JSONArray(text)
+                } else {
+                    val root = JSONObject(text)
+                    root.optJSONArray("subscriptions")
+                        ?: root.optJSONArray("items")
+                        ?: JSONArray().apply { put(root) }
+                }
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val snippet = obj.optJSONObject("snippet")
+                    val chId = snippet?.optJSONObject("resourceId")?.optString("channelId", "")?.trim()
+                        ?.takeIf { it.isNotBlank() }
+                        ?: obj.optString("channelId", "").trim().takeIf { it.isNotBlank() }
+                    val title = snippet?.optString("title", "")?.trim()?.takeIf { it.isNotBlank() }
+                        ?: obj.optString("title", "").trim().takeIf { it.isNotBlank() }
+                        ?: obj.optString("name", "").trim()
+                    val rawUrl = obj.optString("url", "").trim().takeIf { it.isNotBlank() }
+                        ?: obj.optString("channelUrl", "").trim().takeIf { it.isNotBlank() }
+                        ?: chId?.let { "https://www.youtube.com/channel/$it" }
+                    val thumb = snippet?.optJSONObject("thumbnails")?.optJSONObject("default")?.optString("url", "")
+                        ?.takeIf { it.startsWith("http") }
+                        ?: obj.optString("avatarUrl", "").takeIf { it.startsWith("http") }
+                    if (title.isNotBlank() || !rawUrl.isNullOrBlank()) {
+                        val safeName = title.ifBlank { chId ?: "Канал" }
+                        parsed.add(
+                            SubscribedChannel(
+                                key = channelKey(rawUrl, safeName),
+                                url = rawUrl,
+                                name = safeName,
+                                avatarUrl = thumb,
+                                subscribersText = ""
+                            )
+                        )
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        } else {
+            val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            for ((lineIdx, line) in lines.withIndex()) {
+                val cols = parseCsvLine(line)
+                if (cols.size < 2) continue
+                val c0 = cols.getOrNull(0).orEmpty().trim()
+                val c1 = cols.getOrNull(1).orEmpty().trim()
+                val c2 = cols.getOrNull(2).orEmpty().trim()
+                if (lineIdx == 0 && (c0.contains("channel", true) || c0.contains("идентификатор", true) || c1.contains("url", true))) {
+                    continue
+                }
+                val url = when {
+                    c1.startsWith("http", true) -> c1.replace("http://", "https://")
+                    c0.startsWith("UC") && c0.length >= 16 -> "https://www.youtube.com/channel/$c0"
+                    else -> null
+                }
+                val title = c2.ifBlank { c1.takeUnless { it.startsWith("http", true) } ?: c0 }
+                if (title.isNotBlank() && (!url.isNullOrBlank() || c0.startsWith("UC"))) {
+                    parsed.add(
+                        SubscribedChannel(
+                            key = channelKey(url, title),
+                            url = url,
+                            name = title,
+                            avatarUrl = null,
+                            subscribersText = ""
+                        )
+                    )
+                }
+            }
+        }
+        if (parsed.isEmpty()) return 0
+        mergeCloudSubscriptions(parsed)
+        NetworkClient.log("Google Takeout: импортировано подписок (${parsed.size})")
+        return parsed.size
+    }
+
+    private fun parseCsvLine(line: String): List<String> {
+        val out = ArrayList<String>(4)
+        val cur = StringBuilder()
+        var inQuotes = false
+        var i = 0
+        while (i < line.length) {
+            val ch = line[i]
+            when {
+                ch == '"' -> {
+                    if (inQuotes && i + 1 < line.length && line[i + 1] == '"') {
+                        cur.append('"')
+                        i++
+                    } else {
+                        inQuotes = !inQuotes
+                    }
+                }
+                (ch == ',' || ch == ';') && !inQuotes -> {
+                    out.add(cur.toString())
+                    cur.setLength(0)
+                }
+                else -> cur.append(ch)
+            }
+            i++
+        }
+        out.add(cur.toString())
+        return out
+    }
+
     fun getSavedPositionSec(videoUrl: String): Float {
         val key = canonicalKey(videoUrl)
         val entry = _history.value.firstOrNull { canonicalKey(it.video.url) == key } ?: return 0f

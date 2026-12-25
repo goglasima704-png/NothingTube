@@ -516,6 +516,7 @@ class MainActivity : ComponentActivity() {
         WatchHistoryManager.init(applicationContext)
         UserLibraryManager.init(applicationContext)
         YouTubeAuthManager.init(applicationContext)
+        YouTubeRepository.initStreamCache(applicationContext)
         IncomingLinkHandler.handleIntent(intent)
         com.nothingtube.app.data.UsageStatsManager.init(applicationContext)
         com.nothingtube.app.data.DevModeManager.init(applicationContext)
@@ -1280,10 +1281,11 @@ private fun NothingTubeApp() {
         }
     }
 
-    if (showLoginScreen) {
+    val forceMandatoryLogin = !isLoggedIn && hasCompletedOnboarding
+    if (showLoginScreen || forceMandatoryLogin) {
         Box(modifier = Modifier.fillMaxSize().background(NothingColors.Black)) {
             GoogleLoginScreen(
-                mandatory = false,
+                mandatory = forceMandatoryLogin && !isAddingExtraAccount,
                 addAdditionalAccount = isAddingExtraAccount,
                 onClose = {
                     showLoginScreen = false
@@ -1773,10 +1775,11 @@ private fun NothingTubeApp() {
         if (!hasCompletedOnboarding) {
             Box(modifier = Modifier.fillMaxSize().zIndex(195f)) {
                 com.nothingtube.app.ui.components.OnboardingWizardScreen(
+                    isLoggedIn = isLoggedIn,
                     onOpenLogin = {
-                        AppSettings.setOnboardingCompleted(true)
                         showLaunchSplash = false
                         splashContentRevealed = true
+                        isAddingExtraAccount = false
                         showLoginScreen = true
                     },
                     onFinish = {

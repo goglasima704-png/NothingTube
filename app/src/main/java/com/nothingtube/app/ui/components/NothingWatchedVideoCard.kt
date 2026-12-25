@@ -91,6 +91,24 @@ fun NothingWatchedVideoCard(
     val compactCards by AppSettings.compactFeedCards.collectAsState()
     val uiPreset by com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState()
     val customFeedStyle by com.nothingtube.app.data.UiStyleManager.customFeedStyle.collectAsState()
+    val isCustomPreset = uiPreset == "custom"
+    val customCardRadius by com.nothingtube.app.data.UiStyleManager.customCardRadius.collectAsState()
+    val customThumbRadius by com.nothingtube.app.data.UiStyleManager.customThumbRadius.collectAsState()
+    val customCardAlpha by com.nothingtube.app.data.UiStyleManager.customCardAlpha.collectAsState()
+    val customFontScale by com.nothingtube.app.data.UiStyleManager.customFontScale.collectAsState()
+    val customAvatarSize by com.nothingtube.app.data.UiStyleManager.customAvatarSize.collectAsState()
+    val customShowAvatar by com.nothingtube.app.data.UiStyleManager.customShowAvatar.collectAsState()
+    val customShowDuration by com.nothingtube.app.data.UiStyleManager.customShowDuration.collectAsState()
+    val customShowMeta by com.nothingtube.app.data.UiStyleManager.customShowMeta.collectAsState()
+    val customShowProgress by com.nothingtube.app.data.UiStyleManager.customShowProgress.collectAsState()
+    val customShowMenu by com.nothingtube.app.data.UiStyleManager.customShowMenuBtn.collectAsState()
+    val effFontScale = if (isCustomPreset) customFontScale else 1f
+    val effShowAvatar = if (isCustomPreset) customShowAvatar else true
+    val effShowDuration = if (isCustomPreset) customShowDuration else true
+    val effShowMeta = if (isCustomPreset) customShowMeta else true
+    val effShowProgress = if (isCustomPreset) customShowProgress else true
+    val effShowMenu = if (isCustomPreset) customShowMenu else true
+    val effAvatarDp = if (isCustomPreset) customAvatarSize.dp else 36.dp
     val isYtEdgeCard = !compactCards && com.nothingtube.app.data.UiStyleManager.effectiveFeedStyle(uiPreset, customFeedStyle) == "youtube"
     val cardProgressAccent = if (isYtEdgeCard) Color(0xFFFF0033) else NothingColors.Red
     val antiClickbaitEnabled by AppSettings.antiClickbaitEnabled.collectAsState()
@@ -145,12 +163,15 @@ fun NothingWatchedVideoCard(
             .build()
     }
     val cardShape = when {
+        isCustomPreset && !isYtEdgeCard -> RoundedCornerShape(customCardRadius.dp)
         compactCards -> CompactCardShape
         isYtEdgeCard -> RoundedCornerShape(0.dp)
         else -> FullCardShape
     }
+    val effInnerThumbShape = if (isCustomPreset) RoundedCornerShape(customThumbRadius.dp) else InnerThumbShape
     val cardFill = when {
         isYtEdgeCard -> Color.Transparent
+        isCustomPreset -> (if (isLight) NothingColors.Surface else Color(0xFF101015)).copy(alpha = customCardAlpha)
         isLight -> NothingColors.Surface
         else -> Color(0xE8101015)
     }
@@ -367,9 +388,9 @@ fun NothingWatchedVideoCard(
                         .fillMaxWidth()
                         .then(if (isYtEdgeCard) Modifier else Modifier.padding(start = 6.dp, end = 6.dp, top = 6.dp))
                         .aspectRatio(16f / 9f)
-                        .then(if (isYtEdgeCard) Modifier else Modifier.clip(InnerThumbShape))
+                        .then(if (isYtEdgeCard) Modifier else Modifier.clip(effInnerThumbShape))
                         .background(NothingColors.SurfaceElevated)
-                        .then(if (isYtEdgeCard) Modifier else Modifier.border(0.75.dp, if (isLight) Color(0x16000000) else Color(0x20FFFFFF), InnerThumbShape))
+                        .then(if (isYtEdgeCard) Modifier else Modifier.border(0.75.dp, if (isLight) Color(0x16000000) else Color(0x20FFFFFF), effInnerThumbShape))
                 ) {
                     if (thumbRequest != null) {
                         AsyncImage(
@@ -418,7 +439,7 @@ fun NothingWatchedVideoCard(
                             Icon(Icons.Rounded.Bookmark, contentDescription = null, tint = NothingColors.Red, modifier = Modifier.size(14.dp))
                         }
                     }
-                    if (duration.isNotBlank()) {
+                    if (effShowDuration && duration.isNotBlank()) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -452,7 +473,7 @@ fun NothingWatchedVideoCard(
                             )
                         }
                     }
-                    if (hasProgress) {
+                    if (effShowProgress && hasProgress) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
@@ -464,8 +485,8 @@ fun NothingWatchedVideoCard(
                                 modifier = Modifier
                                     .fillMaxHeight()
                                     .fillMaxWidth(clampedProgress)
-                                    .clip(CircleShape)
-                                    .background(NothingColors.Red)
+                                    .clip(if (isYtEdgeCard) RoundedCornerShape(0.dp) else CircleShape)
+                                    .background(cardProgressAccent)
                             )
                         }
                     }
@@ -477,40 +498,44 @@ fun NothingWatchedVideoCard(
                         .fillMaxWidth()
                         .padding(start = 13.dp, end = 6.dp, top = 11.dp, bottom = 12.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .then(if (isYtEdgeCard) Modifier else Modifier.border(0.8.dp, if (isLight) Color(0x1E000000) else Color(0x2EFFFFFF), CircleShape))
-                    ) {
-                        YouTubeAvatar(
-                            name = channel,
-                            avatarUrl = avatarUrl,
-                            size = 36.dp,
-                            fontSize = 14.sp
-                        )
+                    if (effShowAvatar) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .then(if (isYtEdgeCard) Modifier else Modifier.border(0.8.dp, if (isLight) Color(0x1E000000) else Color(0x2EFFFFFF), CircleShape))
+                        ) {
+                            YouTubeAvatar(
+                                name = channel,
+                                avatarUrl = avatarUrl,
+                                size = effAvatarDp,
+                                fontSize = (14f * effFontScale).sp
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(11.dp))
                     }
-                    Spacer(modifier = Modifier.width(11.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = displayTitle,
                             color = NothingColors.White,
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.5.sp,
-                            lineHeight = 19.5.sp,
+                            fontSize = (14.5f * effFontScale).sp,
+                            lineHeight = (19.5f * effFontScale).sp,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = subtitleLine,
-                            color = NothingColors.TextSecondary,
-                            fontSize = 12.sp,
-                            lineHeight = 16.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        if (effShowMeta) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = subtitleLine,
+                                color = NothingColors.TextSecondary,
+                                fontSize = (12f * effFontScale).sp,
+                                lineHeight = (16f * effFontScale).sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                    if (resolvedQuickUrl != null) {
+                    if (effShowMenu && resolvedQuickUrl != null) {
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier

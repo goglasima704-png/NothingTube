@@ -223,6 +223,30 @@ fun SettingsScreen(
         }
     }
 
+    val pickTakeoutFile = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val imported = withContext(Dispatchers.IO) {
+                try {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                        ?.let { WatchHistoryManager.importGoogleTakeout(it) } ?: 0
+                } catch (_: Throwable) {
+                    -1
+                }
+            }
+            statusNote = when {
+                imported > 0 -> {
+                    NothingHaptics.confirm()
+                    "Импортировано подписок из Google Takeout: $imported"
+                }
+                imported == 0 -> "В файле не найдено подписок (выбери subscriptions.csv или .json)"
+                else -> "Не удалось прочитать выбранный файл"
+            }
+        }
+    }
+
     val pickWallpaper = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
@@ -549,6 +573,10 @@ fun SettingsScreen(
                             AdaptiveDivider(isYtMode, isLight, indented = false)
                             AdaptiveNavRow(Icons.Rounded.Speed, Color(0xFF30D158), "Тест кодеков устройства", "AV1, VP9, H.264, HDR", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { showCodecTestDialog = true }
                             AdaptiveDivider(isYtMode, isLight)
+                            AdaptiveNavRow(Icons.Rounded.Download, Color(0xFF30D158), "Импорт подписок (Google Takeout)", "Загрузить subscriptions.csv или .json", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) {
+                                pickTakeoutFile.launch(arrayOf("text/*", "application/json", "*/*"))
+                            }
+                            AdaptiveDivider(isYtMode, isLight)
                             AdaptiveNavRow(Icons.Rounded.Download, Color(0xFF0A84FF), "Резервная копия JSON", "Экспорт и импорт настроек", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight, onClick = onOpenBackupDialog)
                             AdaptiveDivider(isYtMode, isLight)
                             AdaptiveNavRow(Icons.Rounded.AutoAwesome, Color(0xFFBF5AF2), "Мастер быстрой настройки", "Пройти стартовую настройку заново", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { AppSettings.setOnboardingCompleted(false) }
@@ -630,16 +658,77 @@ fun SettingsScreen(
                     }
                     if (uiPreset == "custom") {
                         item {
-                            GroupLabel("Свой интерфейс", secondaryFg, isYtMode)
+                            val cardRadius by UiStyleManager.customCardRadius.collectAsState()
+                            val thumbRadius by UiStyleManager.customThumbRadius.collectAsState()
+                            val cardAlpha by UiStyleManager.customCardAlpha.collectAsState()
+                            val fontScale by UiStyleManager.customFontScale.collectAsState()
+                            val avatarSize by UiStyleManager.customAvatarSize.collectAsState()
+                            val showAvatar by UiStyleManager.customShowAvatar.collectAsState()
+                            val showDuration by UiStyleManager.customShowDuration.collectAsState()
+                            val showMeta by UiStyleManager.customShowMeta.collectAsState()
+                            val showProgress by UiStyleManager.customShowProgress.collectAsState()
+                            val showMenu by UiStyleManager.customShowMenuBtn.collectAsState()
+                            GroupLabel("Конструктор режима «Свой»", secondaryFg, isYtMode)
+                            com.nothingtube.app.ui.components.NothingWatchedVideoCard(
+                                title = "Пример видео в твоём режиме «Свой»",
+                                channel = "Мой канал",
+                                meta = "148 тыс. просм. • 1 ч. назад",
+                                duration = "12:34",
+                                thumbnailUrl = null,
+                                avatarUrl = null,
+                                isLive = false,
+                                watchProgress = 0.55f,
+                                onClick = {}
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
                             AdaptiveGroupContainer(isYtMode, isLight) {
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(16.dp)) {
-                                    Text("Вкладка «Свой» готова", color = primaryFg, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                                    Text("Сюда добавим твои собственные настройки отдельно от YouTube и NothingTube.", color = secondaryFg, fontSize = 12.5.sp, lineHeight = 17.sp)
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(14.dp)) {
+                                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                        Text("Скругление карточек", color = secondaryFg, fontSize = 12.5.sp)
+                                        Text("${cardRadius}dp", color = primaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                                    }
+                                    Slider(value = cardRadius.toFloat(), onValueChange = { UiStyleManager.setCustomCardRadius(it.roundToInt()) }, valueRange = 0f..28f, colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = switchAccent, inactiveTrackColor = if (isLight) Color(0xFFE0E0E8) else Color(0xFF2C2C34)))
+                                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                        Text("Скругление обложки", color = secondaryFg, fontSize = 12.5.sp)
+                                        Text("${thumbRadius}dp", color = primaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                                    }
+                                    Slider(value = thumbRadius.toFloat(), onValueChange = { UiStyleManager.setCustomThumbRadius(it.roundToInt()) }, valueRange = 0f..24f, colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = switchAccent, inactiveTrackColor = if (isLight) Color(0xFFE0E0E8) else Color(0xFF2C2C34)))
+                                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                        Text("Прозрачность карточек", color = secondaryFg, fontSize = 12.5.sp)
+                                        Text("${(cardAlpha * 100f).roundToInt()}%", color = primaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                                    }
+                                    Slider(value = cardAlpha, onValueChange = { UiStyleManager.setCustomCardAlpha(it) }, valueRange = 0.25f..1.0f, colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = switchAccent, inactiveTrackColor = if (isLight) Color(0xFFE0E0E8) else Color(0xFF2C2C34)))
+                                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                        Text("Масштаб шрифтов", color = secondaryFg, fontSize = 12.5.sp)
+                                        Text("${(fontScale * 100f).roundToInt()}%", color = primaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                                    }
+                                    Slider(value = fontScale, onValueChange = { UiStyleManager.setCustomFontScale(it) }, valueRange = 0.80f..1.30f, colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = switchAccent, inactiveTrackColor = if (isLight) Color(0xFFE0E0E8) else Color(0xFF2C2C34)))
+                                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                        Text("Размер аватара канала", color = secondaryFg, fontSize = 12.5.sp)
+                                        Text("${avatarSize}dp", color = primaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                                    }
+                                    Slider(value = avatarSize.toFloat(), onValueChange = { UiStyleManager.setCustomAvatarSize(it.roundToInt()) }, valueRange = 24f..48f, colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = switchAccent, inactiveTrackColor = if (isLight) Color(0xFFE0E0E8) else Color(0xFF2C2C34)))
+                                }
+                                AdaptiveDivider(isYtMode, isLight, indented = false)
+                                AdaptiveSwitchRow("Показывать аватар канала", null, showAvatar, primaryFg, secondaryFg, switchAccent) { UiStyleManager.setCustomShowAvatar(it) }
+                                AdaptiveDivider(isYtMode, isLight, indented = false)
+                                AdaptiveSwitchRow("Показывать длительность", null, showDuration, primaryFg, secondaryFg, switchAccent) { UiStyleManager.setCustomShowDuration(it) }
+                                AdaptiveDivider(isYtMode, isLight, indented = false)
+                                AdaptiveSwitchRow("Показывать просмотры и дату", null, showMeta, primaryFg, secondaryFg, switchAccent) { UiStyleManager.setCustomShowMeta(it) }
+                                AdaptiveDivider(isYtMode, isLight, indented = false)
+                                AdaptiveSwitchRow("Показывать полосу прогресса", null, showProgress, primaryFg, secondaryFg, switchAccent) { UiStyleManager.setCustomShowProgress(it) }
+                                AdaptiveDivider(isYtMode, isLight, indented = false)
+                                AdaptiveSwitchRow("Показывать кнопку меню (⋮)", null, showMenu, primaryFg, secondaryFg, switchAccent) { UiStyleManager.setCustomShowMenuBtn(it) }
+                                AdaptiveDivider(isYtMode, isLight, indented = false)
+                                AdaptiveActionRow("Сбросить режим «Свой»", "Вернуть стандартные размеры и скругления", "Сброс", primaryFg, secondaryFg, isLight) {
+                                    UiStyleManager.resetCustomStyle()
+                                    NothingHaptics.confirm()
+                                    statusNote = "Параметры режима «Свой» сброшены"
                                 }
                             }
                         }
                     }
-                    if (uiPreset == "nothing") {
+                    if (uiPreset == "nothing" || uiPreset == "custom") {
                         item {
                             GroupLabel("Детали NothingTube", secondaryFg, isYtMode)
                             AdaptiveGroupContainer(isYtMode, isLight) {
@@ -1004,6 +1093,10 @@ fun SettingsScreen(
                                 WatchHistoryManager.clearSearchHistory()
                                 NothingHaptics.confirm()
                                 statusNote = "История поиска очищена"
+                            }
+                            AdaptiveDivider(isYtMode, isLight, indented = false)
+                            AdaptiveActionRow("Подписки (Google Takeout)", "Импорт из файла subscriptions.csv или .json", "Импорт", primaryFg, secondaryFg, isLight) {
+                                pickTakeoutFile.launch(arrayOf("text/*", "application/json", "*/*"))
                             }
                         }
                     }
@@ -1795,12 +1888,7 @@ private fun YouTubeAccountsModalDialog(
                     fontSize = 15.5.sp,
                     modifier = Modifier.fillMaxWidth().clickable(onClick = onAdd).padding(horizontal = 18.dp, vertical = 11.dp)
                 )
-                Text(
-                    text = if (activeAccountId == null) "Режим инкогнито включён" else "Включить режим инкогнито",
-                    color = if (activeAccountId == null) Color(0xFF3EA6FF) else primaryFg,
-                    fontSize = 15.5.sp,
-                    modifier = Modifier.fillMaxWidth().clickable { onSelect(null) }.padding(horizontal = 18.dp, vertical = 11.dp)
-                )
+
                 if (accounts.isNotEmpty()) {
                     Text(
                         text = if (manageMode) "Готово" else "Управление аккаунтами",
