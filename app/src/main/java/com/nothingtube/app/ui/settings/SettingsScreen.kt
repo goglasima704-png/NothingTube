@@ -1225,8 +1225,8 @@ private fun OfficialNothingSettingsMainPage(
 
                 if (q.isEmpty()) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val curPreset by UiStyleManager.uiPreset.collectAsState()
                         item {
+                            val curPreset by UiStyleManager.uiPreset.collectAsState()
                             QuickStatusPill("Режим · ${UiStyleManager.presetLabel(curPreset)}", true, switchAccent, primaryFg, secondaryFg, isLight) {
                                 val next = when (curPreset) {
                                     "youtube" -> "nothing"
