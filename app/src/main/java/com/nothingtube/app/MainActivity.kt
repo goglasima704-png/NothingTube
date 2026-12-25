@@ -1693,7 +1693,7 @@ private fun NothingTubeApp() {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (selectedTab == "shorts" && !isSearchOpen) Modifier else Modifier.statusBarsPadding())
+                .then(if ((selectedTab == "shorts" || (isYoutubePreset && selectedTab == "profile")) && !isSearchOpen) Modifier else Modifier.statusBarsPadding())
         ) {
             if (isSearchOpen) {
                 Row(
@@ -2042,7 +2042,7 @@ private fun NothingTubeApp() {
             } else {
                 if (selectedTab != "shorts") {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                if (selectedTab != "system") {
+                if (selectedTab != "system" && !(isYoutubePreset && (selectedTab == "profile" || selectedTab == "downloads"))) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -2174,7 +2174,7 @@ private fun NothingTubeApp() {
                                     imageVector = Icons.Rounded.NotificationsNone,
                                     contentDescription = "Уведомления",
                                     tint = NothingColors.White,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(if (isYoutubePreset) 23.dp else 18.dp)
                                 )
                                 if (unreadNotifCount > 0) {
                                     Box(
@@ -2188,34 +2188,36 @@ private fun NothingTubeApp() {
                                 }
                             }
                         }
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(hdrBtnFill)
-                                .border(
-                                    0.8.dp,
-                                    if (watchPartyState.isActive) androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF30D158), Color(0x6630D158))) else hdrBtnRim,
-                                    CircleShape
+                        if (!isYoutubePreset || watchPartyState.isActive || incomingInvites.isNotEmpty() || incomingFriendReqs.isNotEmpty()) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(hdrBtnFill)
+                                    .border(
+                                        0.8.dp,
+                                        if (watchPartyState.isActive) androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF30D158), Color(0x6630D158))) else hdrBtnRim,
+                                        CircleShape
+                                    )
+                                    .bounceClickable(scaleDown = 0.90f) { showWatchPartyDialog = true }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Groups,
+                                    contentDescription = "Смотреть вместе",
+                                    tint = if (watchPartyState.isActive) Color(0xFF30D158) else NothingColors.White,
+                                    modifier = Modifier.size(18.dp)
                                 )
-                                .bounceClickable(scaleDown = 0.90f) { showWatchPartyDialog = true }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Groups,
-                                contentDescription = "Смотреть вместе",
-                                tint = if (watchPartyState.isActive) Color(0xFF30D158) else NothingColors.White,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            if (incomingInvites.isNotEmpty() || incomingFriendReqs.isNotEmpty() || watchPartyState.unreadChatCount > 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(7.dp)
-                                        .size(6.5.dp)
-                                        .clip(CircleShape)
-                                        .background(NothingColors.Red)
-                                )
+                                if (incomingInvites.isNotEmpty() || incomingFriendReqs.isNotEmpty() || watchPartyState.unreadChatCount > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(7.dp)
+                                            .size(6.5.dp)
+                                            .clip(CircleShape)
+                                            .background(NothingColors.Red)
+                                    )
+                                }
                             }
                         }
                         Box(
@@ -2234,10 +2236,10 @@ private fun NothingTubeApp() {
                                 imageVector = Icons.Rounded.Search,
                                 contentDescription = "Поиск",
                                 tint = NothingColors.White,
-                                modifier = Modifier.size(if (isYoutubePreset) 22.dp else 18.dp)
+                                modifier = Modifier.size(if (isYoutubePreset) 23.dp else 18.dp)
                             )
                         }
-                        if (isYoutubePreset) {
+                        if (isYoutubePreset && selectedTab != "feed") {
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
@@ -2436,7 +2438,7 @@ private fun NothingTubeApp() {
                             ) {
                                 items(categories) { cat ->
                                     val niceLabel = when (cat) {
-                                        "РЕКОМЕНДАЦИИ" -> if (isYoutubePreset) "Все" else "Для вас"
+                                        "РЕКОМЕНДАЦИИ" -> if (isYoutubePreset) "Главная" else "Для вас"
                                         "ТЕХНО" -> "Техно"
                                         "МУЗЫКА" -> "Музыка"
                                         "ИГРЫ" -> "Игры"
@@ -2448,13 +2450,12 @@ private fun NothingTubeApp() {
                                         val isLightT = NothingColors.isLightTheme
                                         Box(
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
+                                                .clip(CircleShape)
                                                 .background(
                                                     when {
-                                                        sel && isLightT -> Color(0xFF0F0F0F)
-                                                        sel -> Color.White
-                                                        isLightT -> Color(0xFFF2F2F2)
-                                                        else -> Color(0xFF272727)
+                                                        sel && isLightT -> Color(0xFFE8E8E8)
+                                                        sel -> Color(0xFF282828)
+                                                        else -> Color.Transparent
                                                     }
                                                 )
                                                 .clickable {
@@ -2463,17 +2464,13 @@ private fun NothingTubeApp() {
                                                         selectedCategory = cat
                                                     }
                                                 }
-                                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                                                .padding(horizontal = 14.dp, vertical = 6.dp)
                                         ) {
                                             Text(
                                                 text = niceLabel,
-                                                color = when {
-                                                    sel && isLightT -> Color.White
-                                                    sel -> Color(0xFF0F0F0F)
-                                                    else -> NothingColors.White
-                                                },
-                                                fontWeight = FontWeight.Medium,
-                                                fontSize = 13.sp
+                                                color = if (sel) NothingColors.White else NothingColors.White.copy(alpha = 0.85f),
+                                                fontWeight = if (sel) FontWeight.Bold else FontWeight.SemiBold,
+                                                fontSize = 14.5.sp
                                             )
                                         }
                                     } else {
@@ -2711,11 +2708,44 @@ private fun NothingTubeApp() {
                                 }
                             }
 
+                            if (isYoutubePreset) {
+                                item {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = "Скачанные",
+                                            color = NothingColors.White,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 22.sp
+                                        )
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier.size(38.dp).clip(CircleShape).clickable {
+                                                    isSearchOpen = true
+                                                    showSearchSuggestions = true
+                                                }
+                                            ) {
+                                                Icon(Icons.Rounded.Search, contentDescription = "Поиск", tint = NothingColors.White, modifier = Modifier.size(22.dp))
+                                            }
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier.size(38.dp).clip(CircleShape).clickable { selectedTab = "system" }
+                                            ) {
+                                                Icon(Icons.Rounded.Settings, contentDescription = "Настройки", tint = NothingColors.White, modifier = Modifier.size(21.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             item {
                                 Surface(
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = if (NothingColors.isLightTheme) NothingColors.Surface else Color(0xEB121218),
-                                    border = BorderStroke(0.85.dp, if (waitingForWifiDl) Color(0xFFFFB300) else NothingColors.Border),
+                                    shape = RoundedCornerShape(if (isYoutubePreset) 12.dp else 18.dp),
+                                    color = if (isYoutubePreset) (if (NothingColors.isLightTheme) Color(0xFFF2F2F2) else Color(0xFF1A1A1A)) else if (NothingColors.isLightTheme) NothingColors.Surface else Color(0xEB121218),
+                                    border = if (isYoutubePreset && !waitingForWifiDl) null else BorderStroke(0.85.dp, if (waitingForWifiDl) Color(0xFFFFB300) else NothingColors.Border),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
@@ -2954,16 +2984,25 @@ private fun NothingTubeApp() {
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
                                     ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                                            Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(NothingColors.Red))
+                                        if (isYoutubePreset) {
                                             Text(
-                                                text = "ОФЛАЙН-ХРАНИЛИЩЕ (${savedFiles.size})",
-                                                color = NothingColors.TextSecondary,
-                                                fontFamily = FontFamily.Monospace,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 11.sp,
-                                                letterSpacing = 1.4.sp
+                                                text = if (savedFiles.isEmpty()) "Ваши загрузки" else "Скачанные видео (${savedFiles.size})",
+                                                color = NothingColors.White,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 16.sp
                                             )
+                                        } else {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                                Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(NothingColors.Red))
+                                                Text(
+                                                    text = "ОФЛАЙН-ХРАНИЛИЩЕ (${savedFiles.size})",
+                                                    color = NothingColors.TextSecondary,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 11.sp,
+                                                    letterSpacing = 1.4.sp
+                                                )
+                                            }
                                         }
                                     }
                                     if (savedFiles.isNotEmpty()) {
@@ -2978,11 +3017,43 @@ private fun NothingTubeApp() {
 
                             if (filteredSaved.isEmpty()) {
                                 item {
-                                    ModulePlaceholder(
-                                        code = "ФАЙЛЫ",
-                                        title = if (savedFiles.isEmpty()) "ПОКА ПУСТО" else "НЕТ ФАЙЛОВ В ФИЛЬТРЕ",
-                                        desc = if (savedFiles.isEmpty()) "Открой любое видео и нажми СКАЧАТЬ — ролик сохранится в MP4 (с русской озвучкой и без спонсоров) для просмотра офлайн." else "Переключи фильтр на «ВСЕ», чтобы увидеть остальные загрузки."
-                                    )
+                                    if (isYoutubePreset) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 48.dp)
+                                        ) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .size(64.dp)
+                                                    .clip(CircleShape)
+                                                    .background(if (NothingColors.isLightTheme) Color(0xFFF0F0F0) else Color(0xFF212121))
+                                            ) {
+                                                Icon(Icons.Rounded.Download, contentDescription = null, tint = NothingColors.TextSecondary, modifier = Modifier.size(30.dp))
+                                            }
+                                            Spacer(modifier = Modifier.height(16.dp))
+                                            Text(
+                                                text = if (savedFiles.isEmpty()) "Здесь появятся скачанные видео" else "В этом фильтре пока пусто",
+                                                color = NothingColors.White,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 16.sp
+                                            )
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Text(
+                                                text = "Нажмите «Скачать» под любым видео, чтобы смотреть его офлайн без интернета.",
+                                                color = NothingColors.TextSecondary,
+                                                fontSize = 13.sp,
+                                                lineHeight = 18.sp,
+                                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                            )
+                                        }
+                                    } else {
+                                        ModulePlaceholder(
+                                            code = "ФАЙЛЫ",
+                                            title = if (savedFiles.isEmpty()) "ПОКА ПУСТО" else "НЕТ ФАЙЛОВ В ФИЛЬТРЕ",
+                                            desc = if (savedFiles.isEmpty()) "Открой любое видео и нажми СКАЧАТЬ — ролик сохранится в MP4 (с русской озвучкой и без спонсоров) для просмотра офлайн." else "Переключи фильтр на «ВСЕ», чтобы увидеть остальные загрузки."
+                                        )
+                                    }
                                 }
                             } else {
                                 items(filteredSaved, key = { it.path }) { file ->
@@ -3181,37 +3252,84 @@ private fun NothingTubeApp() {
                     }
 
                     "profile" -> {
-                        ProfileScreen(
-                            isLoggedIn = isLoggedIn,
-                            watchHistory = watchHistory,
-                            subscriptions = subscriptions,
-                            progressMap = progressMap,
-                            likedCount = likedVideosCount,
-                            savedFilesCount = savedFiles.size,
-                            onOpenLogin = { showLoginScreen = true },
-                            onLogout = {
-                                YouTubeAuthManager.logout()
-                                isLoggedIn = false
-                                feedRefreshNonce++
-                                logLines = NetworkClient.getLogs()
-                            },
-                            onClearHistory = { WatchHistoryManager.clearHistory() },
-                            onOpenDownloads = { selectedTab = "downloads" },
-                            onOpenChannel = { chUrl, chName, chAvatar ->
-                                activeChannelUrl = chUrl
-                                activeChannelName = chName
-                                activeChannelAvatar = chAvatar
-                                activeChannelSourceVideo = null
-                            },
-                            onSelectVideo = { video, startSec ->
-                                if (video.isShort) {
-                                    activeShortsItems = listOf(video)
-                                    activeShortsIndex = 0
-                                } else {
-                                    openVideoFull(video, startSec, true)
+                        val renderLegacyProfile: @Composable () -> Unit = {
+                            ProfileScreen(
+                                isLoggedIn = isLoggedIn,
+                                watchHistory = watchHistory,
+                                subscriptions = subscriptions,
+                                progressMap = progressMap,
+                                likedCount = likedVideosCount,
+                                savedFilesCount = savedFiles.size,
+                                onOpenLogin = { showLoginScreen = true },
+                                onLogout = {
+                                    YouTubeAuthManager.logout()
+                                    isLoggedIn = false
+                                    feedRefreshNonce++
+                                    logLines = NetworkClient.getLogs()
+                                },
+                                onClearHistory = { WatchHistoryManager.clearHistory() },
+                                onOpenDownloads = { selectedTab = "downloads" },
+                                onOpenChannel = { chUrl, chName, chAvatar ->
+                                    activeChannelUrl = chUrl
+                                    activeChannelName = chName
+                                    activeChannelAvatar = chAvatar
+                                    activeChannelSourceVideo = null
+                                },
+                                onSelectVideo = { video, startSec ->
+                                    if (video.isShort) {
+                                        activeShortsItems = listOf(video)
+                                        activeShortsIndex = 0
+                                    } else {
+                                        openVideoFull(video, startSec, true)
+                                    }
                                 }
+                            )
+                        }
+                        if (isYoutubePreset) {
+                            val histList = remember(watchHistory) { watchHistory.map { it.video } }
+                            val dlThumb = remember(savedFiles) {
+                                savedFiles.firstOrNull()?.let { VideoDownloadManager.getOfflineMeta(it.path)?.thumbnailUrl }
                             }
-                        )
+                            com.nothingtube.app.ui.profile.YouTubeProfileScreen(
+                                isLoggedIn = isLoggedIn,
+                                historyVideos = histList,
+                                progressMap = progressMap,
+                                likedCount = likedVideosCount,
+                                savedFilesCount = savedFiles.size,
+                                subscriptionsCount = subscriptions.size,
+                                latestDownloadThumb = dlThumb,
+                                unreadNotifCount = unreadNotifCount,
+                                onOpenNotifications = {
+                                    showNotificationsScreen = true
+                                    if (notificationsList.isEmpty()) notifRefreshNonce++
+                                },
+                                onOpenSearch = {
+                                    isSearchOpen = true
+                                    showSearchSuggestions = true
+                                },
+                                onOpenSettings = { selectedTab = "system" },
+                                onOpenLogin = { showLoginScreen = true },
+                                onLogout = {
+                                    YouTubeAuthManager.logout()
+                                    isLoggedIn = false
+                                    feedRefreshNonce++
+                                    logLines = NetworkClient.getLogs()
+                                },
+                                onClearHistory = { WatchHistoryManager.clearHistory() },
+                                onOpenDownloads = { selectedTab = "downloads" },
+                                onSelectVideo = { video, startSec ->
+                                    if (video.isShort) {
+                                        activeShortsItems = listOf(video)
+                                        activeShortsIndex = 0
+                                    } else {
+                                        openVideoFull(video, startSec, true)
+                                    }
+                                },
+                                legacyLibraryContent = renderLegacyProfile
+                            )
+                        } else {
+                            renderLegacyProfile()
+                        }
                     }
 
                     else -> {

@@ -511,6 +511,8 @@ fun ShortsPlayerScreen(
     val subscriptions by WatchHistoryManager.subscriptions.collectAsState()
     val aiEnhanceMode by AppSettings.aiEnhanceMode.collectAsState()
     val aiEnhanceStrength by AppSettings.aiEnhanceStrength.collectAsState()
+    val isYtShorts = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
+    val watchLaterKeys by com.nothingtube.app.data.UserLibraryManager.watchLaterKeys.collectAsState()
 
     val statesMap = remember { mutableStateMapOf<String, ShortPlaybackState>() }
     val ruMetaMap = remember { mutableStateMapOf<String, VideoRuMeta>() }
@@ -792,8 +794,8 @@ fun ShortsPlayerScreen(
                     }
                 }
 
-                val scrubberBottomPad = if (hasBottomNavBar) 86.dp else 6.dp
-                val overlayBottomPad = if (hasBottomNavBar) 108.dp else 24.dp
+                val scrubberBottomPad = if (hasBottomNavBar) (if (isYtShorts) 52.dp else 86.dp) else 6.dp
+                val overlayBottomPad = if (hasBottomNavBar) (if (isYtShorts) 72.dp else 108.dp) else 24.dp
 
                 Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
                     AndroidView(
@@ -821,7 +823,7 @@ fun ShortsPlayerScreen(
                         },
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(bottom = if (hasBottomNavBar) 74.dp else 0.dp)
+                            .padding(bottom = if (hasBottomNavBar) (if (isYtShorts) 52.dp else 74.dp) else 0.dp)
                     )
 
                     androidx.compose.animation.AnimatedVisibility(
@@ -982,7 +984,7 @@ fun ShortsPlayerScreen(
                             else -> "Лайк"
                         }
                         ShortCleanAction(
-                            icon = Icons.Rounded.ThumbUp,
+                            icon = if (isYtShorts) (if (reaction == 1) Icons.Rounded.Favorite else androidx.compose.material.icons.Icons.Rounded.FavoriteBorder) else Icons.Rounded.ThumbUp,
                             label = displayLikes,
                             active = reaction == 1,
                             onClick = {
@@ -995,22 +997,38 @@ fun ShortsPlayerScreen(
                                 scope.launch { YouTubeInteractionsApi.sendVideoReaction(videoId, next) }
                             }
                         )
-                        ShortCleanAction(
-                            icon = Icons.Rounded.ThumbDown,
-                            label = "Дизлайк",
-                            active = reaction == -1,
-                            onClick = {
-                                val next = if (reaction == -1) 0 else -1
-                                WatchHistoryManager.setVideoReaction(videoId, next)
-                                scope.launch { YouTubeInteractionsApi.sendVideoReaction(videoId, next) }
-                            }
-                        )
+                        if (!isYtShorts) {
+                            ShortCleanAction(
+                                icon = Icons.Rounded.ThumbDown,
+                                label = "Дизлайк",
+                                active = reaction == -1,
+                                onClick = {
+                                    val next = if (reaction == -1) 0 else -1
+                                    WatchHistoryManager.setVideoReaction(videoId, next)
+                                    scope.launch { YouTubeInteractionsApi.sendVideoReaction(videoId, next) }
+                                }
+                            )
+                        }
                         ShortCleanAction(
                             icon = Icons.Rounded.ChatBubbleOutline,
                             label = "Комм.",
                             active = false,
                             onClick = { openCommentsFor(item.url) }
                         )
+                        if (isYtShorts) {
+                            val isSavedShort = WatchHistoryManager.canonicalKey(item.url) in watchLaterKeys
+                            ShortCleanAction(
+                                icon = if (isSavedShort) androidx.compose.material.icons.Icons.Rounded.Bookmark else androidx.compose.material.icons.Icons.Rounded.BookmarkBorder,
+                                label = if (isSavedShort) "Сохранено" else "Сохр.",
+                                active = isSavedShort,
+                                onClick = {
+                                    val added = com.nothingtube.app.data.UserLibraryManager.toggleWatchLater(
+                                        item.copy(title = resolvedTitle, channel = resolvedAuthor, channelUrl = resolvedChUrl, isShort = true)
+                                    )
+                                    statusToast = if (added) "Сохранено в «Смотреть позже»" else "Убрано из «Смотреть позже»"
+                                }
+                            )
+                        }
                         ShortCleanAction(
                             icon = Icons.Rounded.Share,
                             label = "Подел.",
@@ -1184,39 +1202,41 @@ fun ShortsPlayerScreen(
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (showBackButton) {
+                if (showBackButton && !(isYtShorts && hasBottomNavBar)) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .size(36.dp)
                             .clip(CircleShape)
-                            .background(Color(0x55000000))
+                            .background(if (isYtShorts) Color.Transparent else Color(0x55000000))
                             .clickable(onClick = onBack)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.ArrowBack,
                             contentDescription = "Назад",
                             tint = Color.White,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                 }
-                Text(
-                    text = "Shorts",
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 19.sp,
-                    style = TextStyle(shadow = Shadow(Color(0x99000000), blurRadius = 6f))
-                )
+                if (!isYtShorts) {
+                    Text(
+                        text = "Shorts",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 19.sp,
+                        style = TextStyle(shadow = Shadow(Color(0x99000000), blurRadius = 6f))
+                    )
+                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
-                        .background(Color(0x55000000))
+                        .background(if (isYtShorts) Color.Transparent else Color(0x55000000))
                         .clickable {
                             isMuted = !isMuted
                             pool.setMuted(isMuted)
@@ -1225,24 +1245,24 @@ fun ShortsPlayerScreen(
                     Icon(
                         imageVector = if (isMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
                         contentDescription = "Звук",
-                        tint = if (isMuted) NothingColors.Red else Color.White,
-                        modifier = Modifier.size(18.dp)
+                        tint = if (isMuted) Color(0xFFFF0033) else Color.White,
+                        modifier = Modifier.size(if (isYtShorts) 22.dp else 18.dp)
                     )
                 }
                 if (showRefreshButton) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(34.dp)
+                            .size(36.dp)
                             .clip(CircleShape)
-                            .background(Color(0x55000000))
+                            .background(if (isYtShorts) Color.Transparent else Color(0x55000000))
                             .clickable(onClick = onRefresh)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
                             contentDescription = "Обновить",
                             tint = Color.White,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(if (isYtShorts) 22.dp else 18.dp)
                         )
                     }
                 }
@@ -1437,11 +1457,12 @@ private fun ShortScrubberBar(
                 .clip(CircleShape)
                 .background(Color(0x4DFFFFFF))
         ) {
+            val isYtBar = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
             Box(
                 modifier = Modifier
                     .fillMaxHeight()
                     .fillMaxWidth(fraction.coerceIn(0f, 1f))
-                    .background(NothingColors.Red)
+                    .background(if (isYtBar) Color(0xFFFF0033) else NothingColors.Red)
             )
         }
     }

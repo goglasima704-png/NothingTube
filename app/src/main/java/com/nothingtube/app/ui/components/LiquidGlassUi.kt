@@ -124,9 +124,13 @@ fun CustomMainNavBar(
     when (style) {
         "youtube" -> {
             val bg = if (isLight) Color(0xFFFFFFFF) else Color(0xFF0F0F0F)
-            val divCol = if (isLight) Color(0xFFE4E4EC) else Color(0x1EFFFFFF)
+            val divCol = if (isLight) Color(0xFFE5E5E5) else Color(0x1EFFFFFF)
             val activeFg = if (isLight) Color(0xFF0F0F0F) else Color.White
-            val inactiveFg = if (isLight) Color(0xFF606060) else Color(0xFFAAAAAA)
+            val inactiveFg = if (isLight) Color(0xFF404040) else Color(0xFFD8D8D8)
+            val nick by com.nothingtube.app.data.WatchPartyManager.nickname.collectAsState()
+            val avatarLetter = remember(nick) {
+                nick.trim().firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "N"
+            }
             Column(modifier = modifier.fillMaxWidth().background(bg)) {
                 if (!isTopBar) {
                     Box(modifier = Modifier.fillMaxWidth().height(0.6.dp).background(divCol))
@@ -137,51 +141,131 @@ fun CustomMainNavBar(
                     modifier = Modifier
                         .fillMaxWidth()
                         .then(if (!isTopBar) Modifier.navigationBarsPadding() else Modifier)
-                        .padding(vertical = 6.dp, horizontal = 4.dp)
+                        .height(50.dp)
+                        .padding(horizontal = 4.dp)
                 ) {
                     items.forEach { (id, rawLabel, icon) ->
                         val selected = id == activeTab
-                        val ytLabel = when (id) {
-                            "feed" -> "Главная"
-                            "profile" -> "Вы"
-                            else -> rawLabel
-                        }
                         val fg by animateColorAsState(
                             targetValue = if (selected) activeFg else inactiveFg,
-                            animationSpec = tween(160),
+                            animationSpec = tween(150),
                             label = "ytNavFg"
                         )
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
+                        Box(
+                            contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .weight(1f)
+                                .fillMaxHeight()
                                 .clickable {
                                     if (id != activeTab) NothingHaptics.tick()
                                     onSelectTab(id)
                                 }
-                                .padding(vertical = 2.dp)
                         ) {
-                            Box {
-                                Icon(icon, contentDescription = ytLabel, tint = fg, modifier = Modifier.size(23.dp))
-                                if (id == "chats" && chatsBadgeCount > 0) {
+                            when (id) {
+                                "feed" -> {
+                                    Canvas(modifier = Modifier.size(23.dp)) {
+                                        val w = size.width
+                                        val h = size.height
+                                        val house = androidx.compose.ui.graphics.Path().apply {
+                                            moveTo(w * 0.50f, h * 0.12f)
+                                            lineTo(w * 0.88f, h * 0.44f)
+                                            lineTo(w * 0.88f, h * 0.88f)
+                                            lineTo(w * 0.62f, h * 0.88f)
+                                            lineTo(w * 0.62f, h * 0.60f)
+                                            lineTo(w * 0.38f, h * 0.60f)
+                                            lineTo(w * 0.38f, h * 0.88f)
+                                            lineTo(w * 0.12f, h * 0.88f)
+                                            lineTo(w * 0.12f, h * 0.44f)
+                                            close()
+                                        }
+                                        if (selected) {
+                                            drawPath(house, color = fg)
+                                        } else {
+                                            drawPath(
+                                                house,
+                                                color = fg,
+                                                style = androidx.compose.ui.graphics.drawscope.Stroke(
+                                                    width = 1.9.dp.toPx(),
+                                                    cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                                                    join = androidx.compose.ui.graphics.StrokeJoin.Round
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                                "shorts" -> {
+                                    Canvas(modifier = Modifier.size(23.dp)) {
+                                        val w = size.width
+                                        val h = size.height
+                                        val bolt = androidx.compose.ui.graphics.Path().apply {
+                                            moveTo(w * 0.68f, h * 0.12f)
+                                            lineTo(w * 0.24f, h * 0.36f)
+                                            lineTo(w * 0.24f, h * 0.54f)
+                                            lineTo(w * 0.36f, h * 0.59f)
+                                            lineTo(w * 0.24f, h * 0.66f)
+                                            lineTo(w * 0.24f, h * 0.86f)
+                                            lineTo(w * 0.76f, h * 0.62f)
+                                            lineTo(w * 0.76f, h * 0.44f)
+                                            lineTo(w * 0.64f, h * 0.39f)
+                                            lineTo(w * 0.76f, h * 0.32f)
+                                            close()
+                                        }
+                                        val play = androidx.compose.ui.graphics.Path().apply {
+                                            moveTo(w * 0.44f, h * 0.39f)
+                                            lineTo(w * 0.44f, h * 0.61f)
+                                            lineTo(w * 0.61f, h * 0.50f)
+                                            close()
+                                        }
+                                        if (selected) {
+                                            drawPath(bolt, color = fg)
+                                            drawPath(play, color = bg)
+                                        } else {
+                                            drawPath(
+                                                bolt,
+                                                color = fg,
+                                                style = androidx.compose.ui.graphics.drawscope.Stroke(
+                                                    width = 1.8.dp.toPx(),
+                                                    cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                                                    join = androidx.compose.ui.graphics.StrokeJoin.Round
+                                                )
+                                            )
+                                            drawPath(play, color = fg)
+                                        }
+                                    }
+                                }
+                                "profile" -> {
                                     Box(
+                                        contentAlignment = Alignment.Center,
                                         modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .size(7.dp)
+                                            .size(26.dp)
                                             .clip(CircleShape)
-                                            .background(Color(0xFFFF0033))
-                                    )
+                                            .then(if (selected) Modifier.border(1.6.dp, activeFg, CircleShape).padding(2.dp) else Modifier)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF1A5A4A))
+                                    ) {
+                                        Text(
+                                            text = avatarLetter,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 11.5.sp
+                                        )
+                                    }
+                                }
+                                else -> {
+                                    Box {
+                                        Icon(icon, contentDescription = rawLabel, tint = fg, modifier = Modifier.size(23.dp))
+                                        if (id == "chats" && chatsBadgeCount > 0) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .size(7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xFFFF0033))
+                                            )
+                                        }
+                                    }
                                 }
                             }
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = ytLabel,
-                                color = fg,
-                                fontSize = 9.5.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
                         }
                     }
                 }

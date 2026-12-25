@@ -1255,9 +1255,9 @@ private fun OfficialNothingSettingsMainPage(
                 InsetGroupCard(isLight) {
                     PremiumNavRow(Icons.Rounded.Palette, Color(0xFF5E5CE6), "Оформление и стиль", "Свой", primaryFg, secondaryFg, swatchColor = liveAccent, isLight = isLight) { onOpenPage("appearance") }
                     InsetDivider(isLight)
-                    PremiumNavRow(Icons.Rounded.Public, Color(0xFF30D158), "Обход блокировок (DPI)", dpiLabel, primaryFg, secondaryFg, valueTint = if (dpiOn) Color(0xFF30D158) else secondaryFg, isLight = isLight, onClick = onOpenDpi)
+                    PremiumNavRow(Icons.Rounded.Public, Color(0xFF30D158), "Обход DPI", dpiLabel, primaryFg, secondaryFg, valueTint = if (dpiOn) Color(0xFF30D158) else secondaryFg, isLight = isLight, onClick = onOpenDpi)
                     InsetDivider(isLight)
-                    PremiumNavRow(Icons.Rounded.Block, Color(0xFFFF453A), "Реклама, фильтры и лента", if (adBlockOn) "Вкл" else "Выкл", primaryFg, secondaryFg, isLight = isLight) { onOpenPage("ads_feed") }
+                    PremiumNavRow(Icons.Rounded.Block, Color(0xFFFF453A), "Реклама и лента", if (adBlockOn) "Вкл" else "Выкл", primaryFg, secondaryFg, isLight = isLight) { onOpenPage("ads_feed") }
                 }
             }
             item {
@@ -1271,9 +1271,9 @@ private fun OfficialNothingSettingsMainPage(
                         screenOff -> "Экран выкл"
                         else -> "Обычный"
                     }
-                    PremiumNavRow(Icons.Rounded.Headphones, Color(0xFF0A84FF), "Воспроизведение и фон", playVal, primaryFg, secondaryFg, isLight = isLight) { onOpenPage("playback") }
+                    PremiumNavRow(Icons.Rounded.Headphones, Color(0xFF0A84FF), "Фон и плеер", playVal, primaryFg, secondaryFg, isLight = isLight) { onOpenPage("playback") }
                     InsetDivider(isLight)
-                    PremiumNavRow(Icons.Rounded.ClosedCaption, Color(0xFF5AC8FA), "Озвучка и субтитры", if (autoYtRu) "RU дубляж" else "Оригинал", primaryFg, secondaryFg, isLight = isLight) { onOpenPage("audio_subs") }
+                    PremiumNavRow(Icons.Rounded.ClosedCaption, Color(0xFF5AC8FA), "Озвучка и титры", if (autoYtRu) "RU дубляж" else "Оригинал", primaryFg, secondaryFg, isLight = isLight) { onOpenPage("audio_subs") }
                 }
             }
             item {
@@ -1310,7 +1310,7 @@ private fun OfficialNothingSettingsMainPage(
                     PremiumNavRow(
                         Icons.Rounded.Refresh,
                         Color(0xFF34C759),
-                        "Обновление приложения",
+                        "Обновления",
                         when {
                             updaterState.isChecking -> "Поиск..."
                             hasUpd -> updaterState.availableRelease!!.tagName
