@@ -691,16 +691,6 @@ private fun NothingTubeApp() {
             delay(60_000L)
         }
     }
-    LaunchedEffect(selectedTab, shortsLimitMin) {
-        if (selectedTab == "shorts" && shortsLimitMin > 0) {
-            delay(shortsLimitMin * 60_000L)
-            if (selectedTab == "shorts") {
-                wellnessAlertTitle = "Лимит Shorts исчерпан"
-                wellnessAlertBody = "Вы достигли дневного ограничения Shorts ($shortsLimitMin мин)."
-                selectedTab = "feed"
-            }
-        }
-    }
     val antiSpoilerEnabled by com.nothingtube.app.data.ContentFilterManager.enabled.collectAsState()
     val antiSpoilerWords by com.nothingtube.app.data.ContentFilterManager.blockedWords.collectAsState()
     val antiSpoilerChannels by com.nothingtube.app.data.ContentFilterManager.blockedChannels.collectAsState()
@@ -754,6 +744,16 @@ private fun NothingTubeApp() {
         if (selectedTab != "system") lastNonSystemTab = selectedTab
         AppSessionCache.saveNavState(context, selectedTab, selectedCategory)
         com.nothingtube.app.data.CrashBugTracker.breadcrumb("Вкладка: $selectedTab / $selectedCategory")
+    }
+    LaunchedEffect(selectedTab, shortsLimitMin) {
+        if (selectedTab == "shorts" && shortsLimitMin > 0) {
+            delay(shortsLimitMin * 60_000L)
+            if (selectedTab == "shorts") {
+                wellnessAlertTitle = "Лимит Shorts исчерпан"
+                wellnessAlertBody = "Вы достигли дневного ограничения Shorts ($shortsLimitMin мин)."
+                selectedTab = "feed"
+            }
+        }
     }
     val restoredSession = remember { AppSessionCache.consumeRestoredActiveVideo() }
     var activeVideo by remember { mutableStateOf<VideoCardItem?>(restoredSession?.video) }
