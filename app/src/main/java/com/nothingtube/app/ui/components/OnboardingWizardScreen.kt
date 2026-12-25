@@ -329,9 +329,9 @@ fun OnboardingWizardScreen(
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
                                 Text("Тема и разметка", color = NothingColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                SmoothSegmentedControl(listOf("system" to "Авто", "dark" to "Тёмная", "light" to "Светлая"), themeMode) { AppSettings.setThemeMode(it) }
-                                SmoothSegmentedControl(listOf("cards" to "Плитки", "youtube" to "Во всю ширину"), customFeed) { UiStyleManager.setCustomFeedStyle(it) }
-                                SmoothSegmentedControl(listOf("liquid" to "Стекло", "dock" to "Док", "compact" to "Компакт", "youtube" to "YouTube"), customNav) { UiStyleManager.setCustomNavStyle(it) }
+                                SmoothSegmentedControl(options = listOf("system" to "Авто", "dark" to "Тёмная", "light" to "Светлая"), selectedId = themeMode, onSelect = { AppSettings.setThemeMode(it) })
+                                SmoothSegmentedControl(options = listOf("cards" to "Плитки", "youtube" to "Во всю ширину"), selectedId = customFeed, onSelect = { UiStyleManager.setCustomFeedStyle(it) })
+                                SmoothSegmentedControl(options = listOf("liquid" to "Стекло", "dock" to "Док", "compact" to "Компакт", "youtube" to "YouTube"), selectedId = customNav, onSelect = { UiStyleManager.setCustomNavStyle(it) })
 
                                 OnbSliderRow("Скругление карточек", "${cardRadius}dp", cardRadius.toFloat(), 0f..28f, readableAccent) { UiStyleManager.setCustomCardRadius(it.roundToInt()) }
                                 OnbSliderRow("Скругление обложки", "${thumbRadius}dp", thumbRadius.toFloat(), 0f..24f, readableAccent) { UiStyleManager.setCustomThumbRadius(it.roundToInt()) }
