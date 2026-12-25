@@ -49,28 +49,29 @@ fun FullColorPalettePicker(
     liveColor: Color,
     onPickCustomArgb: (Long) -> Unit,
     onSelectPreset: (String) -> Unit,
+    showPresets: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val initHsv = remember {
         FloatArray(3).apply { android.graphics.Color.colorToHSV(currentArgb.toInt(), this) }
     }
     var hue by remember { mutableFloatStateOf(initHsv[0].coerceIn(0f, 360f)) }
-    var sat by remember { mutableFloatStateOf(initHsv[1].coerceIn(0.05f, 1f)) }
-    var value by remember { mutableFloatStateOf(initHsv[2].coerceIn(0.25f, 1f)) }
+    var sat by remember { mutableFloatStateOf(initHsv[1].coerceIn(0f, 1f)) }
+    var value by remember { mutableFloatStateOf(initHsv[2].coerceIn(0f, 1f)) }
 
     LaunchedEffect(selectedAccentId) {
         if (selectedAccentId != "custom" && selectedAccentId != "ambilight") {
             val arr = FloatArray(3)
             android.graphics.Color.colorToHSV(currentArgb.toInt(), arr)
             hue = arr[0].coerceIn(0f, 360f)
-            sat = arr[1].coerceIn(0.05f, 1f)
-            value = arr[2].coerceIn(0.25f, 1f)
+            sat = arr[1].coerceIn(0f, 1f)
+            value = arr[2].coerceIn(0f, 1f)
         }
     }
 
     val latestOnPick by rememberUpdatedState(onPickCustomArgb)
     val emitColor: (Float, Float, Float) -> Unit = { h, s, v ->
-        val raw = android.graphics.Color.HSVToColor(floatArrayOf(h.coerceIn(0f, 360f), s.coerceIn(0f, 1f), v.coerceIn(0.2f, 1f)))
+        val raw = android.graphics.Color.HSVToColor(floatArrayOf(h.coerceIn(0f, 360f), s.coerceIn(0f, 1f), v.coerceIn(0f, 1f)))
         val opaque = (raw.toLong() and 0x00FFFFFFL) or 0xFF000000L
         latestOnPick(opaque)
     }
@@ -115,7 +116,7 @@ fun FullColorPalettePicker(
             horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (showPresets) Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
                 presets.forEach { (id, _, col) ->
                     val sel = selectedAccentId == id
                     Box(
@@ -151,6 +152,25 @@ fun FullColorPalettePicker(
                         }
                     }
                 }
+                val isBlackPicked = selectedAccentId == "custom" && (currentArgb and 0x00FFFFFFL) == 0L
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .border(if (isBlackPicked) 2.dp else 1.dp, if (isBlackPicked) NothingColors.White else NothingColors.Border, CircleShape)
+                        .clickable {
+                            NothingHaptics.tick()
+                            sat = 0f
+                            value = 0f
+                            latestOnPick(0xFF000000L)
+                        }
+                        .padding(3.dp)
+                ) {
+                    Box(modifier = Modifier.size(22.dp).clip(CircleShape).background(Color.Black))
+                }
+            } else {
+                Spacer(modifier = Modifier.width(1.dp))
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -190,8 +210,8 @@ fun FullColorPalettePicker(
                         fun applyPos(pos: Offset) {
                             val w = size.width.toFloat().coerceAtLeast(1f)
                             val h = size.height.toFloat().coerceAtLeast(1f)
-                            val nextS = (pos.x / w).coerceIn(0.02f, 1f)
-                            val nextV = (1f - pos.y / h).coerceIn(0.22f, 1f)
+                            val nextS = (pos.x / w).coerceIn(0f, 1f)
+                            val nextV = (1f - pos.y / h).coerceIn(0f, 1f)
                             sat = nextS
                             value = nextV
                             latestEmit(latestHue, nextS, nextV)

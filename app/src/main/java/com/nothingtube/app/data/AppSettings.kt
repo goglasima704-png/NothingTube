@@ -92,6 +92,8 @@ object AppSettings {
     private const val KEY_LITE_MODE = "perf_lite_mode"
     private const val KEY_MINI_STYLE = "ui_mini_player_style"
     private const val KEY_CUSTOM_ACCENT_ARGB = "ui_custom_accent_argb"
+    private const val KEY_CUSTOM_TEXT_ENABLED = "ui_custom_text_enabled"
+    private const val KEY_CUSTOM_TEXT_ARGB = "ui_custom_text_argb"
     private const val KEY_ONBOARDING_DONE = "ui_onboarding_done_v200"
     private const val KEY_AUTO_YT_RU_DUB = "player_auto_yt_ru_dub"
     private const val KEY_ALLOW_YANDEX_VOT = "player_allow_yandex_vot"
@@ -353,6 +355,12 @@ object AppSettings {
     private val _customAccentArgb = MutableStateFlow(0xFFD71921L)
     val customAccentArgb: StateFlow<Long> = _customAccentArgb.asStateFlow()
 
+    private val _customTextColorEnabled = MutableStateFlow(false)
+    val customTextColorEnabled: StateFlow<Boolean> = _customTextColorEnabled.asStateFlow()
+
+    private val _customTextArgb = MutableStateFlow(0xFFFFFFFFL)
+    val customTextArgb: StateFlow<Long> = _customTextArgb.asStateFlow()
+
     private val _hasCompletedOnboarding = MutableStateFlow(true)
     val hasCompletedOnboarding: StateFlow<Boolean> = _hasCompletedOnboarding.asStateFlow()
 
@@ -516,6 +524,8 @@ object AppSettings {
             val savedAccent = sp.getString(KEY_ACCENT_COLOR, "red") ?: "red"
             _accentColor.value = if (savedAccent in listOf("red", "emerald", "ice", "violet", "amber", "ambilight", "custom")) savedAccent else "red"
             _customAccentArgb.value = (sp.getLong(KEY_CUSTOM_ACCENT_ARGB, 0xFFD71921L) and 0x00FFFFFFL) or 0xFF000000L
+            _customTextColorEnabled.value = sp.getBoolean(KEY_CUSTOM_TEXT_ENABLED, false)
+            _customTextArgb.value = (sp.getLong(KEY_CUSTOM_TEXT_ARGB, 0xFFFFFFFFL) and 0x00FFFFFFL) or 0xFF000000L
             _ambilightEnabled.value = sp.getBoolean(KEY_AMBILIGHT_ENABLED, true)
             _ambilightIntensity.value = sp.getFloat(KEY_AMBILIGHT_INTENSITY, 0.58f).coerceIn(0.15f, 1.0f)
             _ambilightLiveMode.value = sp.getBoolean(KEY_AMBILIGHT_LIVE, true)
@@ -693,6 +703,21 @@ object AppSettings {
         prefs?.edit()
             ?.putLong(KEY_CUSTOM_ACCENT_ARGB, opaque)
             ?.putString(KEY_ACCENT_COLOR, "custom")
+            ?.apply()
+    }
+
+    fun setCustomTextColorEnabled(enabled: Boolean) {
+        _customTextColorEnabled.value = enabled
+        prefs?.edit()?.putBoolean(KEY_CUSTOM_TEXT_ENABLED, enabled)?.apply()
+    }
+
+    fun setCustomTextArgb(argb: Long) {
+        val opaque = (argb and 0x00FFFFFFL) or 0xFF000000L
+        _customTextArgb.value = opaque
+        _customTextColorEnabled.value = true
+        prefs?.edit()
+            ?.putLong(KEY_CUSTOM_TEXT_ARGB, opaque)
+            ?.putBoolean(KEY_CUSTOM_TEXT_ENABLED, true)
             ?.apply()
     }
 

@@ -414,7 +414,7 @@ internal fun PlayerPortraitFeedSection(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(enabled = data.resolvedDescription.isNotBlank()) {
+                        .clickable(enabled = true) {
                             NothingHaptics.tick()
                             actions.onToggleDescription()
                         }
@@ -464,7 +464,7 @@ internal fun PlayerPortraitFeedSection(
                                 modifier = Modifier.weight(1f, fill = false)
                             )
                         }
-                        if (data.resolvedDescription.isNotBlank()) {
+                        if (!data.isLocalFile || data.resolvedDescription.isNotBlank()) {
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = "...ещё",
@@ -1377,7 +1377,7 @@ internal fun PlayerSecondaryModalsHost(
             title = state.resolvedTitle,
             channelName = state.resolvedChannel,
             avatarUrl = avatar,
-            description = state.resolvedDescription,
+            description = state.resolvedDescription.ifBlank { "Описание отсутствует" },
             likesText = likesStr,
             viewsText = viewsStr,
             dateText = dateStr,

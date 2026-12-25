@@ -77,6 +77,176 @@ import com.nothingtube.app.ui.components.bounceClickable
 import com.nothingtube.app.ui.theme.NothingColors
 import kotlin.math.roundToInt
 
+private data class LocalTranscriptLine(val startSec: Float, val text: String)
+
+private suspend fun loadTranscriptWithFallback(
+    videoId: String?,
+    subtitles: List<SubtitleOption>
+): List<LocalTranscriptLine> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    val primary = try {
+        TranscriptSearchHelper.loadCues(videoId, subtitles).map { LocalTranscriptLine(it.startSec, it.text) }
+    } catch (_: Throwable) {
+        emptyList()
+    }
+    if (primary.isNotEmpty()) return@withContext primary
+
+    fun decodeEntities(s: String): String = s
+        .replace(Regex("<[^>]+>"), "")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+        .replace("&nbsp;", " ")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+
+    fun parseBody(raw: String): List<LocalTranscriptLine> {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        val out = ArrayList<LocalTranscriptLine>()
+        if (trimmed.startsWith("{")) {
+            try {
+                val evs = org.json.JSONObject(trimmed).optJSONArray("events")
+                if (evs != null) {
+                    for (i in 0 until evs.length()) {
+                        val e = evs.optJSONObject(i) ?: continue
+                        val segs = e.optJSONArray("segs") ?: continue
+                        val sb = StringBuilder()
+                        for (j in 0 until segs.length()) {
+                            sb.append(segs.optJSONObject(j)?.optString("utf8", "").orEmpty())
+                        }
+                        val txt = decodeEntities(sb.toString())
+                        if (txt.isNotBlank()) {
+                            out.add(LocalTranscriptLine(e.optLong("tStartMs", 0L) / 1000f, txt))
+                        }
+                    }
+                }
+            } catch (_: Throwable) {}
+            if (out.isNotEmpty()) return out
+        }
+        // XML srv1 (<text start="...">) и srv3 (<p t="..."><s>...</s></p>)
+        Regex("<text[^>]*start=\\x22([0-9.]+)\\x22[^>]*>([\\s\\S]*?)</text>", RegexOption.IGNORE_CASE)
+            .findAll(trimmed).forEach { m ->
+                val sec = m.groupValues[1].toFloatOrNull() ?: 0f
+                val txt = decodeEntities(m.groupValues[2])
+                if (txt.isNotBlank()) out.add(LocalTranscriptLine(sec, txt))
+            }
+        if (out.isNotEmpty()) return out
+        Regex("<p[^>]*\\bt=\\x22([0-9]+)\\x22[^>]*>([\\s\\S]*?)</p>", RegexOption.IGNORE_CASE)
+            .findAll(trimmed).forEach { m ->
+                val ms = m.groupValues[1].toLongOrNull() ?: 0L
+                val txt = decodeEntities(m.groupValues[2])
+                if (txt.isNotBlank()) out.add(LocalTranscriptLine(ms / 1000f, txt))
+            }
+        return out
+    }
+
+    fun fetchUrl(url: String): List<LocalTranscriptLine> {
+        val candidates = if (url.contains("fmt=")) listOf(url) else listOf("$url&fmt=json3", url)
+        for (u in candidates) {
+            try {
+                val req = okhttp3.Request.Builder()
+                    .url(u)
+                    .header("User-Agent", com.nothingtube.app.data.NetworkClient.USER_AGENT)
+                    .get()
+                    .build()
+                com.nothingtube.app.data.NetworkClient.okHttpClient.newCall(req).execute().use { r ->
+                    if (r.isSuccessful) {
+                        val parsed = parseBody(r.body?.string().orEmpty())
+                        if (parsed.isNotEmpty()) return parsed
+                    }
+                }
+            } catch (_: Throwable) {}
+        }
+        return emptyList()
+    }
+
+    // 1. Пробуем переданные дорожки напрямую
+    val sortedSubs = subtitles.sortedByDescending {
+        val l = it.languageTag.lowercase()
+        when { l.startsWith("ru") -> 3; l.startsWith("en") -> 2; else -> 1 }
+    }
+    for (s in sortedSubs) {
+        val parsed = fetchUrl(s.url)
+        if (parsed.isNotEmpty()) return@withContext parsed
+    }
+
+    val vid = videoId?.trim().orEmpty()
+    if (vid.length != 11) return@withContext emptyList()
+
+    // 2. Запрашиваем captionTracks через InnerTube player (ANDROID -> WEB)
+    val clients = listOf(
+        Triple("ANDROID", "19.29.37", "com.google.android.youtube/19.29.37 (Linux; U; Android 14) gzip"),
+        Triple("WEB", "2.20251201.00.00", com.nothingtube.app.data.NetworkClient.USER_AGENT)
+    )
+    val jsonMedia = okhttp3.MediaType.parse("application/json; charset=utf-8")
+    for ((cName, cVer, ua) in clients) {
+        try {
+            val bodyObj = org.json.JSONObject().apply {
+                put("videoId", vid)
+                put("context", org.json.JSONObject().put("client", org.json.JSONObject().apply {
+                    put("clientName", cName)
+                    put("clientVersion", cVer)
+                    put("hl", "ru")
+                    put("gl", "RU")
+                }))
+            }
+            val req = okhttp3.Request.Builder()
+                .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+                .post(okhttp3.RequestBody.create(jsonMedia, bodyObj.toString()))
+                .header("User-Agent", ua)
+                .header("Content-Type", "application/json")
+                .build()
+            val raw = com.nothingtube.app.data.NetworkClient.okHttpClient.newCall(req).execute().use { r ->
+                if (r.isSuccessful) r.body?.string().orEmpty() else ""
+            }
+            if (raw.startsWith("{")) {
+                val tracks = org.json.JSONObject(raw)
+                    .optJSONObject("captions")
+                    ?.optJSONObject("playerCaptionsTracklistRenderer")
+                    ?.optJSONArray("captionTracks")
+                if (tracks != null && tracks.length() > 0) {
+                    val ranked = ArrayList<Pair<Int, String>>()
+                    for (i in 0 until tracks.length()) {
+                        val t = tracks.optJSONObject(i) ?: continue
+                        val u = t.optString("baseUrl", "").trim()
+                        if (u.isBlank()) continue
+                        val lang = t.optString("languageCode", "").lowercase()
+                        val isAsr = t.optString("kind", "").equals("asr", true)
+                        val score = when {
+                            lang.startsWith("ru") && !isAsr -> 100
+                            lang.startsWith("ru") -> 90
+                            lang.startsWith("en") && !isAsr -> 70
+                            lang.startsWith("en") -> 60
+                            !isAsr -> 40
+                            else -> 20
+                        }
+                        ranked.add(score to u)
+                    }
+                    for ((_, trackUrl) in ranked.sortedByDescending { it.first }) {
+                        val parsed = fetchUrl(trackUrl)
+                        if (parsed.isNotEmpty()) return@withContext parsed
+                    }
+                }
+            }
+        } catch (_: Throwable) {}
+    }
+
+    // 3. Резерв через timedtext
+    for (u in listOf(
+        "https://www.youtube.com/api/timedtext?v=$vid&lang=ru&fmt=json3",
+        "https://www.youtube.com/api/timedtext?v=$vid&lang=ru&kind=asr&fmt=json3",
+        "https://www.youtube.com/api/timedtext?v=$vid&lang=en&fmt=json3",
+        "https://www.youtube.com/api/timedtext?v=$vid&lang=en&kind=asr&fmt=json3"
+    )) {
+        val parsed = fetchUrl(u)
+        if (parsed.isNotEmpty()) return@withContext parsed
+    }
+    emptyList()
+}
+
 @Composable
 internal fun TranscriptSearchSheet(
     videoId: String?,
@@ -85,22 +255,32 @@ internal fun TranscriptSearchSheet(
     onSeekTo: (Float) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val isYtMode = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
     val isLight = NothingColors.isLightTheme
-    val accent = NothingColors.Red
-    val sheetFill = if (isLight) NothingColors.Surface else Color(0xF5111118)
+    val accent = if (isYtMode) Color(0xFF3EA6FF) else NothingColors.Red
+    val sheetFill = when {
+        isYtMode && isLight -> Color.White
+        isYtMode -> Color(0xFF212121)
+        isLight -> NothingColors.Surface
+        else -> Color(0xF5111118)
+    }
     val sheetBorder = Brush.verticalGradient(listOf(accent.copy(alpha = 0.55f), if (isLight) NothingColors.Border else Color(0x22FFFFFF)))
 
     var query by remember(videoId) { mutableStateOf("") }
     var loading by remember(videoId) { mutableStateOf(true) }
-    var cues by remember(videoId) { mutableStateOf<List<TranscriptCue>>(emptyList()) }
+    var cues by remember(videoId) { mutableStateOf<List<LocalTranscriptLine>>(emptyList()) }
 
     LaunchedEffect(videoId, subtitles) {
         loading = true
-        cues = TranscriptSearchHelper.loadCues(videoId, subtitles)
+        cues = loadTranscriptWithFallback(videoId, subtitles)
         loading = false
     }
 
-    val matches = remember(cues, query) { TranscriptSearchHelper.searchCues(cues, query) }
+    val matches = remember(cues, query) {
+        val q = query.trim()
+        if (q.isBlank()) cues.take(80)
+        else cues.filter { it.text.contains(q, ignoreCase = true) }.take(120)
+    }
 
     Box(
         contentAlignment = if (isFullscreen) Alignment.Center else Alignment.BottomCenter,
@@ -109,18 +289,18 @@ internal fun TranscriptSearchSheet(
             .background(Color(0x94000000))
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss)
             .statusBarsPadding()
-            .navigationBarsPadding()
+            .then(if (isYtMode && !isFullscreen) Modifier else Modifier.navigationBarsPadding().padding(horizontal = 12.dp, vertical = 14.dp))
             .displayCutoutPadding()
-            .padding(horizontal = 12.dp, vertical = 14.dp)
     ) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = if (isYtMode && !isFullscreen) RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp) else RoundedCornerShape(24.dp),
             color = sheetFill,
-            border = BorderStroke(1.dp, sheetBorder),
+            border = if (isYtMode) null else BorderStroke(1.dp, sheetBorder),
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 520.dp)
-                .heightIn(max = if (isFullscreen) 340.dp else 500.dp)
+                .heightIn(max = if (isFullscreen) 340.dp else 520.dp)
+                .then(if (isYtMode && !isFullscreen) Modifier.navigationBarsPadding() else Modifier)
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
         ) {
             Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {

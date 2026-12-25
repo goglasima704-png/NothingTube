@@ -27,16 +27,17 @@ import com.nothingtube.app.ui.player.PlayerAmbientBridge
 object NothingColors {
     var isLightTheme by mutableStateOf(false)
     var accentColor by mutableStateOf(Color(0xFFD71921))
+    var customTextColor by mutableStateOf<Color?>(null)
 
     val Black: Color get() = if (isLightTheme) Color(0xFFF5F5F7) else Color(0xFF000000)
     val Surface: Color get() = if (isLightTheme) Color(0xFFFFFFFF) else Color(0xFF0E0E10)
     val SurfaceElevated: Color get() = if (isLightTheme) Color(0xFFECECF1) else Color(0xFF161619)
     val Border: Color get() = if (isLightTheme) Color(0xFFDADAE2) else Color(0xFF26262C)
     val BorderSubtle: Color get() = if (isLightTheme) Color(0xFFE6E6EC) else Color(0xFF1C1C22)
-    val White: Color get() = if (isLightTheme) Color(0xFF111114) else Color(0xFFFFFFFF)
-    val TextPrimary: Color get() = if (isLightTheme) Color(0xFF111114) else Color(0xFFFFFFFF)
-    val TextSecondary: Color get() = if (isLightTheme) Color(0xFF555562) else Color(0xFF9A9AA6)
-    val TextMuted: Color get() = if (isLightTheme) Color(0xFF828290) else Color(0xFF6B6B76)
+    val White: Color get() = customTextColor ?: if (isLightTheme) Color(0xFF111114) else Color(0xFFFFFFFF)
+    val TextPrimary: Color get() = customTextColor ?: if (isLightTheme) Color(0xFF111114) else Color(0xFFFFFFFF)
+    val TextSecondary: Color get() = customTextColor?.copy(alpha = 0.72f) ?: if (isLightTheme) Color(0xFF555562) else Color(0xFF9A9AA6)
+    val TextMuted: Color get() = customTextColor?.copy(alpha = 0.52f) ?: if (isLightTheme) Color(0xFF828290) else Color(0xFF6B6B76)
     val Red: Color get() = accentColor
     val RedGlow: Color get() = accentColor.copy(alpha = 0.20f)
     val DotGrid: Color get() = if (isLightTheme) Color(0x18111114) else Color(0x22FFFFFF)
@@ -78,7 +79,14 @@ fun NothingTubeTheme(content: @Composable () -> Unit) {
     val themeMode by AppSettings.themeMode.collectAsState()
     val accentId by AppSettings.accentColor.collectAsState()
     val customArgb by AppSettings.customAccentArgb.collectAsState()
+    val customTextEnabled by AppSettings.customTextColorEnabled.collectAsState()
+    val customTextArgb by AppSettings.customTextArgb.collectAsState()
+    val uiPresetNow by com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState()
     val liveAmb by PlayerAmbientBridge.liveAccentColor.collectAsState()
+    val resolvedCustomText = if (uiPresetNow != "youtube" && customTextEnabled) Color(customTextArgb) else null
+    if (NothingColors.customTextColor != resolvedCustomText) {
+        NothingColors.customTextColor = resolvedCustomText
+    }
     val targetAccent = when (accentId) {
         "ambilight" -> liveAmb
         "custom" -> Color(customArgb)

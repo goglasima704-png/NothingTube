@@ -107,11 +107,12 @@ jobs:
           PY
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v2.5.0
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: NothingTube ${{ steps.meta.outputs.tag }}
           body_path: release_notes.md
           files: NothingTube-${{ steps.meta.outputs.tag }}.apk
+          draft: false
           prerelease: ${{ steps.meta.outputs.is_prerelease == 'true' }}
           make_latest: ${{ steps.meta.outputs.make_latest }}

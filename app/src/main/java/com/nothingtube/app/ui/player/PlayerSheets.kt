@@ -171,14 +171,17 @@ internal fun YouTubePlayerSettingsSheet(
     val speeds = remember { listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f) }
     val density = LocalDensity.current
     val dismissThresholdPx = with(density) { 88.dp.toPx() }
+    val isYtMode = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
     val isLight = NothingColors.isLightTheme
     val rawAccent = NothingColors.Red
-    val accent = remember(rawAccent, isLight) {
-        val lum = rawAccent.luminance()
-        when {
-            !isLight && lum < 0.22f -> lerp(rawAccent, Color.White, 0.62f)
-            isLight && lum > 0.78f -> lerp(rawAccent, Color(0xFF1A1A22), 0.55f)
-            else -> rawAccent
+    val accent = remember(rawAccent, isLight, isYtMode) {
+        if (isYtMode) Color(0xFF3EA6FF) else {
+            val lum = rawAccent.luminance()
+            when {
+                !isLight && lum < 0.22f -> lerp(rawAccent, Color.White, 0.62f)
+                isLight && lum > 0.78f -> lerp(rawAccent, Color(0xFF1A1A22), 0.55f)
+                else -> rawAccent
+            }
         }
     }
     val liteMode by AppSettings.liteModeEnabled.collectAsState()
@@ -195,7 +198,12 @@ internal fun YouTubePlayerSettingsSheet(
         animationSpec = tween(150),
         label = "settingsHandle"
     )
-    val sheetFill = if (isLight) Color(0xFAFFFFFF) else Color(0xEE0D0D13)
+    val sheetFill = when {
+        isYtMode && isLight -> Color.White
+        isYtMode -> Color(0xFF212121)
+        isLight -> Color(0xFAFFFFFF)
+        else -> Color(0xEE0D0D13)
+    }
     val sheetBorder = Brush.verticalGradient(
         listOf(accent.copy(alpha = 0.55f), if (isLight) NothingColors.Border else Color(0x18FFFFFF))
     )
@@ -211,17 +219,16 @@ internal fun YouTubePlayerSettingsSheet(
                 onClick = onDismiss
             )
             .statusBarsPadding()
-            .navigationBarsPadding()
+            .then(if (isYtMode && !isFullscreen) Modifier else Modifier.navigationBarsPadding().padding(horizontal = 10.dp, vertical = 10.dp))
             .displayCutoutPadding()
-            .padding(horizontal = 10.dp, vertical = 10.dp)
     ) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = if (isYtMode && !isFullscreen) RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp) else RoundedCornerShape(24.dp),
             color = sheetFill,
-            border = BorderStroke(1.dp, sheetBorder),
+            border = if (isYtMode) null else BorderStroke(1.dp, sheetBorder),
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 430.dp)
+                .widthIn(max = if (isYtMode && !isFullscreen) 560.dp else 430.dp)
                 .heightIn(max = if (isFullscreen) 340.dp else 480.dp)
                 .graphicsLayer { translationY = animOffsetPx }
                 .animateContentSize(animationSpec = spring(dampingRatio = 0.84f, stiffness = 360f))
@@ -231,7 +238,11 @@ internal fun YouTubePlayerSettingsSheet(
                     onClick = {}
                 )
         ) {
-            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Column(
+                modifier = Modifier
+                    .then(if (isYtMode && !isFullscreen) Modifier.navigationBarsPadding() else Modifier)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            ) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -511,6 +522,15 @@ internal fun YouTubePlayerSettingsSheet(
                                 }
                             }
                             "more" -> {
+                                if (isYtMode) {
+                                    val nightAudioOn = AppSettings.nightAudioEnabled.collectAsState().value
+                                    if (!isLocalFile) {
+                                        YtMenuRow(Icons.Rounded.Translate, "Звуковая дорожка", null, audioTrackSummary, true, onOpenAudioTracks)
+                                    }
+                                    YtMenuRow(Icons.Rounded.Timer, "Таймер сна", null, if (sleepMinutes == 0) "Выкл" else if (sleepMinutes == -1) "Конец видео" else "$sleepMinutes мин", true) { onSubPageChange("sleep") }
+                                    YtMenuRow(Icons.Rounded.DarkMode, "Ночной режим звука", null, if (nightAudioOn) "Вкл" else "Выкл", false) { AppSettings.setNightAudioEnabled(!nightAudioOn) }
+                                    YtMenuRow(Icons.Rounded.AutoAwesome, "Картинка", null, AppSettings.aiModeLabel(aiEnhanceMode), true) { onSubPageChange("ai") }
+                                }
                                 if (!isLocalFile) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -546,6 +566,18 @@ internal fun YouTubePlayerSettingsSheet(
                                 }
                             }
                             else -> {
+                                if (isYtMode) {
+                                    if (!isLocalFile && qualityOptions.isNotEmpty()) {
+                                        YtMenuRow(Icons.Rounded.Tune, "Качество", null, qualitySummary, true) { onSubPageChange("quality") }
+                                    }
+                                    YtMenuRow(Icons.Rounded.Speed, "Скорость воспроизведения", null, rateSummary, true) { onSubPageChange("speed") }
+                                    if (!isLocalFile) {
+                                        YtMenuRow(Icons.Rounded.ClosedCaption, "Субтитры", null, captionsSummary, true) { onSubPageChange("subtitles") }
+                                    }
+                                    YtMenuRow(Icons.Rounded.Lock, "Блокировка экрана", null, "", false, onLockScreen)
+                                    YtMenuRow(Icons.Rounded.Headphones, "В дороге", "Фоновый звук с выкл. экраном", "", false, onOpenRoadMode)
+                                    YtMenuRow(Icons.Rounded.Settings, "Ещё", null, "", true) { onSubPageChange("more") }
+                                } else {
                                 if (!isLocalFile && qualityOptions.isNotEmpty()) {
                                     YtMenuRow(Icons.Rounded.Tune, "Качество", null, qualitySummary, true) { onSubPageChange("quality") }
                                 }
@@ -607,6 +639,7 @@ internal fun YouTubePlayerSettingsSheet(
                                     )
                                 } else {
                                     YtMenuRow(Icons.Rounded.Settings, "Ещё", null, "", true) { onSubPageChange("more") }
+                                }
                                 }
                             }
                         }
@@ -745,16 +778,22 @@ internal fun YouTubeCommentsSheet(
         if (sortMode == "popular") comments.sortedByDescending { it.likeCount } else comments
     }
 
+    val isYtComments = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
     val attachBelowVideo = !isFullscreen && belowVideoPortrait
-    val sheetFill = if (isLight) Color(0xFAFFFFFF) else Color(0xEE0D0D13)
-    val sheetBorder = Brush.verticalGradient(
+    val sheetFill = when {
+        isYtComments && isLight -> Color.White
+        isYtComments -> Color(0xFF0F0F0F)
+        isLight -> Color(0xFAFFFFFF)
+        else -> Color(0xEE0D0D13)
+    }
+    val sheetBorder = if (isYtComments) Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent)) else Brush.verticalGradient(
         listOf(
             accent.copy(alpha = 0.55f),
             if (isLight) NothingColors.Border else Color(0x18FFFFFF)
         )
     )
-    val tileFill = if (isLight) Color(0xFFF1F1F7) else Color(0x18FFFFFF)
-    val tileBorder = if (isLight) NothingColors.Border else Color(0x22FFFFFF)
+    val tileFill = if (isYtComments) Color.Transparent else if (isLight) Color(0xFFF1F1F7) else Color(0x18FFFFFF)
+    val tileBorder = if (isYtComments) Color.Transparent else if (isLight) NothingColors.Border else Color(0x22FFFFFF)
 
     Box(
         contentAlignment = Alignment.BottomCenter,

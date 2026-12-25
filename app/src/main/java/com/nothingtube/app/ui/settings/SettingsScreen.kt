@@ -166,8 +166,8 @@ fun SettingsScreen(
     val liteMode by AppSettings.liteModeEnabled.collectAsState()
     val liveAccent = rememberLiquidGlassAccentColor()
     val isLight = NothingColors.isLightTheme
-    val primaryFg = if (isLight) Color(0xFF0F0F0F) else Color(0xFFF5F5F7)
-    val secondaryFg = if (isLight) Color(0xFF606060) else Color(0xFF9A9AA4)
+    val primaryFg = if (isYtMode) (if (isLight) Color(0xFF0F0F0F) else Color(0xFFF5F5F7)) else NothingColors.TextPrimary
+    val secondaryFg = if (isYtMode) (if (isLight) Color(0xFF606060) else Color(0xFF9A9AA4)) else NothingColors.TextSecondary
     val switchAccent = remember(liveAccent, isYtMode) {
         if (isYtMode) Color(0xFF3EA6FF) else liveAccent
     }
@@ -602,6 +602,37 @@ fun SettingsScreen(
                                         onPickCustomArgb = { AppSettings.setCustomAccentArgb(it) },
                                         onSelectPreset = { AppSettings.setAccentColor(it) }
                                     )
+                                }
+                            }
+                        }
+                        item {
+                            val customTextOn by AppSettings.customTextColorEnabled.collectAsState()
+                            val customTextArgb by AppSettings.customTextArgb.collectAsState()
+                            GroupLabel("Цвет текста", secondaryFg, isYtMode)
+                            AdaptiveGroupContainer(isYtMode, isLight) {
+                                AdaptiveSwitchRow(
+                                    title = "Свой цвет текста",
+                                    subtitle = "Красит заголовки и подписи в интерфейсе NothingTube",
+                                    checked = customTextOn,
+                                    primaryFg = primaryFg,
+                                    secondaryFg = secondaryFg,
+                                    accent = switchAccent,
+                                    onCheckedChange = { AppSettings.setCustomTextColorEnabled(it) }
+                                )
+                                AnimatedVisibility(visible = customTextOn, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                                    Column {
+                                        AdaptiveDivider(isYtMode, isLight, indented = false)
+                                        Box(modifier = Modifier.padding(14.dp)) {
+                                            FullColorPalettePicker(
+                                                selectedAccentId = "custom",
+                                                currentArgb = customTextArgb,
+                                                liveColor = Color(customTextArgb),
+                                                onPickCustomArgb = { AppSettings.setCustomTextArgb(it) },
+                                                onSelectPreset = {},
+                                                showPresets = false
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
