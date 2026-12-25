@@ -45,6 +45,20 @@ data class AutoPickResult(
 object NativeByeDpiEngine {
     val presets: List<ByeDpiPreset> = listOf(
         ByeDpiPreset(
+            id = "ru_mobile_4g_2026",
+            title = "4G/LTE Анти-RST 2026",
+            desc = "Для мобильного интернета (без хрупкого TTL): Split + OOB + TLSRec -> Disorder -> DisOOB",
+            args = listOf("-s1", "-o1", "-r1+s", "-a1", "-At,r,s", "-d1", "-r1+s", "-s2+s", "-a1", "-At,r,s", "-q1+s", "-r1+s", "-a1", "-At,r,s", "-s0+s", "-d1", "-r2+s", "-a1"),
+            mobilePriority = 1
+        ),
+        ByeDpiPreset(
+            id = "ru_fake_sni_2026",
+            title = "Fake SNI + OOB (Универсал)",
+            desc = "Fake TTL5 (ozon) + TLSRec + Disorder -> OOB + Split SNI -> DisOOB",
+            args = listOf("-f-1", "-t5", "-n", "www.ozon.ru", "-r1+s", "-d1", "-a1", "-At,r,s", "-o1", "-r1+s", "-s1+s", "-a1", "-At,r,s", "-q1+s", "-r-2+se", "-a1"),
+            mobilePriority = 2
+        ),
+        ByeDpiPreset(
             id = "ru_cascade_2026",
             title = "РФ Универсал 2026",
             desc = "Каскад: TLSRec + Split внутри SNI + Disorder -> OOB -> DisOOB + конец SNI -> Fake TTL3/5",

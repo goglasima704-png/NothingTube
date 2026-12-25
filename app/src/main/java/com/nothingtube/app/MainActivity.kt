@@ -454,7 +454,11 @@ class MainActivity : ComponentActivity() {
                 if (!isPlayerFullscreenNow) {
                     requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                 }
-                DisplayRefreshManager.applyToActivity(this, AppSettings.targetFps.value)
+                window?.decorView?.postDelayed({
+                    if (!isInPictureInPictureMode) {
+                        DisplayRefreshManager.applyToActivity(this, AppSettings.targetFps.value)
+                    }
+                }, 350L)
             }
         }
     }
@@ -510,6 +514,7 @@ class MainActivity : ComponentActivity() {
         NothingHaptics.init(applicationContext)
         DisplayRefreshManager.applyToActivity(this, AppSettings.targetFps.value)
         NothingDpiProxy.init(applicationContext)
+        com.nothingtube.app.data.DpiAutoReconnect.init(applicationContext)
         NothingDpiProxy.setAutoVpn(AppSettings.dpiAutoVpn.value)
         NothingDpiProxy.applyMode(AppSettings.dpiBypassMode.value)
         NothingImageLoader.init(applicationContext)
@@ -852,6 +857,12 @@ private fun NothingTubeApp() {
     var feedLoadingMore by remember { mutableStateOf(false) }
     var feedError by remember { mutableStateOf<String?>(null) }
     var feedRefreshNonce by remember { mutableStateOf(0) }
+    val dpiReconnectState by com.nothingtube.app.data.DpiAutoReconnect.state.collectAsState()
+    LaunchedEffect(dpiReconnectState.reconnectedNonce) {
+        if (dpiReconnectState.reconnectedNonce > 0 && (feedError != null || feedItems.isEmpty())) {
+            feedRefreshNonce++
+        }
+    }
 
     val downloadTasks by VideoDownloadManager.tasks.collectAsState()
     val resumableDownloads by VideoDownloadManager.resumableDownloads.collectAsState()
@@ -4605,6 +4616,7 @@ private fun ErrorCard(
     onRetry: () -> Unit,
     onDiagnostics: () -> Unit
 ) {
+    val dpiState by com.nothingtube.app.data.DpiAutoReconnect.state.collectAsState()
     Surface(
         shape = RoundedCornerShape(24.dp),
         color = if (NothingColors.isLightTheme) NothingColors.Surface else Color(0xE8161014),
@@ -4616,8 +4628,8 @@ private fun ErrorCard(
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
             Text(
-                text = "ОШИБКА ЗАГРУЗКИ",
-                color = NothingColors.Red,
+                text = if (dpiState.isReconnecting) "АВТОПОДБОР ОБХОДА..." else "ОШИБКА ЗАГРУЗКИ",
+                color = if (dpiState.isReconnecting) Color(0xFFFFB300) else NothingColors.Red,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
                 fontSize = 12.sp,
@@ -4625,14 +4637,23 @@ private fun ErrorCard(
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = message,
+                text = if (dpiState.isReconnecting && dpiState.statusText.isNotBlank()) dpiState.statusText else message,
                 color = NothingColors.TextSecondary,
                 fontSize = 12.sp
             )
+            if (!dpiState.isReconnecting && dpiState.statusText.isNotBlank()) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(text = dpiState.statusText, color = Color(0xFF30D158), fontSize = 11.5.sp)
+            }
             Spacer(modifier = Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                NothingPillTag(text = "ПОВТОРИТЬ", accent = true, onClick = onRetry)
-                NothingPillTag(text = "ДИАГНОСТИКА", accent = false, onClick = onDiagnostics)
+                NothingPillTag(
+                    text = if (dpiState.isReconnecting) "ПОДБОР..." else "ПОЧИНИТЬ ОБХОД",
+                    accent = true,
+                    onClick = { com.nothingtube.app.data.DpiAutoReconnect.forceReconnectAndSwitchAsync() }
+                )
+                NothingPillTag(text = "ПОВТОРИТЬ", accent = false, onClick = onRetry)
+                NothingPillTag(text = "НАСТРОЙКИ", accent = false, onClick = onDiagnostics)
             }
         }
     }

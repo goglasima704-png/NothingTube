@@ -1107,6 +1107,7 @@ fun NothingPlayerScreen(
     var exoDurationSec by remember(initialVideo.url) { mutableStateOf(0f) }
     var exoReady by remember(initialVideo.url) { mutableStateOf(false) }
     var exoFirstFrame by remember(initialVideo.url) { mutableStateOf(false) }
+    var everRenderedFrame by remember(initialVideo.url) { mutableStateOf(false) }
     var exoBuffering by remember(initialVideo.url) { mutableStateOf(true) }
     var exoMuted by remember(initialVideo.url) { mutableStateOf(false) }
     var exoLiveHeight by remember(initialVideo.url) { mutableStateOf(0) }
@@ -1985,6 +1986,8 @@ fun NothingPlayerScreen(
         usingWeb -> webHadReady
         else -> false
     }
+    if (isVideoReady && !everRenderedFrame) everRenderedFrame = true
+    val showLoadingPoster = !isVideoReady && !everRenderedFrame
     val curSec = if (usingExo) exoPositionSec else webState.currentSec
     val durSec = if (usingExo) exoDurationSec else webState.durationSec
     val heatmapPeaks = remember(metaState.heatmapPoints, durSec) {
@@ -2344,6 +2347,7 @@ fun NothingPlayerScreen(
     val curInPip by rememberUpdatedState(inPip)
     val curPlayingState by rememberUpdatedState(currentlyPlaying)
     val curIsMinimized by rememberUpdatedState(isMinimized)
+    val curPipEnabled by rememberUpdatedState(appCfg.pipEnabled)
     val curBgPlay by rememberUpdatedState(appCfg.backgroundPlaybackEnabled)
     val curScreenOffPlay by rememberUpdatedState(appCfg.screenOffPlaybackEnabled)
     val curTitleState by rememberUpdatedState(resolvedTitle)
@@ -2493,7 +2497,9 @@ fun NothingPlayerScreen(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> {
-                    if (!curRoadMode && !curInPip) {
+                    val inSysPip = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity?.isInPictureInPictureMode == true) || curInPip
+                    val willEnterPip = curPipEnabled && !curRoadMode && !curIsMinimized && MainActivity.isVideoPlayingForPip
+                    if (!curRoadMode && !inSysPip && !willEnterPip) {
                         val playingNow = curPlayingState || (curUsingExo && exoPlayer.playWhenReady)
                         if (playingNow && (curBgPlay || curScreenOffPlay)) {
                             wasPlayingBeforeStop = true
@@ -2553,11 +2559,8 @@ fun NothingPlayerScreen(
                         BackgroundAudioService.stop(context)
                     }
                     if (curUsingExo) {
-                        if (wasTrackSuspended || !exoFirstFrame || playerViewRef?.player !== exoPlayer) {
-                            playerViewRef?.let { pv ->
-                                pv.player = null
-                                pv.player = exoPlayer
-                            }
+                        if (playerViewRef?.player !== exoPlayer) {
+                            playerViewRef?.player = exoPlayer
                         }
                         if (exoPlayer.playbackState == androidx.media3.common.Player.STATE_IDLE) {
                             exoPlayer.prepare()
@@ -2567,7 +2570,7 @@ fun NothingPlayerScreen(
                             exoFirstFrame = true
                         } else if (shouldResume) {
                             exoPlayer.play()
-                        } else {
+                        } else if (wasTrackSuspended) {
                             val pMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                             if (pMs > 0L) exoPlayer.seekTo(pMs)
                         }
@@ -3087,7 +3090,7 @@ fun NothingPlayerScreen(
                     1f
                 }
 
-                if (!isVideoReady && !initialVideo.thumbnailUrl.isNullOrBlank()) {
+                if (showLoadingPoster && !initialVideo.thumbnailUrl.isNullOrBlank()) {
                     AsyncImage(
                         model = initialVideo.thumbnailUrl,
                         contentDescription = null,
@@ -3192,9 +3195,9 @@ fun NothingPlayerScreen(
                     }
                 }
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = !isVideoReady,
-                    enter = fadeIn(),
-                    exit = fadeOut(),
+                    visible = showLoadingPoster,
+                    enter = fadeIn(tween(100)),
+                    exit = fadeOut(tween(120)),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     Box(
@@ -4111,7 +4114,16 @@ fun NothingPlayerScreen(
                 }
             }
 
-            if (!isFullscreen && !compactMini && !inPip) {
+            var showFeedAfterPip by remember { mutableStateOf(!inPip) }
+            LaunchedEffect(inPip) {
+                if (inPip) {
+                    showFeedAfterPip = false
+                } else {
+                    delay(140L)
+                    showFeedAfterPip = true
+                }
+            }
+            if (!isFullscreen && !compactMini && !inPip && showFeedAfterPip) {
                 PlayerPortraitFeedSection(
                     listState = listState,
                     data = PortraitFeedUiData(

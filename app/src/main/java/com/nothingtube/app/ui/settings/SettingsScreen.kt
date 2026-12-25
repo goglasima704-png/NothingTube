@@ -504,6 +504,22 @@ fun SettingsScreen(
 
                 SettingsSubPage(title = "Настройки мода", isYtMode = isYtMode, primaryFg = primaryFg, isLight = isLight, onBack = { page = "main" }) {
                     item {
+                        val dpiRec by com.nothingtube.app.data.DpiAutoReconnect.state.collectAsState()
+                        GroupLabel("Быстрая помощь", secondaryFg, isYtMode)
+                        AdaptiveGroupContainer(isYtMode, isLight) {
+                            AdaptiveActionRow(
+                                title = if (dpiRec.isReconnecting) "Подбираем рабочий обход..." else "Не грузит YouTube?",
+                                subtitle = dpiRec.statusText.ifBlank { "Автоматически перезапустит обход и подберёт рабочую стратегию для текущей сети" },
+                                actionLabel = if (dpiRec.isReconnecting) "Ждём..." else "Починить",
+                                primaryFg = primaryFg,
+                                secondaryFg = if (dpiRec.isReconnecting) Color(0xFFFFB300) else secondaryFg,
+                                isLight = isLight
+                            ) {
+                                com.nothingtube.app.data.DpiAutoReconnect.forceReconnectAndSwitchAsync()
+                            }
+                        }
+                    }
+                    item {
                         GroupLabel("Режим интерфейса", secondaryFg, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
@@ -1705,6 +1721,75 @@ private fun MainSettingsPage(
                     }
                 }
 
+                if (!isYtMode) {
+                    item {
+                        val dpiRec by com.nothingtube.app.data.DpiAutoReconnect.state.collectAsState()
+                        GroupLabel("Быстрая настройка", secondaryFg, false)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                QuickSettingsTile(
+                                    icon = Icons.Rounded.Public,
+                                    tint = Color(0xFF30D158),
+                                    title = "Обход (DPI)",
+                                    status = if (dpiRec.isReconnecting) "Подбор..." else dpiShort,
+                                    primaryFg = primaryFg,
+                                    secondaryFg = secondaryFg,
+                                    isLight = isLight,
+                                    onClick = onOpenDpi,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                QuickSettingsTile(
+                                    icon = Icons.Rounded.Palette,
+                                    tint = Color(0xFF5E5CE6),
+                                    title = "Стиль",
+                                    status = UiStyleManager.presetLabel(uiPreset),
+                                    primaryFg = primaryFg,
+                                    secondaryFg = secondaryFg,
+                                    isLight = isLight,
+                                    onClick = { onOpenPage("appearance") },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                QuickSettingsTile(
+                                    icon = Icons.Rounded.VideoLibrary,
+                                    tint = Color(0xFFFF9F0A),
+                                    title = "Качество",
+                                    status = "${formatQualityShort(wifiQ)} / ${formatQualityShort(mobileQ)}",
+                                    primaryFg = primaryFg,
+                                    secondaryFg = secondaryFg,
+                                    isLight = isLight,
+                                    onClick = { onOpenPage("quality") },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                QuickSettingsTile(
+                                    icon = Icons.Rounded.Block,
+                                    tint = Color(0xFFFF453A),
+                                    title = "Реклама",
+                                    status = if (sbEnabled) "Вырезается" else "Выкл",
+                                    primaryFg = primaryFg,
+                                    secondaryFg = secondaryFg,
+                                    isLight = isLight,
+                                    onClick = onOpenSponsorBlock,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            InsetGroupCard(isLight) {
+                                AdaptiveActionRow(
+                                    title = if (dpiRec.isReconnecting) "Подбор стратегии..." else "Не грузит YouTube?",
+                                    subtitle = dpiRec.statusText.ifBlank { "Починить обход и сбросить сокеты в 1 нажатие" },
+                                    actionLabel = if (dpiRec.isReconnecting) "..." else "Починить",
+                                    primaryFg = primaryFg,
+                                    secondaryFg = if (dpiRec.isReconnecting) Color(0xFFFFB300) else secondaryFg,
+                                    isLight = isLight
+                                ) {
+                                    com.nothingtube.app.data.DpiAutoReconnect.forceReconnectAndSwitchAsync()
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // АККАУНТ
                 item {
                     GroupLabel("Аккаунт", if (isYtMode) primaryFg else secondaryFg, isYtMode, boldYt = true)
@@ -2003,6 +2088,44 @@ private fun YtRadioOptionRow(title: String, subtitle: String, selected: Boolean,
             onClick = { NothingHaptics.tick(); onClick() },
             colors = RadioButtonDefaults.colors(selectedColor = Color(0xFF3EA6FF), unselectedColor = Color(0xFF909090))
         )
+    }
+}
+
+@Composable
+private fun QuickSettingsTile(
+    icon: ImageVector,
+    tint: Color,
+    title: String,
+    status: String,
+    primaryFg: Color,
+    secondaryFg: Color,
+    isLight: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val fill = if (isLight) Color(0xFAFFFFFF) else Color(0xEB15151B)
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = fill,
+        border = BorderStroke(0.65.dp, if (isLight) Color(0xFFE2E2EC) else Color(0x20FFFFFF)),
+        modifier = modifier.clip(RoundedCornerShape(18.dp)).bounceClickable(scaleDown = 0.96f, onClick = onClick)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(tint.copy(alpha = 0.18f))
+            ) {
+                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, color = primaryFg, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(status, color = secondaryFg, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
     }
 }
 

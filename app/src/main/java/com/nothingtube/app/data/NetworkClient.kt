@@ -70,9 +70,12 @@ object NetworkClient {
             .followSslRedirects(true)
             .addInterceptor { chain ->
                 val original = chain.request()
+                val isInternalProbe = original.header(DpiAutoReconnect.INTERNAL_PROBE_HEADER) != null
                 val host = original.url.host.lowercase(Locale.US)
                 val isYtHost = host.endsWith("youtube.com") || host.endsWith("youtubei.googleapis.com")
+                val isBypassHost = isYtHost || host.endsWith("ytimg.com") || host.endsWith("ggpht.com") || host.endsWith("googlevideo.com")
                 val rb = original.newBuilder()
+                if (isInternalProbe) rb.removeHeader(DpiAutoReconnect.INTERNAL_PROBE_HEADER)
                 if (original.header("User-Agent") == null) {
                     rb.header("User-Agent", USER_AGENT)
                 }
@@ -93,12 +96,17 @@ object NetworkClient {
                     val ms = (System.nanoTime() - started) / 1_000_000L
                     totalLatencyMs.addAndGet(ms)
                     timedRequests.incrementAndGet()
-                    if (!resp.isSuccessful && resp.code != 404) {
+                    if (resp.isSuccessful && !isInternalProbe && isBypassHost) {
+                        DpiAutoReconnect.onYouTubeSuccess()
+                    } else if (!resp.isSuccessful && resp.code != 404) {
                         failedRequests.incrementAndGet()
                     }
                     resp
                 } catch (t: Throwable) {
                     failedRequests.incrementAndGet()
+                    if (!isInternalProbe && isBypassHost) {
+                        DpiAutoReconnect.onYouTubeNetworkFailure(t)
+                    }
                     throw t
                 }
             }
