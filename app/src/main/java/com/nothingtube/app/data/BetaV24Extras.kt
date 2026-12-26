@@ -112,6 +112,9 @@ object UiStyleManager {
     private const val KEY_CUSTOM_SHOW_META = "custom_show_meta"
     private const val KEY_CUSTOM_SHOW_PROGRESS = "custom_show_progress"
     private const val KEY_CUSTOM_SHOW_MENU = "custom_show_menu"
+    private const val KEY_PARALLAX_HERO_ENABLED = "parallax_hero_enabled_v1"
+    private const val KEY_PARALLAX_ART_THEME = "parallax_art_theme_v1"
+    private const val KEY_HIGHRES_COVER_PATH = "highres_cover_path_v1"
     private const val KEY_THREE_MODES_MIGRATED = "three_modes_migrated_v3"
 
     @Volatile private var prefs: SharedPreferences? = null
@@ -161,6 +164,15 @@ object UiStyleManager {
     private val _customShowMenuBtn = MutableStateFlow(true)
     val customShowMenuBtn: StateFlow<Boolean> = _customShowMenuBtn.asStateFlow()
 
+    private val _parallaxHeroEnabled = MutableStateFlow(true)
+    val parallaxHeroEnabled: StateFlow<Boolean> = _parallaxHeroEnabled.asStateFlow()
+
+    private val _parallaxArtTheme = MutableStateFlow("obsidian")
+    val parallaxArtTheme: StateFlow<String> = _parallaxArtTheme.asStateFlow()
+
+    private val _highResCoverPath = MutableStateFlow("")
+    val highResCoverPath: StateFlow<String> = _highResCoverPath.asStateFlow()
+
     fun init(context: Context) {
         if (prefs != null) return
         synchronized(this) {
@@ -191,6 +203,10 @@ object UiStyleManager {
             _customShowMeta.value = sp.getBoolean(KEY_CUSTOM_SHOW_META, true)
             _customShowProgress.value = sp.getBoolean(KEY_CUSTOM_SHOW_PROGRESS, true)
             _customShowMenuBtn.value = sp.getBoolean(KEY_CUSTOM_SHOW_MENU, true)
+            _parallaxHeroEnabled.value = sp.getBoolean(KEY_PARALLAX_HERO_ENABLED, true)
+            val savedArt = sp.getString(KEY_PARALLAX_ART_THEME, "obsidian") ?: "obsidian"
+            _parallaxArtTheme.value = if (savedArt in listOf("obsidian", "nocturnal", "alpine", "custom_4k")) savedArt else "obsidian"
+            _highResCoverPath.value = sp.getString(KEY_HIGHRES_COVER_PATH, "") ?: ""
         }
     }
 
@@ -247,6 +263,22 @@ object UiStyleManager {
     fun setCustomShowMenuBtn(show: Boolean) {
         _customShowMenuBtn.value = show
         prefs?.edit()?.putBoolean(KEY_CUSTOM_SHOW_MENU, show)?.apply()
+    }
+
+    fun setParallaxHeroEnabled(enabled: Boolean) {
+        _parallaxHeroEnabled.value = enabled
+        prefs?.edit()?.putBoolean(KEY_PARALLAX_HERO_ENABLED, enabled)?.apply()
+    }
+
+    fun setParallaxArtTheme(theme: String) {
+        val safe = if (theme in listOf("obsidian", "nocturnal", "alpine", "custom_4k")) theme else "obsidian"
+        _parallaxArtTheme.value = safe
+        prefs?.edit()?.putString(KEY_PARALLAX_ART_THEME, safe)?.apply()
+    }
+
+    fun setHighResCoverPath(path: String) {
+        _highResCoverPath.value = path
+        prefs?.edit()?.putString(KEY_HIGHRES_COVER_PATH, path)?.apply()
     }
 
     fun resetCustomStyle() {

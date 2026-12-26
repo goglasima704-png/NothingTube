@@ -247,6 +247,26 @@ fun SettingsScreen(
         }
     }
 
+    val pickHighResCover = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                com.nothingtube.app.ui.components.saveHighResCoverImage(context, uri)
+            }
+            if (saved != null) {
+                UiStyleManager.setHighResCoverPath(saved.absolutePath)
+                UiStyleManager.setParallaxArtTheme("custom_4k")
+                UiStyleManager.setParallaxHeroEnabled(true)
+                NothingHaptics.confirm()
+                statusNote = "4K-обложка установлена"
+            } else {
+                statusNote = "Не удалось загрузить обложку"
+            }
+        }
+    }
+
     val pickWallpaper = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
@@ -802,6 +822,93 @@ fun SettingsScreen(
                                                 onSelectPreset = {},
                                                 showPresets = false
                                             )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        item {
+                            val parallaxOn by UiStyleManager.parallaxHeroEnabled.collectAsState()
+                            val artTheme by UiStyleManager.parallaxArtTheme.collectAsState()
+                            val coverPath by UiStyleManager.highResCoverPath.collectAsState()
+                            val hasCover = coverPath.isNotBlank() && File(coverPath).exists()
+                            GroupLabel("4K-обложки и 2.5D-параллакс", secondaryFg, isYtMode)
+                            AdaptiveGroupContainer(isYtMode, isLight) {
+                                AdaptiveSwitchRow(
+                                    title = "2.5D-обложка в шапке ленты",
+                                    subtitle = "Трёхслойная сцена с параллаксом и плавным сворачиванием",
+                                    checked = parallaxOn,
+                                    primaryFg = primaryFg,
+                                    secondaryFg = secondaryFg,
+                                    accent = switchAccent,
+                                    onCheckedChange = { UiStyleManager.setParallaxHeroEnabled(it) }
+                                )
+                                AnimatedVisibility(visible = parallaxOn, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                                    Column {
+                                        AdaptiveDivider(isYtMode, isLight, indented = false)
+                                        Box(modifier = Modifier.padding(14.dp)) {
+                                            com.nothingtube.app.ui.components.ParallaxFeedHeroStage(
+                                                themeId = artTheme,
+                                                customCoverPath = coverPath,
+                                                categoryLabel = "NothingTube",
+                                                accentColor = liveAccent,
+                                                liteMode = liteMode,
+                                                onOpenCustomize = {},
+                                                stageHeight = 132.dp
+                                            )
+                                        }
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = 14.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            items(
+                                                listOf(
+                                                    "obsidian" to "Обсидиан",
+                                                    "nocturnal" to "Ночной залив",
+                                                    "alpine" to "Альпы",
+                                                    "custom_4k" to "Своя 4K"
+                                                )
+                                            ) { (id, label) ->
+                                                AdaptiveChip(label, artTheme == id, switchAccent, isLight, isYtMode) {
+                                                    UiStyleManager.setParallaxArtTheme(id)
+                                                }
+                                            }
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(switchAccent)
+                                                    .bounceClickable(scaleDown = 0.96f) { pickHighResCover.launch("image/*") }
+                                                    .padding(vertical = 11.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (hasCover) "Сменить 4K-обложку" else "Загрузить 4K-обложку из галереи",
+                                                    color = if (switchAccent.luminance() > 0.72f) Color(0xFF0F0F0F) else Color.White,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = 13.5.sp
+                                                )
+                                            }
+                                            if (hasCover) {
+                                                Box(
+                                                    contentAlignment = Alignment.Center,
+                                                    modifier = Modifier
+                                                        .size(42.dp)
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .background(if (isLight) Color(0xFFEEEEF2) else Color(0xFF26262E))
+                                                        .bounceClickable(scaleDown = 0.92f) {
+                                                            try { File(coverPath).delete() } catch (_: Throwable) {}
+                                                            UiStyleManager.setHighResCoverPath("")
+                                                            if (artTheme == "custom_4k") UiStyleManager.setParallaxArtTheme("obsidian")
+                                                            statusNote = "4K-обложка удалена"
+                                                        }
+                                                ) {
+                                                    Icon(Icons.Rounded.Delete, contentDescription = "Удалить", tint = Color(0xFFFF453A), modifier = Modifier.size(18.dp))
+                                                }
+                                            }
                                         }
                                     }
                                 }

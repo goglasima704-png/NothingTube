@@ -1,5 +1,6 @@
 package com.nothingtube.app.ui.components
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -195,6 +196,14 @@ fun NothingWatchedVideoCard(
         animationSpec = tween(160, easing = CardEaseOut),
         label = "cardScale"
     )
+    val revealProgress = remember(videoUrl ?: title) { Animatable(if (fastMode) 1f else 0f) }
+    LaunchedEffect(videoUrl ?: title, fastMode) {
+        if (fastMode) {
+            revealProgress.snapTo(1f)
+        } else if (revealProgress.value < 1f) {
+            revealProgress.animateTo(1f, animationSpec = tween(210, easing = CardEaseOut))
+        }
+    }
     val subtitleLine = remember(channel, meta) {
         if (meta.isNotBlank()) "$channel · $meta" else channel
     }
@@ -207,8 +216,12 @@ fun NothingWatchedVideoCard(
             .fillMaxWidth()
             .graphicsLayer {
                 if (!fastMode) {
-                    scaleX = cardScale
-                    scaleY = cardScale
+                    val p = revealProgress.value
+                    alpha = p
+                    translationY = (1f - p) * 18f
+                    val combinedScale = cardScale * (0.98f + 0.02f * p)
+                    scaleX = combinedScale
+                    scaleY = combinedScale
                 }
             }
             .clip(cardShape)
