@@ -297,7 +297,7 @@ internal fun TranscriptSearchSheet(
         Surface(
             shape = if (isYtMode && !isFullscreen) RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp) else RoundedCornerShape(24.dp),
             color = sheetFill,
-            border = if (isYtMode) null else BorderStroke(1.dp, sheetBorder),
+            border = if (isYtMode || !isLight) null else BorderStroke(0.7.dp, NothingColors.BorderSubtle),
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 520.dp)
@@ -406,7 +406,6 @@ internal fun TranscriptSearchSheet(
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(13.dp))
                                         .background(NothingColors.SurfaceElevated)
-                                        .border(0.75.dp, NothingColors.Border, RoundedCornerShape(13.dp))
                                         .bounceClickable(scaleDown = 0.98f) {
                                             NothingHaptics.tick()
                                             onSeekTo(cue.startSec)
@@ -476,7 +475,7 @@ internal fun HeatmapPeaksSheet(
         Surface(
             shape = RoundedCornerShape(24.dp),
             color = sheetFill,
-            border = BorderStroke(1.dp, sheetBorder),
+            border = if (!isLight) null else BorderStroke(0.7.dp, NothingColors.BorderSubtle),
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 460.dp)

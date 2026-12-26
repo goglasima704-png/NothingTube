@@ -1,6 +1,5 @@
 package com.nothingtube.app.ui.components
 
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -43,7 +42,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -58,6 +56,7 @@ import coil.request.ImageRequest
 import com.nothingtube.app.data.AppSettings
 import com.nothingtube.app.data.DeArrowManager
 import com.nothingtube.app.data.NothingHaptics
+import com.nothingtube.app.data.UiStyleManager
 import com.nothingtube.app.data.UserLibraryManager
 import com.nothingtube.app.data.WatchHistoryManager
 import com.nothingtube.app.ui.theme.NothingColors
@@ -67,7 +66,7 @@ private val CompactCardShape = RoundedCornerShape(16.dp)
 private val InnerThumbShape = RoundedCornerShape(14.dp)
 private val CompactThumbShape = RoundedCornerShape(11.dp)
 private val DurationBadgeShape = RoundedCornerShape(6.dp)
-private val VignetteBrush = Brush.verticalGradient(listOf(Color.Transparent, Color(0x7A000000)))
+private val EdgeCardShape = RoundedCornerShape(0.dp)
 private val CardEaseOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -88,27 +87,21 @@ fun NothingWatchedVideoCard(
 ) {
     val context = LocalContext.current
     val compactCards by AppSettings.compactFeedCards.collectAsState()
-    val uiPreset by com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState()
-    val customFeedStyle by com.nothingtube.app.data.UiStyleManager.customFeedStyle.collectAsState()
+    val uiPreset by UiStyleManager.uiPreset.collectAsState()
+    val customFeedStyle by UiStyleManager.customFeedStyle.collectAsState()
     val isCustomPreset = uiPreset == "custom"
-    val customCardRadius by com.nothingtube.app.data.UiStyleManager.customCardRadius.collectAsState()
-    val customThumbRadius by com.nothingtube.app.data.UiStyleManager.customThumbRadius.collectAsState()
-    val customCardAlpha by com.nothingtube.app.data.UiStyleManager.customCardAlpha.collectAsState()
-    val customFontScale by com.nothingtube.app.data.UiStyleManager.customFontScale.collectAsState()
-    val customAvatarSize by com.nothingtube.app.data.UiStyleManager.customAvatarSize.collectAsState()
-    val customShowAvatar by com.nothingtube.app.data.UiStyleManager.customShowAvatar.collectAsState()
-    val customShowDuration by com.nothingtube.app.data.UiStyleManager.customShowDuration.collectAsState()
-    val customShowMeta by com.nothingtube.app.data.UiStyleManager.customShowMeta.collectAsState()
-    val customShowProgress by com.nothingtube.app.data.UiStyleManager.customShowProgress.collectAsState()
-    val customShowMenu by com.nothingtube.app.data.UiStyleManager.customShowMenuBtn.collectAsState()
-    val effFontScale = if (isCustomPreset) customFontScale else 1f
-    val effShowAvatar = if (isCustomPreset) customShowAvatar else true
-    val effShowDuration = if (isCustomPreset) customShowDuration else true
-    val effShowMeta = if (isCustomPreset) customShowMeta else true
-    val effShowProgress = if (isCustomPreset) customShowProgress else true
-    val effShowMenu = if (isCustomPreset) customShowMenu else true
-    val effAvatarDp = if (isCustomPreset) customAvatarSize.dp else 36.dp
-    val isYtEdgeCard = !compactCards && com.nothingtube.app.data.UiStyleManager.effectiveFeedStyle(uiPreset, customFeedStyle) == "youtube"
+    val customCardRadius = if (isCustomPreset) UiStyleManager.customCardRadius.collectAsState().value else 20
+    val customThumbRadius = if (isCustomPreset) UiStyleManager.customThumbRadius.collectAsState().value else 14
+    val customCardAlpha = if (isCustomPreset) UiStyleManager.customCardAlpha.collectAsState().value else 0.90f
+    val effFontScale = if (isCustomPreset) UiStyleManager.customFontScale.collectAsState().value else 1f
+    val effAvatarDp = if (isCustomPreset) UiStyleManager.customAvatarSize.collectAsState().value.dp else 36.dp
+    val effShowAvatar = if (isCustomPreset) UiStyleManager.customShowAvatar.collectAsState().value else true
+    val effShowDuration = if (isCustomPreset) UiStyleManager.customShowDuration.collectAsState().value else true
+    val effShowMeta = if (isCustomPreset) UiStyleManager.customShowMeta.collectAsState().value else true
+    val effShowProgress = if (isCustomPreset) UiStyleManager.customShowProgress.collectAsState().value else true
+    val effShowMenu = if (isCustomPreset) UiStyleManager.customShowMenuBtn.collectAsState().value else true
+
+    val isYtEdgeCard = !compactCards && UiStyleManager.effectiveFeedStyle(uiPreset, customFeedStyle) == "youtube"
     val cardProgressAccent = if (isYtEdgeCard) Color(0xFFFF0033) else NothingColors.Red
     val antiClickbaitEnabled by AppSettings.antiClickbaitEnabled.collectAsState()
     val turboScroll by com.nothingtube.app.data.DevModeManager.turboScrollEnabled.collectAsState()
@@ -155,26 +148,29 @@ fun NothingWatchedVideoCard(
         if (effectiveThumbUrl.isNullOrBlank()) null
         else ImageRequest.Builder(context)
             .data(effectiveThumbUrl)
-            .size(if (compactCards) 320 else if (liteMode) 480 else 720, if (compactCards) 180 else if (liteMode) 270 else 405)
+            .size(if (compactCards) 320 else if (liteMode) 480 else 640, if (compactCards) 180 else if (liteMode) 270 else 360)
             .precision(coil.size.Precision.INEXACT)
-            .crossfade(if (fastMode) 0 else 60)
+            .crossfade(if (fastMode) 0 else 50)
             .allowHardware(true)
             .build()
     }
+    val customCardShape = remember(customCardRadius) { RoundedCornerShape(customCardRadius.dp) }
+    val effInnerThumbShape = remember(isCustomPreset, customThumbRadius) {
+        if (isCustomPreset) RoundedCornerShape(customThumbRadius.dp) else InnerThumbShape
+    }
     val cardShape = when {
-        isCustomPreset && !isYtEdgeCard -> RoundedCornerShape(customCardRadius.dp)
+        isCustomPreset && !isYtEdgeCard -> customCardShape
         compactCards -> CompactCardShape
-        isYtEdgeCard -> RoundedCornerShape(0.dp)
+        isYtEdgeCard -> EdgeCardShape
         else -> FullCardShape
     }
-    val effInnerThumbShape = if (isCustomPreset) RoundedCornerShape(customThumbRadius.dp) else InnerThumbShape
     val cardFill = when {
         isYtEdgeCard -> Color.Transparent
-        isCustomPreset -> (if (isLight) NothingColors.Surface else Color(0xFF111318)).copy(alpha = customCardAlpha)
+        isCustomPreset -> (if (isLight) NothingColors.Surface else Color(0xFF12151C)).copy(alpha = customCardAlpha)
         isLight -> NothingColors.Surface
-        else -> NothingColors.Surface.copy(alpha = 0.94f)
+        else -> Color(0xE812151C)
     }
-    val cardBorder = if (isYtEdgeCard) null else BorderStroke(0.7.dp, NothingColors.BorderSubtle)
+    val cardBorder = if (isYtEdgeCard || !isLight) null else BorderStroke(0.7.dp, NothingColors.BorderSubtle)
     val resolvedQuickUrl = remember(videoUrl, thumbnailUrl) {
         videoUrl?.takeIf { it.isNotBlank() && !it.startsWith("file://") }
             ?: DeArrowManager.extractVideoId(videoUrl, thumbnailUrl)?.let { "https://www.youtube.com/watch?v=$it" }
@@ -186,24 +182,11 @@ fun NothingWatchedVideoCard(
     var showQuickMenu by remember(resolvedQuickUrl) { mutableStateOf(false) }
     val cardInteraction = remember { MutableInteractionSource() }
     val isPressed by cardInteraction.collectIsPressedAsState()
-    val thumbZoom by animateFloatAsState(
-        targetValue = if (isPressed && !fastMode) 1.02f else 1f,
-        animationSpec = tween(170, easing = CardEaseOut),
-        label = "thumbZoom"
-    )
     val cardScale by animateFloatAsState(
-        targetValue = if (isPressed && !fastMode) 0.988f else 1f,
-        animationSpec = tween(160, easing = CardEaseOut),
+        targetValue = if (isPressed && !fastMode) 0.986f else 1f,
+        animationSpec = tween(140, easing = CardEaseOut),
         label = "cardScale"
     )
-    val revealProgress = remember(videoUrl ?: title) { Animatable(if (fastMode) 1f else 0f) }
-    LaunchedEffect(videoUrl ?: title, fastMode) {
-        if (fastMode) {
-            revealProgress.snapTo(1f)
-        } else if (revealProgress.value < 1f) {
-            revealProgress.animateTo(1f, animationSpec = tween(210, easing = CardEaseOut))
-        }
-    }
     val subtitleLine = remember(channel, meta) {
         if (meta.isNotBlank()) "$channel · $meta" else channel
     }
@@ -214,16 +197,13 @@ fun NothingWatchedVideoCard(
         border = cardBorder,
         modifier = modifier
             .fillMaxWidth()
-            .graphicsLayer {
-                if (!fastMode) {
-                    val p = revealProgress.value
-                    alpha = p
-                    translationY = (1f - p) * 18f
-                    val combinedScale = cardScale * (0.98f + 0.02f * p)
-                    scaleX = combinedScale
-                    scaleY = combinedScale
+            .then(
+                if (fastMode) Modifier
+                else Modifier.graphicsLayer {
+                    scaleX = cardScale
+                    scaleY = cardScale
                 }
-            }
+            )
             .clip(cardShape)
             .combinedClickable(
                 interactionSource = cardInteraction,
@@ -262,21 +242,9 @@ fun NothingWatchedVideoCard(
                                     thumbFallback = true
                                 }
                             },
-                            modifier = Modifier.fillMaxSize().graphicsLayer {
-                                if (!fastMode) {
-                                    scaleX = thumbZoom
-                                    scaleY = thumbZoom
-                                }
-                            }
+                            modifier = Modifier.fillMaxSize()
                         )
                     }
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(26.dp)
-                            .background(VignetteBrush)
-                    )
                     if (isSavedLater) {
                         Box(
                             contentAlignment = Alignment.Center,
@@ -410,27 +378,13 @@ fun NothingWatchedVideoCard(
                                     thumbFallback = true
                                 }
                             },
-                            modifier = Modifier.fillMaxSize().graphicsLayer {
-                                if (!fastMode) {
-                                    scaleX = thumbZoom
-                                    scaleY = thumbZoom
-                                }
-                            }
+                            modifier = Modifier.fillMaxSize()
                         )
                     }
                     if (isPreviewActive && !isLive && !fastMode && !resolvedQuickUrl.isNullOrBlank()) {
                         FeedLivePreviewOverlay(
                             videoUrl = resolvedQuickUrl,
                             modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                    if (!isYtEdgeCard) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .height(44.dp)
-                                .background(VignetteBrush)
                         )
                     }
                     if (isSavedLater) {
@@ -478,7 +432,7 @@ fun NothingWatchedVideoCard(
                                 modifier = Modifier
                                     .fillMaxHeight()
                                     .fillMaxWidth(clampedProgress)
-                                    .clip(if (isYtEdgeCard) RoundedCornerShape(0.dp) else CircleShape)
+                                    .clip(if (isYtEdgeCard) EdgeCardShape else CircleShape)
                                     .background(cardProgressAccent)
                             )
                         }

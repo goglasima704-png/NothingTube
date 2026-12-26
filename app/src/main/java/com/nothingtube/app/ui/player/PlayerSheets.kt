@@ -225,7 +225,7 @@ internal fun YouTubePlayerSettingsSheet(
         Surface(
             shape = if (isYtMode && !isFullscreen) RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp) else RoundedCornerShape(24.dp),
             color = sheetFill,
-            border = if (isYtMode) null else BorderStroke(1.dp, sheetBorder),
+            border = if (isYtMode || !isLight) null else BorderStroke(0.7.dp, NothingColors.BorderSubtle),
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = if (isYtMode && !isFullscreen) 560.dp else 430.dp)
@@ -784,16 +784,11 @@ internal fun YouTubeCommentsSheet(
         isYtComments && isLight -> Color.White
         isYtComments -> Color(0xFF0F0F0F)
         isLight -> Color(0xFAFFFFFF)
-        else -> Color(0xEE0D0D13)
+        else -> Color(0xF5111318)
     }
-    val sheetBorder = if (isYtComments) Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent)) else Brush.verticalGradient(
-        listOf(
-            accent.copy(alpha = 0.55f),
-            if (isLight) NothingColors.Border else Color(0x18FFFFFF)
-        )
-    )
-    val tileFill = if (isYtComments) Color.Transparent else if (isLight) Color(0xFFF1F1F7) else Color(0x18FFFFFF)
-    val tileBorder = if (isYtComments) Color.Transparent else if (isLight) NothingColors.Border else Color(0x22FFFFFF)
+    val sheetBorder = Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
+    val tileFill = if (isYtComments) Color.Transparent else if (isLight) Color(0xFFF1F1F7) else Color(0xFF191C24)
+    val tileBorder = Color.Transparent
 
     Box(
         contentAlignment = Alignment.BottomCenter,
@@ -825,7 +820,7 @@ internal fun YouTubeCommentsSheet(
         Surface(
             shape = if (attachBelowVideo) RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp) else RoundedCornerShape(24.dp),
             color = sheetFill,
-            border = BorderStroke(1.dp, sheetBorder),
+            border = if (isYtComments || !isLight) null else BorderStroke(0.7.dp, NothingColors.BorderSubtle),
             modifier = Modifier
                 .fillMaxWidth()
                 .then(if (attachBelowVideo) Modifier.fillMaxHeight() else Modifier.fillMaxHeight(0.84f))
@@ -946,12 +941,7 @@ internal fun YouTubeCommentsSheet(
                         )
                     }
                 }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(0.8.dp)
-                        .background(if (isLight) NothingColors.BorderSubtle else Color(0x18FFFFFF))
-                )
+
 
                 when {
                     isDisabled -> {
@@ -995,12 +985,9 @@ internal fun YouTubeCommentsSheet(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .then(if (liteMode) Modifier else Modifier.animateItemPlacement(spring(dampingRatio = 0.84f, stiffness = 380f)))
-                                        .animateContentSize(animationSpec = spring(dampingRatio = 0.85f, stiffness = 360f))
-                                        .clip(RoundedCornerShape(18.dp))
+                                        .clip(RoundedCornerShape(16.dp))
                                         .background(tileFill)
-                                        .border(0.75.dp, tileBorder, RoundedCornerShape(18.dp))
-                                        .padding(horizontal = 12.dp, vertical = 11.dp)
+                                        .padding(horizontal = 13.dp, vertical = 11.dp)
                                 ) {
                                     YtCommentItemView(
                                         item = item,

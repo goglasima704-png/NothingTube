@@ -10,7 +10,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -54,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.nothingtube.app.data.AppSettings
 import com.nothingtube.app.ui.theme.NothingColors
 
 private val CalmEaseOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
@@ -115,15 +115,15 @@ fun NothingPillTag(
     val targetBg = if (accent) {
         NothingColors.Red
     } else {
-        if (isLight) Color(0xFFEDEEF2) else Color(0xFF191C23)
+        if (isLight) Color(0xFFEDEEF2) else Color(0xD8181B24)
     }
     val bg by androidx.compose.animation.animateColorAsState(
         targetValue = targetBg,
-        animationSpec = tween(180, easing = CalmEaseOut),
+        animationSpec = tween(160, easing = CalmEaseOut),
         label = "pillBg"
     )
     val onAccentFg = if (NothingColors.Red.luminance() > 0.62f) Color(0xFF111318) else Color(0xFFF6F7F9)
-    val borderStroke = if (accent) null else BorderStroke(0.7.dp, NothingColors.BorderSubtle)
+    val borderStroke = if (accent || !isLight) null else BorderStroke(0.7.dp, NothingColors.BorderSubtle)
     Surface(
         shape = CircleShape,
         color = bg,
@@ -156,21 +156,22 @@ fun NothingVideoCard(
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
+    val isLight = NothingColors.isLightTheme
     val turboScroll by com.nothingtube.app.data.DevModeManager.turboScrollEnabled.collectAsState()
     val thumbReq = remember(thumbnailUrl, turboScroll) {
         if (thumbnailUrl.isNullOrBlank()) null
         else ImageRequest.Builder(context)
             .data(thumbnailUrl)
-            .size(720, 405)
+            .size(640, 360)
             .precision(coil.size.Precision.INEXACT)
-            .crossfade(if (turboScroll) 0 else 70)
+            .crossfade(if (turboScroll) 0 else 50)
             .allowHardware(true)
             .build()
     }
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = NothingColors.Surface,
-        border = BorderStroke(0.7.dp, NothingColors.BorderSubtle),
+        color = if (isLight) NothingColors.Surface else Color(0xE812151C),
+        border = if (isLight) BorderStroke(0.7.dp, NothingColors.BorderSubtle) else null,
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
@@ -238,7 +239,7 @@ fun NothingVideoCard(
                         AsyncImage(
                             model = ImageRequest.Builder(context)
                                 .data(avatarUrl)
-                                .crossfade(true)
+                                .crossfade(false)
                                 .build(),
                             contentDescription = channel,
                             contentScale = ContentScale.Crop,
@@ -275,21 +276,27 @@ fun NothingVideoCard(
 
 @Composable
 fun NothingSkeletonCard() {
-    val transition = rememberInfiniteTransition(label = "nothing_pulse")
-    val pulseAlpha by transition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 0.72f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(900, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse_alpha"
-    )
-    val baseBlock = if (NothingColors.isLightTheme) Color(0xFFE3E5EC) else Color(0xFF1F232C)
+    val liteMode by AppSettings.liteModeEnabled.collectAsState()
+    val isLight = NothingColors.isLightTheme
+    val pulseAlpha = if (liteMode) {
+        0.55f
+    } else {
+        val transition = rememberInfiniteTransition(label = "nothing_pulse")
+        transition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 0.72f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(900, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "pulse_alpha"
+        ).value
+    }
+    val baseBlock = if (isLight) Color(0xFFE3E5EC) else Color(0xFF1F232C)
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = NothingColors.Surface,
-        border = BorderStroke(0.7.dp, NothingColors.BorderSubtle),
+        color = if (isLight) NothingColors.Surface else Color(0xE812151C),
+        border = if (isLight) BorderStroke(0.7.dp, NothingColors.BorderSubtle) else null,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.graphicsLayer { alpha = pulseAlpha }) {
@@ -335,10 +342,11 @@ fun NothingBottomBar(
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isLight = NothingColors.isLightTheme
     Surface(
         shape = CircleShape,
         color = NothingColors.Surface.copy(alpha = 0.96f),
-        border = BorderStroke(0.75.dp, NothingColors.BorderSubtle),
+        border = if (isLight) BorderStroke(0.75.dp, NothingColors.BorderSubtle) else null,
         modifier = modifier
     ) {
         Row(

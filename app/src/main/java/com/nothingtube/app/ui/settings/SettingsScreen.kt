@@ -37,15 +37,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.graphics.PointMode
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -1525,14 +1520,6 @@ private fun MainSettingsPage(
     }
     val modBadgeCol = if (isYtMode) Color(0xFF3EA6FF) else (if (liveAccent.luminance() < 0.16f) Color(0xFF30D158) else liveAccent)
     val mainListState = rememberLazyListState()
-    val isMainScrolled by remember {
-        derivedStateOf { mainListState.firstVisibleItemIndex > 0 || mainListState.firstVisibleItemScrollOffset > 12 }
-    }
-    val mainHeaderBg by animateColorAsState(
-        targetValue = if (isMainScrolled && !isYtMode) NothingColors.Black.copy(alpha = 0.90f) else Color.Transparent,
-        animationSpec = tween(180, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)),
-        label = "settingsMainHdrBg"
-    )
 
     val searchItems = remember {
         listOf(
@@ -1620,55 +1607,44 @@ private fun MainSettingsPage(
                 }
             }
         } else {
-            Column(modifier = Modifier.fillMaxWidth().background(mainHeaderBg)) {
-                Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text("Настройки", color = primaryFg, fontWeight = FontWeight.ExtraBold, fontSize = 27.sp, letterSpacing = (-0.6).sp, maxLines = 1, softWrap = false, modifier = Modifier.weight(1f))
-                        val hasUpd = updaterState.availableRelease != null
-                        Text(
-                            text = if (hasUpd) "Доступно обновление" else "v$appVersion",
-                            color = if (hasUpd) Color(0xFF30D158) else secondaryFg,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 12.5.sp,
-                            style = TextStyle(fontFeatureSettings = "tnum"),
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable(onClick = onUpdateClick)
-                                .padding(horizontal = 6.dp, vertical = 4.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    val searchBrush = if (isLight) {
-                        Brush.verticalGradient(listOf(Color(0xFFEBEDF2), Color(0xFFF3F4F8)))
-                    } else {
-                        Brush.verticalGradient(listOf(Color(0xFF14171F), Color(0xFF1A1E28)))
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
+            Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                    Text("Настройки", color = primaryFg, fontWeight = FontWeight.ExtraBold, fontSize = 27.sp, letterSpacing = (-0.6).sp, maxLines = 1, softWrap = false, modifier = Modifier.weight(1f))
+                    val hasUpd = updaterState.availableRelease != null
+                    Text(
+                        text = if (hasUpd) "Доступно обновление" else "v$appVersion",
+                        color = if (hasUpd) Color(0xFF30D158) else secondaryFg,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 12.5.sp,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(searchBrush)
-                            .matteSurfaceTexture(isLight = isLight, alpha = 0.55f)
-                            .border(0.75.dp, Brush.verticalGradient(listOf(NothingColors.BorderSubtle, NothingColors.Border)), RoundedCornerShape(14.dp))
-                            .padding(horizontal = 13.dp)
-                    ) {
-                        Icon(Icons.Rounded.Search, contentDescription = null, tint = secondaryFg, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(9.dp))
-                        Box(modifier = Modifier.weight(1f)) {
-                            if (searchQuery.isEmpty()) Text("Поиск настроек", color = secondaryFg, fontSize = 14.sp, maxLines = 1)
-                            BasicTextField(value = searchQuery, onValueChange = onSearchChange, singleLine = true, textStyle = TextStyle(color = primaryFg, fontSize = 14.sp), cursorBrush = SolidColor(switchAccent), modifier = Modifier.fillMaxWidth())
-                        }
-                        if (searchQuery.isNotEmpty()) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Очистить", tint = secondaryFg, modifier = Modifier.size(18.dp).clickable { onSearchChange("") })
-                        }
-                    }
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onUpdateClick)
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                    )
                 }
-                if (isMainScrolled) {
-                    Box(modifier = Modifier.fillMaxWidth().height(0.7.dp).background(NothingColors.BorderSubtle))
+                Spacer(modifier = Modifier.height(10.dp))
+                val searchFill = if (isLight) Color(0xFFECEEF3) else Color(0xDC161922)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(searchFill)
+                        .padding(horizontal = 13.dp)
+                ) {
+                    Icon(Icons.Rounded.Search, contentDescription = null, tint = secondaryFg, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(9.dp))
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (searchQuery.isEmpty()) Text("Поиск настроек", color = secondaryFg, fontSize = 14.sp, maxLines = 1)
+                        BasicTextField(value = searchQuery, onValueChange = onSearchChange, singleLine = true, textStyle = TextStyle(color = primaryFg, fontSize = 14.sp), cursorBrush = SolidColor(switchAccent), modifier = Modifier.fillMaxWidth())
+                    }
+                    if (searchQuery.isNotEmpty()) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Очистить", tint = secondaryFg, modifier = Modifier.size(18.dp).clickable { onSearchChange("") })
+                    }
                 }
             }
         }
@@ -1724,26 +1700,14 @@ private fun MainSettingsPage(
                             Box(modifier = Modifier.fillMaxWidth().height(0.8.dp).background(ytDiv))
                         }
                     } else {
-                        val modSurfaceBrush = if (isLight) {
-                            Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFF5F6FA)))
-                        } else {
-                            Brush.verticalGradient(listOf(Color(0xFF1A1E28), Color(0xFF12151C)))
-                        }
-                        val modBorderBrush = Brush.verticalGradient(
-                            listOf(
-                                modBadgeCol.copy(alpha = if (isLight) 0.35f else 0.48f),
-                                if (isLight) NothingColors.Border else Color(0x18FFFFFF)
-                            )
-                        )
+                        val modFill = if (isLight) Color(0xFAFFFFFF) else Color(0xE8161922)
                         Surface(
                             shape = RoundedCornerShape(20.dp),
-                            color = Color.Transparent,
-                            border = BorderStroke(0.85.dp, modBorderBrush),
+                            color = modFill,
+                            border = if (isLight) BorderStroke(0.7.dp, NothingColors.BorderSubtle) else null,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(20.dp))
-                                .background(modSurfaceBrush)
-                                .matteSurfaceTexture(isLight = isLight, accentTint = modBadgeCol)
                                 .bounceClickable(scaleDown = 0.98f) { onOpenPage("mod") }
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 15.dp)) {
@@ -2133,55 +2097,6 @@ private fun YtRadioOptionRow(title: String, subtitle: String, selected: Boolean,
     }
 }
 
-private fun Modifier.matteSurfaceTexture(
-    isLight: Boolean,
-    alpha: Float = 1f,
-    accentTint: Color? = null
-): Modifier = drawWithCache {
-    val step = 11.dp.toPx().coerceAtLeast(10f)
-    val pts = ArrayList<Offset>(((size.width / step).toInt() + 1) * ((size.height / step).toInt() + 1))
-    var row = 0
-    var y = step * 0.5f
-    while (y < size.height) {
-        var x = if (row % 2 == 0) step * 0.5f else step
-        while (x < size.width) {
-            pts.add(Offset(x, y))
-            x += step
-        }
-        y += step
-        row++
-    }
-    val grainColor = if (isLight) Color(0x09111318).copy(alpha = 0.035f * alpha) else Color.White.copy(alpha = 0.032f * alpha)
-    val topSheen = Brush.verticalGradient(
-        colors = listOf(
-            if (isLight) Color.White.copy(alpha = 0.55f * alpha) else Color.White.copy(alpha = 0.055f * alpha),
-            Color.Transparent
-        ),
-        startY = 0f,
-        endY = (size.height * 0.45f).coerceAtLeast(1f)
-    )
-    val cornerGlow = accentTint?.let {
-        Brush.radialGradient(
-            colors = listOf(it.copy(alpha = if (isLight) 0.08f else 0.13f), Color.Transparent),
-            center = Offset(size.width * 0.14f, size.height * 0.25f),
-            radius = size.maxDimension * 0.55f
-        )
-    }
-    onDrawBehind {
-        drawRect(brush = topSheen)
-        if (cornerGlow != null) drawRect(brush = cornerGlow)
-        if (pts.isNotEmpty()) {
-            drawPoints(
-                points = pts,
-                pointMode = PointMode.Points,
-                color = grainColor,
-                strokeWidth = 1.2f,
-                cap = StrokeCap.Round
-            )
-        }
-    }
-}
-
 @Composable
 private fun QuickSettingsTile(
     icon: ImageVector,
@@ -2194,25 +2109,13 @@ private fun QuickSettingsTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val tileBrush = if (isLight) {
-        Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFF6F7FB)))
-    } else {
-        Brush.verticalGradient(listOf(Color(0xFF171A23), Color(0xFF111319)))
-    }
-    val tileBorder = Brush.verticalGradient(
-        listOf(
-            if (isLight) Color(0xFFDADDE6) else Color(0x26FFFFFF),
-            if (isLight) Color(0xFFE8EBF2) else Color(0x0BFFFFFF)
-        )
-    )
+    val tileFill = if (isLight) Color(0xFAFFFFFF) else Color(0xE6151821)
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = Color.Transparent,
-        border = BorderStroke(0.75.dp, tileBorder),
+        color = tileFill,
+        border = if (isLight) BorderStroke(0.7.dp, NothingColors.BorderSubtle) else null,
         modifier = modifier
             .clip(RoundedCornerShape(18.dp))
-            .background(tileBrush)
-            .matteSurfaceTexture(isLight = isLight, accentTint = tint)
             .bounceClickable(scaleDown = 0.975f, onClick = onClick)
     ) {
         Row(
@@ -2263,26 +2166,12 @@ private fun AdaptiveDivider(isYtMode: Boolean, isLight: Boolean, indented: Boole
 
 @Composable
 private fun InsetGroupCard(isLight: Boolean, content: @Composable ColumnScope.() -> Unit) {
-    val cardBrush = if (isLight) {
-        Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFF7F8FC)))
-    } else {
-        Brush.verticalGradient(listOf(Color(0xFF161921), Color(0xFF101218)))
-    }
-    val rimBrush = Brush.verticalGradient(
-        listOf(
-            if (isLight) Color(0xFFDADDE6) else Color(0x22FFFFFF),
-            if (isLight) Color(0xFFE9ECF3) else Color(0x09FFFFFF)
-        )
-    )
+    val fill = if (isLight) Color(0xFAFFFFFF) else Color(0xE6141720)
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = Color.Transparent,
-        border = BorderStroke(0.75.dp, rimBrush),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(cardBrush)
-            .matteSurfaceTexture(isLight = isLight)
+        color = fill,
+        border = if (isLight) BorderStroke(0.7.dp, NothingColors.BorderSubtle) else null,
+        modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth(), content = content)
     }
@@ -2290,7 +2179,7 @@ private fun InsetGroupCard(isLight: Boolean, content: @Composable ColumnScope.()
 
 @Composable
 private fun InsetDivider(isLight: Boolean, indented: Boolean = true) {
-    Box(modifier = Modifier.fillMaxWidth().padding(start = if (indented) 60.dp else 16.dp, end = 16.dp).height(0.65.dp).background(NothingColors.BorderSubtle))
+    Box(modifier = Modifier.fillMaxWidth().padding(start = if (indented) 60.dp else 16.dp, end = 16.dp).height(0.55.dp).background(if (isLight) Color(0xFFE8EAF0) else Color(0x0EFFFFFF)))
 }
 
 @Composable
@@ -2461,44 +2350,26 @@ private fun SettingsSubPage(
     val ytBg = if (isLight) Color.White else Color(0xFF0F0F0F)
     val ytDiv = if (isLight) Color(0xFFE5E5E5) else Color(0xFF242424)
     val subListState = rememberLazyListState()
-    val isSubScrolled by remember {
-        derivedStateOf { subListState.firstVisibleItemIndex > 0 || subListState.firstVisibleItemScrollOffset > 12 }
-    }
-    val subHdrBg by animateColorAsState(
-        targetValue = if (!isYtMode && isSubScrolled) NothingColors.Black.copy(alpha = 0.90f) else Color.Transparent,
-        animationSpec = tween(180, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)),
-        label = "subHdrBg"
-    )
     Column(modifier = Modifier.fillMaxSize().then(if (isYtMode) Modifier.background(ytBg).navigationBarsPadding() else Modifier)) {
-        Column(modifier = Modifier.fillMaxWidth().background(subHdrBg)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = if (isYtMode) 8.dp else 16.dp, vertical = 10.dp)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = if (isYtMode) 8.dp else 16.dp, vertical = 10.dp)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(if (isYtMode) 40.dp else 36.dp)
+                    .clip(CircleShape)
+                    .then(if (isYtMode) Modifier else Modifier.background(if (isLight) Color(0xFFECEEF3) else Color(0xDC191C24)))
+                    .bounceClickable(scaleDown = 0.94f, onClick = onBack)
             ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(if (isYtMode) 40.dp else 36.dp)
-                        .clip(CircleShape)
-                        .then(
-                            if (isYtMode) Modifier
-                            else Modifier
-                                .background(NothingColors.SurfaceElevated)
-                                .matteSurfaceTexture(isLight = isLight, alpha = 0.6f)
-                                .border(0.7.dp, NothingColors.BorderSubtle, CircleShape)
-                        )
-                        .bounceClickable(scaleDown = 0.94f, onClick = onBack)
-                ) {
-                    Icon(Icons.Rounded.ArrowBack, contentDescription = "Назад", tint = primaryFg, modifier = Modifier.size(if (isYtMode) 22.dp else 18.dp))
-                }
-                Text(title, color = primaryFg, fontWeight = FontWeight.Bold, fontSize = 20.sp, letterSpacing = (-0.4).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Icon(Icons.Rounded.ArrowBack, contentDescription = "Назад", tint = primaryFg, modifier = Modifier.size(if (isYtMode) 22.dp else 18.dp))
             }
-            if (isYtMode) {
-                Box(modifier = Modifier.fillMaxWidth().height(0.6.dp).background(ytDiv))
-            } else if (isSubScrolled) {
-                Box(modifier = Modifier.fillMaxWidth().height(0.7.dp).background(NothingColors.BorderSubtle))
-            }
+            Text(title, color = primaryFg, fontWeight = FontWeight.Bold, fontSize = 20.sp, letterSpacing = (-0.4).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (isYtMode) {
+            Box(modifier = Modifier.fillMaxWidth().height(0.6.dp).background(ytDiv))
         }
         LazyColumn(
             state = subListState,

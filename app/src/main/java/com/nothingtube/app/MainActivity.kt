@@ -2160,17 +2160,7 @@ private fun NothingTubeApp() {
                 }
             } else {
                 if (selectedTab != "shorts") {
-                val isFeedScrolled by remember {
-                    derivedStateOf {
-                        selectedTab == "feed" && (feedListState.firstVisibleItemIndex > 0 || feedListState.firstVisibleItemScrollOffset > 16)
-                    }
-                }
-                val headerSurfaceBg by androidx.compose.animation.animateColorAsState(
-                    targetValue = if (isFeedScrolled && !isYoutubePreset) NothingColors.Black.copy(alpha = 0.90f) else Color.Transparent,
-                    animationSpec = tween(180, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)),
-                    label = "headerSurfaceBg"
-                )
-                Column(modifier = Modifier.fillMaxWidth().background(headerSurfaceBg)) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                 if (selectedTab != "system" && !(isYoutubePreset && (selectedTab == "profile" || selectedTab == "downloads"))) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -2267,9 +2257,9 @@ private fun NothingTubeApp() {
 
                         }
                     }
-                    val hdrBtnFill = if (isYoutubePreset) Color.Transparent else NothingColors.SurfaceElevated.copy(alpha = if (NothingColors.isLightTheme) 0.92f else 0.85f)
+                    val hdrBtnFill = if (isYoutubePreset) Color.Transparent else NothingColors.SurfaceElevated.copy(alpha = if (NothingColors.isLightTheme) 0.92f else 0.82f)
                     val hdrBtnRim = androidx.compose.ui.graphics.Brush.verticalGradient(
-                        if (isYoutubePreset) listOf(Color.Transparent, Color.Transparent)
+                        if (isYoutubePreset || !NothingColors.isLightTheme) listOf(Color.Transparent, Color.Transparent)
                         else listOf(NothingColors.BorderSubtle, NothingColors.BorderSubtle)
                     )
                     Row(
@@ -2404,9 +2394,7 @@ private fun NothingTubeApp() {
                         )
                     }
                 }
-                if (isFeedScrolled && !isYoutubePreset) {
-                    Box(modifier = Modifier.fillMaxWidth().height(0.7.dp).background(NothingColors.BorderSubtle))
-                }
+
                 }
                 }
 
