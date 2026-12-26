@@ -2229,14 +2229,14 @@ private fun NothingTubeApp() {
                         } else {
                             Box {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    DotMatrixPlayEmblem(modifier = Modifier.size(24.dp))
-                                    Spacer(modifier = Modifier.width(9.dp))
+                                    DotMatrixPlayEmblem(modifier = Modifier.size(21.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = "NothingTube",
                                         color = NothingColors.TextPrimary,
                                         fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 20.sp,
-                                        letterSpacing = (-0.6).sp,
+                                        fontSize = 18.sp,
+                                        letterSpacing = (-0.5).sp,
                                         maxLines = 1,
                                         softWrap = false,
                                         overflow = TextOverflow.Ellipsis

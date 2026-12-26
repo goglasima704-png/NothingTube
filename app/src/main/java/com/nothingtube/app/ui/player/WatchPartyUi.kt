@@ -109,14 +109,20 @@ fun WatchPartyPlayerBridge(
     isBuffering: Boolean,
     curSec: Float,
     playbackRate: Float,
+    isPlayWhenReady: Boolean = currentlyPlaying,
     getExactPosSec: () -> Float = { curSec },
     onApplyPlayPause: (Boolean) -> Unit,
     onApplySeekTo: (Float) -> Unit,
+    onApplyExactSeekTo: (Float) -> Unit = onApplySeekTo,
+    onApplyTempSpeed: (Float) -> Unit = {},
     onApplyRate: (Float) -> Unit,
     onSwitchRoomVideo: (VideoCardItem, Float) -> Unit
 ) {
     val wp by WatchPartyManager.state.collectAsState()
     val latestGetExactPos by rememberUpdatedState(getExactPosSec)
+    val latestPlayWhenReady by rememberUpdatedState(isPlayWhenReady)
+    val latestOnExactSeekTo by rememberUpdatedState(onApplyExactSeekTo)
+    val latestOnTempSpeed by rememberUpdatedState(onApplyTempSpeed)
     val latestCurSec by rememberUpdatedState(curSec)
     val latestPlaying by rememberUpdatedState(currentlyPlaying)
     val latestBuffering by rememberUpdatedState(isBuffering)
@@ -175,43 +181,52 @@ fun WatchPartyPlayerBridge(
 
         val targetSec = WatchPartyManager.computeSyncedPositionSec(wp)
         val actualCurSec = latestGetExactPos()
-        val drift = abs(actualCurSec - targetSec)
+        val signedDrift = targetSec - actualCurSec
+        val drift = abs(signedDrift)
         val isPauseAction = wp.lastAction == "pause" || !wp.isPlaying
         val isSeekAction = wp.lastAction == "seek" || isInitialJoinSync
         val isPlayAction = wp.lastAction == "play"
-        val needSeek = when {
-            isPauseAction -> drift > 0.12f
-            isSeekAction -> drift > 0.25f
-            isPlayAction -> drift > 0.35f
-            else -> drift > 0.65f
+        val needHardSeek = when {
+            isPauseAction -> drift > 0.15f
+            isSeekAction -> drift > 0.7f
+            isPlayAction -> drift > 2.2f
+            else -> drift > 3.2f
         }
-        val needPlayChange = wp.isPlaying != latestPlaying
+        val needPlayChange = wp.isPlaying != latestPlayWhenReady
         val needRateChange = abs(wp.playbackRate - latestRate) > 0.05f
 
-        if (needSeek || needPlayChange || needRateChange) {
-            WatchPartyManager.markApplyingRemote(if (isPauseAction) 650L else 850L)
+        if (needHardSeek || needPlayChange || needRateChange) {
+            WatchPartyManager.markApplyingRemote(if (isPauseAction) 700L else 1_100L)
             if (needRateChange) latestOnRate(wp.playbackRate)
             if (isPauseAction) {
+                latestOnTempSpeed(wp.playbackRate)
                 if (needPlayChange) latestOnPlayPause(false)
-                if (needSeek) latestOnSeekTo(targetSec)
+                if (needHardSeek) latestOnExactSeekTo(targetSec)
             } else {
-                if (needSeek) latestOnSeekTo(targetSec)
+                if (needHardSeek) latestOnSeekTo(targetSec)
                 if (needPlayChange) latestOnPlayPause(wp.isPlaying)
             }
+        } else if (wp.isPlaying && drift > 0.35f) {
+            val factor = if (signedDrift > 0f) 1.06f else 0.94f
+            latestOnTempSpeed((wp.playbackRate * factor).coerceIn(0.5f, 2.5f))
+        } else {
+            latestOnTempSpeed(wp.playbackRate)
         }
     }
 
-    LaunchedEffect(wp.isActive, wp.hostOnly, wp.isHost, wp.isPlaying, isVideoReady, currentlyPlaying, isBuffering) {
-        if (!wp.isActive || !wp.hostOnly || wp.isHost || !isVideoReady || isBuffering) return@LaunchedEffect
+    LaunchedEffect(wp.isActive, wp.hostOnly, wp.isHost, wp.isPlaying, isVideoReady, isPlayWhenReady) {
+        if (!wp.isActive || !wp.hostOnly || wp.isHost || !isVideoReady) return@LaunchedEffect
         if (videoId != wp.videoId) return@LaunchedEffect
-        if (wp.isPlaying != currentlyPlaying) {
-            delay(100L)
+        if (wp.isPlaying != isPlayWhenReady) {
+            delay(120L)
             val nowWp = WatchPartyManager.state.value
-            if (nowWp.isActive && nowWp.hostOnly && !nowWp.isHost && nowWp.isPlaying != latestPlaying) {
-                WatchPartyManager.markApplyingRemote(650L)
-                val target = WatchPartyManager.computeSyncedPositionSec(nowWp)
-                if (abs(latestGetExactPos() - target) > 0.2f) latestOnSeekTo(target)
+            if (nowWp.isActive && nowWp.hostOnly && !nowWp.isHost && nowWp.isPlaying != latestPlayWhenReady) {
+                WatchPartyManager.markApplyingRemote(700L)
                 latestOnPlayPause(nowWp.isPlaying)
+                if (!nowWp.isPlaying) {
+                    val target = WatchPartyManager.computeSyncedPositionSec(nowWp)
+                    if (abs(latestGetExactPos() - target) > 0.15f) latestOnExactSeekTo(target)
+                }
             }
         }
     }
@@ -256,15 +271,18 @@ fun WatchPartyPlayerBridge(
         var lastTickSec = latestGetExactPos()
         var lastTickMs = System.currentTimeMillis()
         var lastHostSyncMs = System.currentTimeMillis()
+        var lastSpeedNudgeMs = 0L
+        var appliedNudge = false
         while (true) {
-            delay(300L)
+            delay(400L)
             val nowMs = System.currentTimeMillis()
             val cur = latestGetExactPos()
             val dtSec = ((nowMs - lastTickMs) / 1000f).coerceIn(0.05f, 3f)
-            if (latestReady && !latestBuffering && videoId == WatchPartyManager.state.value.videoId) {
+            val stNow = WatchPartyManager.state.value
+            if (latestReady && !latestBuffering && videoId == stNow.videoId) {
                 val expected = lastTickSec + (if (latestPlaying) dtSec * latestRate else 0f)
                 val jump = abs(cur - expected)
-                if (jump > 1.2f && !WatchPartyManager.isApplyingRemote() && WatchPartyManager.canControl()) {
+                if (jump > 1.8f && !WatchPartyManager.isApplyingRemote() && WatchPartyManager.canControl(stNow)) {
                     WatchPartyManager.pushPlaybackState(
                         isPlaying = latestPlaying,
                         positionSec = cur,
@@ -272,7 +290,7 @@ fun WatchPartyPlayerBridge(
                         reason = "seek"
                     )
                     lastHostSyncMs = nowMs
-                } else if (WatchPartyManager.state.value.isHost && latestPlaying && (nowMs - lastHostSyncMs) >= 4_500L && !WatchPartyManager.isApplyingRemote()) {
+                } else if (stNow.isHost && latestPlaying && (nowMs - lastHostSyncMs) >= 8_500L && !WatchPartyManager.isApplyingRemote()) {
                     WatchPartyManager.pushPlaybackState(
                         isPlaying = true,
                         positionSec = cur,
@@ -280,6 +298,24 @@ fun WatchPartyPlayerBridge(
                         reason = "sync"
                     )
                     lastHostSyncMs = nowMs
+                } else if (!stNow.isHost && stNow.isPlaying && latestPlaying && (nowMs - lastSpeedNudgeMs) >= 1_200L && !WatchPartyManager.isApplyingRemote()) {
+                    lastSpeedNudgeMs = nowMs
+                    val target = WatchPartyManager.computeSyncedPositionSec(stNow)
+                    val signedDrift = target - cur
+                    val absDrift = abs(signedDrift)
+                    if (absDrift > 3.5f) {
+                        WatchPartyManager.markApplyingRemote(1_200L)
+                        latestOnTempSpeed(stNow.playbackRate)
+                        appliedNudge = false
+                        latestOnSeekTo(target)
+                    } else if (absDrift > 0.35f) {
+                        val factor = if (signedDrift > 0f) 1.06f else 0.94f
+                        latestOnTempSpeed((stNow.playbackRate * factor).coerceIn(0.5f, 2.5f))
+                        appliedNudge = true
+                    } else if (appliedNudge) {
+                        latestOnTempSpeed(stNow.playbackRate)
+                        appliedNudge = false
+                    }
                 }
             }
             lastTickSec = cur

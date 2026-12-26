@@ -1125,10 +1125,10 @@ fun NothingPlayerScreen(
         val isLite = AppSettings.liteModeEnabled.value
         val fastLoadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                if (isLite) 10_000 else 20_000,
-                if (isLite) 30_000 else 65_000,
-                200,
-                900
+                if (isLite) 12_000 else 22_000,
+                if (isLite) 35_000 else 70_000,
+                300,
+                1_500
             )
             .setBackBuffer(if (isLite) 8_000 else 18_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
@@ -2126,6 +2126,7 @@ fun NothingPlayerScreen(
         isBuffering = isBufferingNow,
         curSec = curSec,
         playbackRate = playbackRate,
+        isPlayWhenReady = if (usingExo) exoPlayer.playWhenReady else currentlyPlaying,
         getExactPosSec = { if (usingExo) (exoPlayer.currentPosition.coerceAtLeast(0L) / 1000f) else webState.currentSec },
         onApplyPlayPause = { targetPlay ->
             if (usingExo) {
@@ -2138,18 +2139,31 @@ fun NothingPlayerScreen(
         },
         onApplySeekTo = { targetSec ->
             if (usingExo) {
+                try { exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC) } catch (_: Throwable) {}
+                val targetMs = (targetSec * 1000f).toLong().coerceAtLeast(0L)
+                exoPlayer.seekTo(targetMs)
+                exoPositionSec = targetSec.coerceAtLeast(0f)
+            } else if (usingWeb) {
+                webState = webState.copy(isBuffering = true, isPlaying = false)
+                webController.seekTo(targetSec)
+            }
+        },
+        onApplyExactSeekTo = { targetSec ->
+            if (usingExo) {
                 try { exoPlayer.setSeekParameters(SeekParameters.EXACT) } catch (_: Throwable) {}
                 val targetMs = (targetSec * 1000f).toLong().coerceAtLeast(0L)
                 exoPlayer.seekTo(targetMs)
                 exoPositionSec = targetSec.coerceAtLeast(0f)
                 scope.launch {
-                    delay(450L)
+                    delay(400L)
                     try { exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC) } catch (_: Throwable) {}
                 }
             } else if (usingWeb) {
-                webState = webState.copy(isBuffering = true, isPlaying = false)
                 webController.seekTo(targetSec)
             }
+        },
+        onApplyTempSpeed = { spd ->
+            if (usingExo) exoPlayer.setPlaybackSpeed(spd) else if (usingWeb) webController.setPlaybackRate(spd)
         },
         onApplyRate = { rate ->
             playbackRate = rate
@@ -2995,7 +3009,7 @@ fun NothingPlayerScreen(
                     .padding(
                         start = if (isYtUiMode) 0.dp else 12.dp,
                         end = if (isYtUiMode) 0.dp else 12.dp,
-                        bottom = if (isYtUiMode) 56.dp else 84.dp
+                        bottom = if (isYtUiMode) 60.dp else 104.dp
                     )
                     .graphicsLayer {
                         alpha = miniEnterAlpha
@@ -3733,12 +3747,64 @@ fun NothingPlayerScreen(
                                 .padding(top = if (controlsVisible) 50.dp else 12.dp)
                         )
                     }
-                    WatchPartyVideoBanner(
-                        onClick = { showWatchPartySheet = true },
+                    val wpBannerMsg by com.nothingtube.app.data.WatchPartyManager.bannerText.collectAsState()
+                    if (wpRoomState.isActive && !controlsVisible && !showLoadingPoster) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 10.dp, end = 10.dp)
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x8A0E1015))
+                                .clickable {
+                                    NothingHaptics.tick()
+                                    showWatchPartySheet = true
+                                }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ChatBubbleOutline,
+                                contentDescription = "Чат комнаты",
+                                tint = Color.White,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            if (wpRoomState.unreadChatCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(6.dp)
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF30D158))
+                                )
+                            }
+                        }
+                    }
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = !wpBannerMsg.isNullOrBlank() && !controlsVisible && !isSpeedBoost && gestureLabel == null && qualitySwitchToast == null,
+                        enter = fadeIn(tween(150)),
+                        exit = fadeOut(tween(180)),
                         modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(start = 12.dp, top = if (controlsVisible) 50.dp else 12.dp)
-                    )
+                            .align(Alignment.TopCenter)
+                            .padding(top = 10.dp, start = 48.dp, end = 48.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color(0xCC0E1015))
+                                .clickable { showWatchPartySheet = true }
+                                .padding(horizontal = 12.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = wpBannerMsg ?: "",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                     VotVideoStatusBadge(
                         videoId = videoId,
                         onToggle = { com.nothingtube.app.data.YandexVotManager.toggleForVideo(videoId, resolvedTitle, durSec) },
@@ -5830,6 +5896,28 @@ private fun NothingPlayerHud(
                                 )
                             }
                         }
+                        if (wpState.isActive) {
+                            Box {
+                                HudCircleButton(
+                                    icon = Icons.Rounded.ChatBubbleOutline,
+                                    desc = "Чат комнаты",
+                                    size = (32f * btnSc).dp,
+                                    iconSize = (16f * btnSc).dp,
+                                    accentBorder = wpState.unreadChatCount > 0,
+                                    onClick = onOpenWatchParty
+                                )
+                                if (wpState.unreadChatCount > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(7.dp)
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF30D158))
+                                    )
+                                }
+                            }
+                        }
                         if (showCaptionsQuickBtn && hudShowCaptions) {
                             HudCircleButton(
                                 icon = Icons.Rounded.ClosedCaption,
@@ -5851,18 +5939,22 @@ private fun NothingPlayerHud(
                     }
                 }
 
-                // Центральный блок: Предыдущее — Пауза/Спиннер — Следующее (как в YouTube)
+                // Центральный блок: Предыдущее — Пауза/Спиннер — Следующее
+                val sideBtnDp = if (isFullscreen) (44f * btnSc).dp else (38f * btnSc).dp
+                val sideIconDp = if (isFullscreen) (24f * btnSc).dp else (21f * btnSc).dp
+                val playBtnDp = if (isFullscreen) (56f * btnSc).dp else (48f * btnSc).dp
+                val playIconDp = if (isFullscreen) (29f * btnSc).dp else (25f * btnSc).dp
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(26.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (isFullscreen) 26.dp else 18.dp),
                     modifier = Modifier.align(Alignment.Center)
                 ) {
                     if (hudShowPrevNext) {
                         HudCircleButton(
                             icon = Icons.Rounded.SkipPrevious,
                             desc = "Предыдущее видео",
-                            size = (44f * btnSc).dp,
-                            iconSize = (24f * btnSc).dp,
+                            size = sideBtnDp,
+                            iconSize = sideIconDp,
                             accentBorder = false,
                             enabled = canGoPrevious,
                             onClick = onPrevious
@@ -5872,7 +5964,7 @@ private fun NothingPlayerHud(
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size((58f * btnSc).dp)
+                                .size(playBtnDp)
                                 .clip(CircleShape)
                                 .background(Color(0xB80A0A0D))
                                 .border(1.dp, NothingColors.Border, CircleShape)
@@ -5880,15 +5972,15 @@ private fun NothingPlayerHud(
                             CircularProgressIndicator(
                                 color = NothingColors.Red,
                                 strokeWidth = 2.5.dp,
-                                modifier = Modifier.size((28f * btnSc).dp)
+                                modifier = Modifier.size(playIconDp)
                             )
                         }
                     } else {
                         HudCircleButton(
                             icon = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             desc = if (isPlaying) "Пауза" else "Пуск",
-                            size = (58f * btnSc).dp,
-                            iconSize = (30f * btnSc).dp,
+                            size = playBtnDp,
+                            iconSize = playIconDp,
                             accentBorder = true,
                             onClick = onPlayPause
                         )
@@ -5897,8 +5989,8 @@ private fun NothingPlayerHud(
                         HudCircleButton(
                             icon = Icons.Rounded.SkipNext,
                             desc = "Следующее видео",
-                            size = (44f * btnSc).dp,
-                            iconSize = (24f * btnSc).dp,
+                            size = sideBtnDp,
+                            iconSize = sideIconDp,
                             accentBorder = false,
                             enabled = canGoNext,
                             onClick = onNext
