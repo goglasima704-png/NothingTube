@@ -347,8 +347,10 @@ internal fun PlayerPortraitFeedSection(
     val subscriptions by WatchHistoryManager.subscriptions.collectAsState()
     val watchLaterKeys by UserLibraryManager.watchLaterKeys.collectAsState()
     val watchPartyState by WatchPartyManager.state.collectAsState()
-    val votState by com.nothingtube.app.data.YandexVotManager.state.collectAsState()
+    val offlineProgressMap by com.nothingtube.app.data.VideoDownloadManager.offlineProgress.collectAsState()
     val progressMap = remember(watchHistory) { WatchHistoryManager.buildProgressMap(watchHistory) }
+    val screenCfg = androidx.compose.ui.platform.LocalConfiguration.current
+    val useNarrowScrollBar = screenCfg.screenWidthDp < 370 || screenCfg.fontScale > 1.12f
     val isLight = NothingColors.isLightTheme
     val ytCardBg = if (isLight) Color(0xFFF1F1F6) else Color(0xCC1B1B20)
     val ytSubtleBorder = if (isLight) Color(0xFFE0E0EA) else Color(0x16FFFFFF)
@@ -359,15 +361,15 @@ internal fun PlayerPortraitFeedSection(
     LaunchedEffect(firstPrefetchUrl, secondPrefetchUrl, thirdPrefetchUrl, data.isLocalFile) {
         if (data.isLocalFile) return@LaunchedEffect
         if (!firstPrefetchUrl.isNullOrBlank()) {
-            delay(1_100L)
+            delay(650L)
             YouTubeRepository.prefetchStreamAsync(firstPrefetchUrl)
         }
         if (!secondPrefetchUrl.isNullOrBlank()) {
-            delay(1_500L)
+            delay(750L)
             YouTubeRepository.prefetchStreamAsync(secondPrefetchUrl)
         }
         if (!thirdPrefetchUrl.isNullOrBlank()) {
-            delay(2_100L)
+            delay(950L)
             YouTubeRepository.prefetchStreamAsync(thirdPrefetchUrl)
         }
     }
@@ -478,208 +480,273 @@ internal fun PlayerPortraitFeedSection(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 10.dp)
-                            .clickable(enabled = !data.isLocalFile) {
-                                NothingHaptics.tick()
-                                actions.onOpenChannel(data.resolvedChannelUrl, data.resolvedChannel, resolvedAvatar)
+                val doShare: () -> Unit = {
+                    try {
+                        if (data.isLocalFile) {
+                            val localPath = android.net.Uri.parse(data.initialVideo.url).path ?: data.initialVideo.url.removePrefix("file://")
+                            val localFile = java.io.File(localPath)
+                            val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", localFile)
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = if (localPath.endsWith(".m4a", true)) "audio/*" else "video/mp4"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
-                    ) {
-                        YouTubeAvatar(
-                            name = data.resolvedChannel,
-                            avatarUrl = resolvedAvatar,
-                            size = 36.dp,
-                            fontSize = 14.sp
-                        )
-                        Text(
-                            text = data.resolvedChannel,
-                            color = NothingColors.White,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                    }
-                    if (!data.isLocalFile) {
-                        val isSubNow = remember(subscriptions, data.resolvedChannelUrl, data.resolvedChannel) {
-                            WatchHistoryManager.isSubscribed(data.resolvedChannelUrl, data.resolvedChannel)
+                            context.startActivity(Intent.createChooser(shareIntent, "Поделиться файлом"))
+                        } else {
+                            val shareUrl = data.videoId?.let { "https://youtu.be/$it" } ?: data.initialVideo.url
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, shareUrl)
+                            }
+                            context.startActivity(Intent.createChooser(shareIntent, "Поделиться видео"))
                         }
-                        val subFill by animateColorAsState(
-                            targetValue = if (isSubNow) ytCardBg else NothingColors.White,
-                            animationSpec = tween(200),
-                            label = "subBtnFill"
+                    } catch (_: Throwable) {
+                    }
+                }
+                val doLike: () -> Unit = {
+                    val next = if (data.videoReaction == 1) 0 else 1
+                    WatchHistoryManager.setVideoReaction(data.videoReactionKey, next)
+                    if (!data.isLocalFile) {
+                        UserLibraryManager.setLikedVideo(
+                            data.initialVideo.copy(
+                                title = data.resolvedTitle,
+                                channel = data.resolvedChannel,
+                                avatarUrl = resolvedAvatar,
+                                channelUrl = data.resolvedChannelUrl
+                            ),
+                            next == 1
                         )
-                        val subTextColor by animateColorAsState(
-                            targetValue = if (isSubNow) NothingColors.White else NothingColors.Black,
-                            animationSpec = tween(200),
-                            label = "subBtnTxt"
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(subFill)
-                                .border(if (isSubNow) 0.75.dp else 0.dp, if (isSubNow) ytSubtleBorder else Color.Transparent, CircleShape)
-                                .bounceClickable(scaleDown = 0.94f) {
-                                    val nowSub = WatchHistoryManager.toggleSubscription(
-                                        channelUrl = data.resolvedChannelUrl,
-                                        channelName = data.resolvedChannel,
-                                        avatarUrl = resolvedAvatar
-                                    )
-                                    if (data.isLoggedIn) {
-                                        scope.launch { GoogleSyncApi.sendSubscriptionAction(data.resolvedChannelUrl, nowSub) }
-                                    }
-                                }
-                                .padding(horizontal = 14.dp, vertical = 8.dp)
-                        ) {
-                            if (isSubNow) {
-                                Icon(Icons.Rounded.Check, contentDescription = null, tint = subTextColor, modifier = Modifier.size(14.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                            }
-                            Text(
-                                text = if (isSubNow) "Вы подписаны" else "Подписаться",
-                                color = subTextColor,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.5.sp,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                        if (!data.videoId.isNullOrBlank()) {
+                            scope.launch { YouTubeInteractionsApi.sendVideoReaction(data.videoId, next) }
                         }
                     }
                 }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    item(key = "act_like_dislike") {
-                        VideoLikeDislikePill(
-                            likeLabel = likeLabel,
-                            dislikeLabel = dislikeLabel,
-                            likesCount = displayedLikeCount,
-                            dislikesCount = displayedDislikeCount,
-                            videoReaction = data.videoReaction,
-                            onLike = {
-                                val next = if (data.videoReaction == 1) 0 else 1
-                                WatchHistoryManager.setVideoReaction(data.videoReactionKey, next)
-                                if (!data.isLocalFile) {
-                                    UserLibraryManager.setLikedVideo(
-                                        data.initialVideo.copy(
-                                            title = data.resolvedTitle,
-                                            channel = data.resolvedChannel,
-                                            avatarUrl = resolvedAvatar,
-                                            channelUrl = data.resolvedChannelUrl
-                                        ),
-                                        next == 1
-                                    )
-                                    if (!data.videoId.isNullOrBlank()) {
-                                        scope.launch { YouTubeInteractionsApi.sendVideoReaction(data.videoId, next) }
-                                    }
-                                }
-                            },
-                            onDislike = {
-                                val next = if (data.videoReaction == -1) 0 else -1
-                                WatchHistoryManager.setVideoReaction(data.videoReactionKey, next)
-                                if (!data.isLocalFile) {
-                                    if (next == -1) UserLibraryManager.setLikedVideo(data.initialVideo, false)
-                                    if (!data.videoId.isNullOrBlank()) {
-                                        scope.launch { YouTubeInteractionsApi.sendVideoReaction(data.videoId, next) }
-                                    }
-                                }
-                            }
-                        )
-                    }
+                val doDislike: () -> Unit = {
+                    val next = if (data.videoReaction == -1) 0 else -1
+                    WatchHistoryManager.setVideoReaction(data.videoReactionKey, next)
                     if (!data.isLocalFile) {
-                        item(key = "act_watch_party") {
-                            ActionChip(
-                                icon = Icons.Rounded.Groups,
-                                label = if (watchPartyState.isActive) "Вместе (${watchPartyState.memberCount})" else "Вместе",
-                                accent = watchPartyState.isActive,
-                                onClick = actions.onOpenWatchParty
-                            )
+                        if (next == -1) UserLibraryManager.setLikedVideo(data.initialVideo, false)
+                        if (!data.videoId.isNullOrBlank()) {
+                            scope.launch { YouTubeInteractionsApi.sendVideoReaction(data.videoId, next) }
                         }
                     }
-                    item(key = "act_share") {
-                        ActionChip(
-                            icon = Icons.Rounded.Share,
-                            label = "Поделиться",
-                            accent = false,
-                            onClick = {
-                                try {
-                                    if (data.isLocalFile) {
-                                        val localPath = android.net.Uri.parse(data.initialVideo.url).path ?: data.initialVideo.url.removePrefix("file://")
-                                        val localFile = java.io.File(localPath)
-                                        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", localFile)
-                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                            type = if (localPath.endsWith(".m4a", true)) "audio/*" else "video/mp4"
-                                            putExtra(Intent.EXTRA_STREAM, uri)
-                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                val doSave: () -> Unit = {
+                    val added = UserLibraryManager.toggleWatchLater(
+                        data.initialVideo.copy(
+                            title = data.resolvedTitle,
+                            channel = data.resolvedChannel,
+                            avatarUrl = resolvedAvatar,
+                            channelUrl = data.resolvedChannelUrl
+                        )
+                    )
+                    actions.onDownloadBanner(if (added) "Сохранено в «Смотреть позже»" else "Удалено из «Смотреть позже»")
+                }
+                val isSubNow = remember(subscriptions, data.resolvedChannelUrl, data.resolvedChannel) {
+                    WatchHistoryManager.isSubscribed(data.resolvedChannelUrl, data.resolvedChannel)
+                }
+                val subFill by animateColorAsState(
+                    targetValue = if (isSubNow) ytCardBg else NothingColors.White,
+                    animationSpec = tween(200),
+                    label = "subBtnFill"
+                )
+                val subTextColor by animateColorAsState(
+                    targetValue = if (isSubNow) NothingColors.White else NothingColors.Black,
+                    animationSpec = tween(200),
+                    label = "subBtnTxt"
+                )
+                if (!useNarrowScrollBar) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            YouTubeAvatar(
+                                name = data.resolvedChannel,
+                                avatarUrl = resolvedAvatar,
+                                size = 36.dp,
+                                fontSize = 14.sp,
+                                modifier = Modifier.bounceClickable(enabled = !data.isLocalFile, scaleDown = 0.92f) {
+                                    actions.onOpenChannel(data.resolvedChannelUrl, data.resolvedChannel, resolvedAvatar)
+                                }
+                            )
+                            if (!data.isLocalFile) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(subFill)
+                                        .border(if (isSubNow) 0.75.dp else 0.dp, if (isSubNow) ytSubtleBorder else Color.Transparent, CircleShape)
+                                        .bounceClickable(scaleDown = 0.94f) {
+                                            val nowSub = WatchHistoryManager.toggleSubscription(
+                                                channelUrl = data.resolvedChannelUrl,
+                                                channelName = data.resolvedChannel,
+                                                avatarUrl = resolvedAvatar
+                                            )
+                                            if (data.isLoggedIn) {
+                                                scope.launch { GoogleSyncApi.sendSubscriptionAction(data.resolvedChannelUrl, nowSub) }
+                                            }
                                         }
-                                        context.startActivity(Intent.createChooser(shareIntent, "Поделиться файлом"))
-                                    } else {
-                                        val shareUrl = data.videoId?.let { "https://youtu.be/$it" } ?: data.initialVideo.url
-                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                            type = "text/plain"
-                                            putExtra(Intent.EXTRA_TEXT, shareUrl)
-                                        }
-                                        context.startActivity(Intent.createChooser(shareIntent, "Поделиться видео"))
+                                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                                ) {
+                                    if (isSubNow) {
+                                        Icon(Icons.Rounded.Check, contentDescription = null, tint = subTextColor, modifier = Modifier.size(14.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
                                     }
-                                } catch (_: Throwable) {
+                                    Text(
+                                        text = if (isSubNow) "Вы подписаны" else "Подписаться",
+                                        color = subTextColor,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.5.sp,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
                             }
-                        )
+                        }
+                        val likeTint by animateColorAsState(if (data.videoReaction == 1) NothingColors.Red else NothingColors.White, tween(180), label = "ytLk")
+                        val disTint by animateColorAsState(if (data.videoReaction == -1) NothingColors.Red else NothingColors.White, tween(180), label = "ytDs")
+                        val saveTint by animateColorAsState(if (inWatchLater) NothingColors.Red else NothingColors.White, tween(180), label = "ytSv")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(34.dp).clip(CircleShape).bounceClickable(scaleDown = 0.88f, onClick = doLike)) {
+                                Icon(Icons.Rounded.ThumbUp, contentDescription = "Нравится", tint = likeTint, modifier = Modifier.size(20.dp))
+                            }
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(34.dp).clip(CircleShape).bounceClickable(scaleDown = 0.88f, onClick = doDislike)) {
+                                Icon(Icons.Rounded.ThumbDown, contentDescription = "Не нравится", tint = disTint, modifier = Modifier.size(20.dp))
+                            }
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(34.dp).clip(CircleShape).bounceClickable(scaleDown = 0.88f, onClick = doShare)) {
+                                Icon(Icons.Rounded.Share, contentDescription = "Поделиться", tint = NothingColors.White, modifier = Modifier.size(20.dp))
+                            }
+                            if (!data.isLocalFile) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.size(34.dp).clip(CircleShape).bounceClickable(scaleDown = 0.88f, onClick = doSave)) {
+                                    Icon(if (inWatchLater) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder, contentDescription = "Сохранить", tint = saveTint, modifier = Modifier.size(20.dp))
+                                }
+                            }
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(34.dp).clip(CircleShape).bounceClickable(scaleDown = 0.88f) { actions.onOpenMoreMenu() }) {
+                                Icon(Icons.Rounded.MoreHoriz, contentDescription = "Ещё", tint = NothingColors.White, modifier = Modifier.size(21.dp))
+                            }
+                        }
                     }
-                    if (!data.isLocalFile) {
-                        item(key = "act_save") {
-                            ActionChip(
-                                icon = if (inWatchLater) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                                label = if (inWatchLater) "Сохранено" else "Сохранить",
-                                accent = inWatchLater,
-                                onClick = {
-                                    val added = UserLibraryManager.toggleWatchLater(
-                                        data.initialVideo.copy(
-                                            title = data.resolvedTitle,
-                                            channel = data.resolvedChannel,
-                                            avatarUrl = resolvedAvatar,
-                                            channelUrl = data.resolvedChannelUrl
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 10.dp)
+                                .clickable(enabled = !data.isLocalFile) {
+                                    NothingHaptics.tick()
+                                    actions.onOpenChannel(data.resolvedChannelUrl, data.resolvedChannel, resolvedAvatar)
+                                }
+                        ) {
+                            YouTubeAvatar(name = data.resolvedChannel, avatarUrl = resolvedAvatar, size = 36.dp, fontSize = 14.sp)
+                            Text(
+                                text = data.resolvedChannel,
+                                color = NothingColors.White,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                        }
+                        if (!data.isLocalFile) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(subFill)
+                                    .border(if (isSubNow) 0.75.dp else 0.dp, if (isSubNow) ytSubtleBorder else Color.Transparent, CircleShape)
+                                    .bounceClickable(scaleDown = 0.94f) {
+                                        val nowSub = WatchHistoryManager.toggleSubscription(
+                                            channelUrl = data.resolvedChannelUrl,
+                                            channelName = data.resolvedChannel,
+                                            avatarUrl = resolvedAvatar
                                         )
-                                    )
-                                    actions.onDownloadBanner(if (added) "Сохранено в «Смотреть позже»" else "Удалено из «Смотреть позже»")
+                                        if (data.isLoggedIn) {
+                                            scope.launch { GoogleSyncApi.sendSubscriptionAction(data.resolvedChannelUrl, nowSub) }
+                                        }
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
+                                if (isSubNow) {
+                                    Icon(Icons.Rounded.Check, contentDescription = null, tint = subTextColor, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
                                 }
-                            )
-                        }
-                        item(key = "act_download") {
-                            ActionChip(
-                                icon = Icons.Rounded.Download,
-                                label = "Скачать",
-                                accent = false,
-                                onClick = actions.onOpenDownload
-                            )
+                                Text(
+                                    text = if (isSubNow) "Вы подписаны" else "Подписаться",
+                                    color = subTextColor,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.5.sp,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                     }
-                    item(key = "act_more") {
-                        ActionChip(
-                            icon = Icons.Rounded.MoreHoriz,
-                            label = "Ещё",
-                            accent = false,
-                            onClick = actions.onOpenMoreMenu
-                        )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        item(key = "act_like_dislike") {
+                            VideoLikeDislikePill(
+                                likeLabel = likeLabel,
+                                dislikeLabel = dislikeLabel,
+                                likesCount = displayedLikeCount,
+                                dislikesCount = displayedDislikeCount,
+                                videoReaction = data.videoReaction,
+                                onLike = doLike,
+                                onDislike = doDislike
+                            )
+                        }
+                        if (!data.isLocalFile) {
+                            item(key = "act_watch_party") {
+                                ActionChip(
+                                    icon = Icons.Rounded.Groups,
+                                    label = if (watchPartyState.isActive) "Вместе (${watchPartyState.memberCount})" else "Вместе",
+                                    accent = watchPartyState.isActive,
+                                    onClick = actions.onOpenWatchParty
+                                )
+                            }
+                        }
+                        item(key = "act_share") {
+                            ActionChip(icon = Icons.Rounded.Share, label = "Поделиться", accent = false, onClick = doShare)
+                        }
+                        if (!data.isLocalFile) {
+                            item(key = "act_save") {
+                                ActionChip(
+                                    icon = if (inWatchLater) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                    label = if (inWatchLater) "Сохранено" else "Сохранить",
+                                    accent = inWatchLater,
+                                    onClick = doSave
+                                )
+                            }
+                            item(key = "act_download") {
+                                ActionChip(icon = Icons.Rounded.Download, label = "Скачать", accent = false, onClick = actions.onOpenDownload)
+                            }
+                        }
+                        item(key = "act_more") {
+                            ActionChip(icon = Icons.Rounded.MoreHoriz, label = "Ещё", accent = false, onClick = actions.onOpenMoreMenu)
+                        }
                     }
                 }
 
@@ -832,7 +899,7 @@ internal fun PlayerPortraitFeedSection(
             }
             items(data.relatedItems, key = { "off_${it.id}" }, contentType = { "video_card" }) { rel ->
                 val lp = android.net.Uri.parse(rel.url).path ?: rel.url.removePrefix("file://")
-                val offProg = com.nothingtube.app.data.VideoDownloadManager.offlineProgress.collectAsState().value[lp]
+                val offProg = offlineProgressMap[lp]
                 val progFrac = if (offProg != null && offProg.second > 1f) (offProg.first / offProg.second).coerceIn(0f, 1f) else 0f
                 Box(modifier = Modifier.padding(horizontal = 12.dp)) {
                     NothingWatchedVideoCard(
@@ -860,6 +927,7 @@ private fun YtQuickActionRow(
     subtitle: String,
     onClick: () -> Unit
 ) {
+    val isYtRow = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -867,12 +935,25 @@ private fun YtQuickActionRow(
             .bounceClickable(scaleDown = 0.98f, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
-        Icon(icon, contentDescription = null, tint = NothingColors.White, modifier = Modifier.size(20.dp))
-        Spacer(modifier = Modifier.width(14.dp))
+        if (isYtRow) {
+            Icon(icon, contentDescription = null, tint = NothingColors.White, modifier = Modifier.size(20.dp))
+        } else {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(NothingColors.SurfaceElevated)
+            ) {
+                Icon(icon, contentDescription = null, tint = NothingColors.White, modifier = Modifier.size(18.dp))
+            }
+        }
+        Spacer(modifier = Modifier.width(13.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = NothingColors.White, fontWeight = FontWeight.Medium, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, color = NothingColors.White, fontWeight = FontWeight.Medium, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (subtitle.isNotBlank()) {
-                Text(subtitle, color = NothingColors.TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(modifier = Modifier.height(1.dp))
+                Text(subtitle, color = NothingColors.TextSecondary, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -910,11 +991,9 @@ internal fun PlayerQuickMoreSheet(
         isYtMore && isLight -> Color.White
         isYtMore -> Color(0xFF212121)
         isLight -> NothingColors.Surface
-        else -> Color(0xF5121219)
+        else -> Color(0xF612151C)
     }
-    val sheetBorder = androidx.compose.ui.graphics.Brush.verticalGradient(
-        listOf(accent.copy(alpha = 0.55f), if (isLight) NothingColors.Border else Color(0x1EFFFFFF))
-    )
+    val sheetBorder = androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
     Box(
         contentAlignment = Alignment.BottomCenter,
         modifier = Modifier
@@ -929,9 +1008,9 @@ internal fun PlayerQuickMoreSheet(
             .then(if (isYtMore) Modifier else Modifier.navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 18.dp))
     ) {
         Surface(
-            shape = if (isYtMore) RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp) else RoundedCornerShape(24.dp),
+            shape = if (isYtMore) RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp) else RoundedCornerShape(22.dp),
             color = sheetFill,
-            border = if (isYtMore) null else BorderStroke(1.dp, sheetBorder),
+            border = if (isYtMore || !isLight) null else BorderStroke(0.7.dp, NothingColors.BorderSubtle),
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 520.dp)

@@ -241,6 +241,7 @@ import org.schabi.newpipe.extractor.Page
 import java.io.File
 
 private val SponsorGreen = Color(0xFF30D158)
+private val PlayerRichTextRegex = Regex("((?:https?://|www\\.)[^\\s<>()]+)|(?<!\\d)(\\d{1,2}:\\d{2}(?::\\d{2})?)(?!\\d)")
 
 @OptIn(UnstableApi::class)
 private class YouTubeChunkedDataSource(
@@ -316,9 +317,9 @@ private class YouTubeChunkedDataSource(
         closeChunk()
         if (currentPos >= endPos) return false
         val step = when (chunkIndex) {
-            0 -> 160L * 1024L
-            1 -> 768L * 1024L
-            else -> 2L * 1024L * 1024L
+            0 -> 192L * 1024L
+            1 -> 1024L * 1024L
+            else -> 3L * 1024L * 1024L
         }
         val chunkEnd = minOf(currentPos + step - 1L, endPos - 1L)
         if (chunkEnd < currentPos) return false
@@ -1006,7 +1007,7 @@ fun NothingPlayerScreen(
     }
     val configuration = LocalConfiguration.current
     val screenOrientation = configuration.orientation
-    val isPipSizedWindow = configuration.screenHeightDp <= 340 || (configuration.screenWidthDp <= 320 && configuration.screenHeightDp <= 420)
+    val isPipSizedWindow = configuration.screenWidthDp <= 380 && configuration.screenHeightDp <= 360
     val inPip = rawInPip || (appCfg.pipEnabled && !isMinimized && isPipSizedWindow)
 
     var sponsorSegments by remember(initialVideo.url) { mutableStateOf<List<SponsorSegment>>(emptyList()) }
@@ -1124,12 +1125,12 @@ fun NothingPlayerScreen(
         val isLite = AppSettings.liteModeEnabled.value
         val fastLoadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                if (isLite) 8_000 else 16_000,
-                if (isLite) 25_000 else 50_000,
-                250,
-                1_200
+                if (isLite) 10_000 else 20_000,
+                if (isLite) 30_000 else 65_000,
+                200,
+                900
             )
-            .setBackBuffer(if (isLite) 6_000 else 14_000, true)
+            .setBackBuffer(if (isLite) 8_000 else 18_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
         ExoPlayer.Builder(context)
@@ -1960,7 +1961,7 @@ fun NothingPlayerScreen(
     var prefetchedNextUrl by remember(initialVideo.url) { mutableStateOf<String?>(null) }
     LaunchedEffect(nextCandidate?.url, exoPositionSec, exoDurationSec, isLocalFile) {
         val cand = nextCandidate ?: return@LaunchedEffect
-        if (!isLocalFile && !cand.url.startsWith("file://") && exoDurationSec > 30f && exoPositionSec >= exoDurationSec - 20f && prefetchedNextUrl != cand.url) {
+        if (!isLocalFile && !cand.url.startsWith("file://") && exoDurationSec > 20f && (exoPositionSec >= exoDurationSec - 35f || exoPositionSec >= exoDurationSec * 0.65f) && prefetchedNextUrl != cand.url) {
             prefetchedNextUrl = cand.url
             YouTubeRepository.prefetchStreamAsync(cand.url)
         }
@@ -1990,6 +1991,14 @@ fun NothingPlayerScreen(
     }
     if (isVideoReady && !everRenderedFrame) everRenderedFrame = true
     val showLoadingPoster = !isVideoReady && !everRenderedFrame
+    val wpRoomState by com.nothingtube.app.data.WatchPartyManager.state.collectAsState()
+    val isWpHostLocked = wpRoomState.isActive && !com.nothingtube.app.data.WatchPartyManager.canControl(wpRoomState)
+    fun blockIfWpHostLocked(): Boolean {
+        if (!isWpHostLocked) return false
+        NothingHaptics.tick()
+        com.nothingtube.app.data.WatchPartyManager.showBanner("Управляет только ведущий комнаты", 1_800L)
+        return true
+    }
     val curSec = if (usingExo) exoPositionSec else webState.currentSec
     val durSec = if (usingExo) exoDurationSec else webState.durationSec
     val heatmapPeaks = remember(metaState.heatmapPoints, durSec) {
@@ -2196,14 +2205,20 @@ fun NothingPlayerScreen(
 
     DisposableEffect(usingExo, usingWeb, exoPlayer, webController, videoId) {
         MainActivity.onPipTogglePlayCallback = {
-            if (usingExo) {
+            val wpNow = com.nothingtube.app.data.WatchPartyManager.state.value
+            if (wpNow.isActive && !com.nothingtube.app.data.WatchPartyManager.canControl(wpNow)) {
+                com.nothingtube.app.data.WatchPartyManager.showBanner("Управляет только ведущий комнаты", 1_800L)
+            } else if (usingExo) {
                 if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
             } else if (usingWeb) {
                 webController.togglePlayPause()
             }
         }
         MainActivity.onPipSeekByCallback = { delta ->
-            if (usingExo) {
+            val wpNow = com.nothingtube.app.data.WatchPartyManager.state.value
+            if (wpNow.isActive && !com.nothingtube.app.data.WatchPartyManager.canControl(wpNow)) {
+                com.nothingtube.app.data.WatchPartyManager.showBanner("Управляет только ведущий комнаты", 1_800L)
+            } else if (usingExo) {
                 val next = (exoPlayer.currentPosition + (delta * 1000f).toLong()).coerceAtLeast(0L)
                 exoPlayer.seekTo(next)
             } else if (usingWeb) {
@@ -2219,7 +2234,10 @@ fun NothingPlayerScreen(
             }
         }
         MainActivity.onPipNextCallback = {
-            pipNextActionRef[0]?.invoke()
+            val wpNow = com.nothingtube.app.data.WatchPartyManager.state.value
+            if (!wpNow.isActive || com.nothingtube.app.data.WatchPartyManager.canControl(wpNow)) {
+                pipNextActionRef[0]?.invoke()
+            }
         }
         MainActivity.onPipDismissedCallback = {
             if (usingExo) {
@@ -3346,6 +3364,7 @@ fun NothingPlayerScreen(
                             scrubFraction = frac
                         },
                         onSpeedBoostChange = { boosted ->
+                            if (boosted && blockIfWpHostLocked()) return@YouTubeNativePlayerHud
                             isSpeedBoost = boosted
                             val targetRate = if (boosted) hudCfg.holdSpeedRate else playbackRate
                             if (usingExo) exoPlayer.setPlaybackSpeed(targetRate) else webController.setPlaybackRate(targetRate)
@@ -3358,24 +3377,26 @@ fun NothingPlayerScreen(
                         onSetZoomFill = { fill -> hudTouchNonce++; isZoomFill = fill },
                         onToggleHud = { controlsVisible = !controlsVisible; hudTouchNonce++ },
                         onCollapse = { controlsVisible = false; dismissDragPx = 0f; handleCollapse() },
-                        onPrevious = { if (canGoPrevious) { hudTouchNonce++; onPreviousVideo(curSec) } },
+                        onPrevious = { if (!blockIfWpHostLocked() && canGoPrevious) { hudTouchNonce++; onPreviousVideo(curSec) } },
                         onNext = {
-                            if (canGoNext) {
+                            if (!blockIfWpHostLocked() && canGoNext) {
                                 hudTouchNonce++
                                 val fromQ = if (!hasForwardHistory) com.nothingtube.app.data.PlaybackQueueManager.popNext() else null
                                 onNextVideo(curSec, fromQ ?: nextCandidate)
                             }
                         },
                         onPlayPause = {
-                            if (isBufferingNow) return@YouTubeNativePlayerHud
+                            if (blockIfWpHostLocked() || isBufferingNow) return@YouTubeNativePlayerHud
                             hudTouchNonce++
                             if (usingExo) { if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() } else webController.togglePlayPause()
                         },
                         onSeekTo = {
+                            if (blockIfWpHostLocked()) return@YouTubeNativePlayerHud
                             hudTouchNonce++
                             if (usingExo) exoPlayer.seekTo((it * 1000f).toLong()) else { webState = webState.copy(isBuffering = true, isPlaying = false); webController.seekTo(it) }
                         },
                         onSeekBy = { delta ->
+                            if (blockIfWpHostLocked()) return@YouTubeNativePlayerHud
                             hudTouchNonce++
                             if (usingExo) exoPlayer.seekTo((exoPlayer.currentPosition + (delta * 1000f).toLong()).coerceAtLeast(0L)) else { webState = webState.copy(isBuffering = true, isPlaying = false); webController.seekBy(delta) }
                         },
@@ -3448,6 +3469,7 @@ fun NothingPlayerScreen(
                         isZoomFill = fill
                     },
                     onSpeedBoostChange = { boosted ->
+                        if (boosted && blockIfWpHostLocked()) return@NothingPlayerHud
                         isSpeedBoost = boosted
                         val targetRate = if (boosted) hudCfg.holdSpeedRate else playbackRate
                         if (usingExo) exoPlayer.setPlaybackSpeed(targetRate) else webController.setPlaybackRate(targetRate)
@@ -3584,20 +3606,20 @@ fun NothingPlayerScreen(
                         hudTouchNonce++
                     },
                     onPrevious = {
-                        if (canGoPrevious) {
+                        if (!blockIfWpHostLocked() && canGoPrevious) {
                             hudTouchNonce++
                             onPreviousVideo(curSec)
                         }
                     },
                     onNext = {
-                        if (canGoNext) {
+                        if (!blockIfWpHostLocked() && canGoNext) {
                             hudTouchNonce++
                             val fromQ = if (!hasForwardHistory) com.nothingtube.app.data.PlaybackQueueManager.popNext() else null
                             onNextVideo(curSec, fromQ ?: nextCandidate)
                         }
                     },
                     onPlayPause = {
-                        if (isBufferingNow) return@NothingPlayerHud
+                        if (blockIfWpHostLocked() || isBufferingNow) return@NothingPlayerHud
                         hudTouchNonce++
                         if (usingExo) {
                             if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
@@ -3606,6 +3628,7 @@ fun NothingPlayerScreen(
                         }
                     },
                     onSeekTo = { target ->
+                        if (blockIfWpHostLocked()) return@NothingPlayerHud
                         hudTouchNonce++
                         if (usingExo) {
                             exoPlayer.seekTo((target * 1000f).toLong())
@@ -3615,6 +3638,7 @@ fun NothingPlayerScreen(
                         }
                     },
                     onSeekBy = { delta ->
+                        if (blockIfWpHostLocked()) return@NothingPlayerHud
                         hudTouchNonce++
                         if (usingExo) {
                             val next = (exoPlayer.currentPosition + (delta * 1000f).toLong()).coerceAtLeast(0L)
@@ -3917,6 +3941,7 @@ fun NothingPlayerScreen(
                                         .size(34.dp)
                                         .clip(CircleShape)
                                         .clickable {
+                                            if (blockIfWpHostLocked()) return@clickable
                                             miniTouchNonce++
                                             NothingHaptics.tap()
                                             if (usingExo) {
@@ -3997,6 +4022,7 @@ fun NothingPlayerScreen(
                             }
                         },
                         onCycleSpeed = {
+                            if (blockIfWpHostLocked()) return@CompactMiniPlayerOverlay
                             miniTouchNonce++
                             NothingHaptics.tick()
                             val nextRate = when {
@@ -4009,6 +4035,7 @@ fun NothingPlayerScreen(
                         },
                         onClose = onClose,
                         onSeekBy = { delta ->
+                            if (blockIfWpHostLocked()) return@CompactMiniPlayerOverlay
                             miniTouchNonce++
                             NothingHaptics.tick()
                             if (usingExo) {
@@ -4018,11 +4045,13 @@ fun NothingPlayerScreen(
                             }
                         },
                         onNext = {
+                            if (blockIfWpHostLocked()) return@CompactMiniPlayerOverlay
                             miniTouchNonce++
                             NothingHaptics.tick()
                             if (canGoNext) onNextVideo(curSec, nextCandidate)
                         },
                         onTogglePlay = {
+                            if (blockIfWpHostLocked()) return@CompactMiniPlayerOverlay
                             miniTouchNonce++
                             NothingHaptics.tap()
                             if (usingExo) {
@@ -4078,6 +4107,7 @@ fun NothingPlayerScreen(
                         .clip(CircleShape)
                         .background(playBg)
                         .clickable {
+                            if (blockIfWpHostLocked()) return@clickable
                             NothingHaptics.tap()
                             if (usingExo) {
                                 if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
@@ -4342,8 +4372,10 @@ fun NothingPlayerScreen(
                 rateSummary = rateSummary,
                 selectedRate = playbackRate,
                 onSelectRate = { rate ->
-                    playbackRate = rate
-                    if (usingExo) exoPlayer.setPlaybackSpeed(rate) else webController.setPlaybackRate(rate)
+                    if (!blockIfWpHostLocked()) {
+                        playbackRate = rate
+                        if (usingExo) exoPlayer.setPlaybackSpeed(rate) else webController.setPlaybackRate(rate)
+                    }
                     showSettingsSheet = false
                 },
                 captionsSummary = captionsSummary,
@@ -4486,36 +4518,44 @@ fun NothingPlayerScreen(
                 onDismissComments = { showCommentsSheet = false },
                 onExitRoadMode = { isRoadMode = false },
                 onSeekTo = { target ->
-                    if (usingExo) {
-                        exoPlayer.seekTo((target * 1000f).toLong())
-                    } else {
-                        webState = webState.copy(isBuffering = true, isPlaying = false)
-                        webController.seekTo(target)
+                    if (!blockIfWpHostLocked()) {
+                        if (usingExo) {
+                            exoPlayer.seekTo((target * 1000f).toLong())
+                        } else {
+                            webState = webState.copy(isBuffering = true, isPlaying = false)
+                            webController.seekTo(target)
+                        }
                     }
                 },
                 onSeekBy = { delta ->
-                    if (usingExo) {
-                        val next = (exoPlayer.currentPosition + (delta * 1000f).toLong()).coerceAtLeast(0L)
-                        exoPlayer.seekTo(next)
-                    } else {
-                        webState = webState.copy(isBuffering = true, isPlaying = false)
-                        webController.seekBy(delta)
+                    if (!blockIfWpHostLocked()) {
+                        if (usingExo) {
+                            val next = (exoPlayer.currentPosition + (delta * 1000f).toLong()).coerceAtLeast(0L)
+                            exoPlayer.seekTo(next)
+                        } else {
+                            webState = webState.copy(isBuffering = true, isPlaying = false)
+                            webController.seekBy(delta)
+                        }
                     }
                 },
                 onTogglePlay = {
-                    if (usingExo) {
-                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-                    } else {
-                        webController.togglePlayPause()
+                    if (!blockIfWpHostLocked()) {
+                        if (usingExo) {
+                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                        } else {
+                            webController.togglePlayPause()
+                        }
                     }
                 },
-                onPrevious = { if (canGoPrevious) onPreviousVideo(curSec) },
-                onNext = { if (canGoNext) onNextVideo(curSec, nextCandidate) },
+                onPrevious = { if (!blockIfWpHostLocked() && canGoPrevious) onPreviousVideo(curSec) },
+                onNext = { if (!blockIfWpHostLocked() && canGoNext) onNextVideo(curSec, nextCandidate) },
                 onCycleSpeed = {
-                    val speeds = listOf(1f, 1.25f, 1.5f, 1.75f, 2f, 0.75f)
-                    val nextRate = speeds[(speeds.indexOf(playbackRate) + 1) % speeds.size]
-                    playbackRate = nextRate
-                    if (usingExo) exoPlayer.setPlaybackSpeed(nextRate) else webController.setPlaybackRate(nextRate)
+                    if (!blockIfWpHostLocked()) {
+                        val speeds = listOf(1f, 1.25f, 1.5f, 1.75f, 2f, 0.75f)
+                        val nextRate = speeds[(speeds.indexOf(playbackRate) + 1) % speeds.size]
+                        playbackRate = nextRate
+                        if (usingExo) exoPlayer.setPlaybackSpeed(nextRate) else webController.setPlaybackRate(nextRate)
+                    }
                 },
                 onCycleSleepTimer = {
                     val nextMin = when (sleepMinutes) {
@@ -5362,6 +5402,8 @@ private fun NothingPlayerHud(
     val currentGetBuffered by rememberUpdatedState(getBufferedSec)
     var bufferedSec by remember { mutableStateOf(0f) }
     val wpState by com.nothingtube.app.data.WatchPartyManager.state.collectAsState()
+    val isWpHostLockedHud = wpState.isActive && !com.nothingtube.app.data.WatchPartyManager.canControl(wpState)
+    val currentWpHostLockedHud by rememberUpdatedState(isWpHostLockedHud)
     val isYtHud = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
     val hudAccent = if (isYtHud) Color(0xFFFF0033) else NothingColors.Red
     LaunchedEffect(visible, isPlaying) {
@@ -5420,7 +5462,7 @@ private fun NothingPlayerHud(
                     var zoomTriggered = false
                     var consumedByChild = false
 
-                    val canStartHold = !currentLocked && currentHoldEnabled && !(boxHeight > 0 && startPos.y > boxHeight * 0.78f)
+                    val canStartHold = !currentLocked && !currentWpHostLockedHud && currentHoldEnabled && !(boxHeight > 0 && startPos.y > boxHeight * 0.78f)
                     val holdJob = if (canStartHold) {
                         hudScope.launch {
                             delay(340L)
@@ -5584,14 +5626,19 @@ private fun NothingPlayerHud(
                                         pendingSingleTapJob?.cancel()
                                         pendingSingleTapJob = null
                                         lastTapTimeMs = 0L
-                                        val sec = currentDtapSec.coerceIn(5, 30)
-                                        NothingHaptics.tick()
-                                        if (isLeftZone) {
-                                            currentOnSeekBy(-sec.toFloat())
-                                            seekBadge = "-$sec СЕК"
+                                        if (currentWpHostLockedHud) {
+                                            NothingHaptics.tick()
+                                            com.nothingtube.app.data.WatchPartyManager.showBanner("Управляет только ведущий комнаты", 1_800L)
                                         } else {
-                                            currentOnSeekBy(sec.toFloat())
-                                            seekBadge = "+$sec СЕК"
+                                            val sec = currentDtapSec.coerceIn(5, 30)
+                                            NothingHaptics.tick()
+                                            if (isLeftZone) {
+                                                currentOnSeekBy(-sec.toFloat())
+                                                seekBadge = "-$sec СЕК"
+                                            } else {
+                                                currentOnSeekBy(sec.toFloat())
+                                                seekBadge = "+$sec СЕК"
+                                            }
                                         }
                                     } else {
                                         lastTapTimeMs = now
@@ -5955,15 +6002,20 @@ private fun NothingPlayerHud(
                         }
                         Slider(
                             value = displaySec.coerceIn(0f, safeMax),
+                            enabled = !isWpHostLockedHud,
                             onValueChange = {
-                                isDragging = true
-                                dragSec = it
-                                currentOnScrubChange(true, it, (it / safeMax).coerceIn(0f, 1f))
+                                if (!isWpHostLockedHud) {
+                                    isDragging = true
+                                    dragSec = it
+                                    currentOnScrubChange(true, it, (it / safeMax).coerceIn(0f, 1f))
+                                }
                             },
                             onValueChangeFinished = {
-                                onSeekTo(dragSec)
-                                isDragging = false
-                                currentOnScrubChange(false, dragSec, (dragSec / safeMax).coerceIn(0f, 1f))
+                                if (!isWpHostLockedHud) {
+                                    onSeekTo(dragSec)
+                                    isDragging = false
+                                    currentOnScrubChange(false, dragSec, (dragSec / safeMax).coerceIn(0f, 1f))
+                                }
                             },
                             valueRange = 0f..safeMax,
                             colors = SliderDefaults.colors(
@@ -6648,10 +6700,9 @@ private fun CommentRowView(
     val context = LocalContext.current
     val avatarSize = if (isReply) 24.dp else 32.dp
     val annotatedComment = remember(item.text) {
-        val regex = Regex("((?:https?://|www\\.)[^\\s<>()]+)|(?\u003c!\\d)(\\d{1,2}:\\d{2}(?::\\d{2})?)(?!\\d)")
         buildAnnotatedString {
             var lastIdx = 0
-            for (match in regex.findAll(item.text)) {
+            for (match in PlayerRichTextRegex.findAll(item.text)) {
                 val start = match.range.first
                 val end = match.range.last + 1
                 if (start > lastIdx) append(item.text.substring(lastIdx, start))
@@ -6844,10 +6895,9 @@ private fun VideoDescriptionBlock(
 ) {
     var expanded by remember(description, initialExpanded) { mutableStateOf(initialExpanded) }
     val annotated = remember(description) {
-        val regex = Regex("((?:https?://|www\\.)[^\\s<>()]+)|(?<!\\d)(\\d{1,2}:\\d{2}(?::\\d{2})?)(?!\\d)")
         buildAnnotatedString {
             var lastIdx = 0
-            for (match in regex.findAll(description)) {
+            for (match in PlayerRichTextRegex.findAll(description)) {
                 val start = match.range.first
                 val end = match.range.last + 1
                 if (start > lastIdx) {

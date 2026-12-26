@@ -201,6 +201,21 @@ fun WatchPartyPlayerBridge(
         }
     }
 
+    LaunchedEffect(wp.isActive, wp.hostOnly, wp.isHost, wp.isPlaying, isVideoReady, currentlyPlaying, isBuffering) {
+        if (!wp.isActive || !wp.hostOnly || wp.isHost || !isVideoReady || isBuffering) return@LaunchedEffect
+        if (videoId != wp.videoId) return@LaunchedEffect
+        if (wp.isPlaying != currentlyPlaying) {
+            delay(100L)
+            val nowWp = WatchPartyManager.state.value
+            if (nowWp.isActive && nowWp.hostOnly && !nowWp.isHost && nowWp.isPlaying != latestPlaying) {
+                WatchPartyManager.markApplyingRemote(650L)
+                val target = WatchPartyManager.computeSyncedPositionSec(nowWp)
+                if (abs(latestGetExactPos() - target) > 0.2f) latestOnSeekTo(target)
+                latestOnPlayPause(nowWp.isPlaying)
+            }
+        }
+    }
+
     LaunchedEffect(wp.isActive, wp.roomCode, isVideoReady, currentlyPlaying, isBuffering, playbackRate) {
         if (!wp.isActive || !isVideoReady || isLocalFile || videoId != wp.videoId) return@LaunchedEffect
         if (isBuffering) return@LaunchedEffect

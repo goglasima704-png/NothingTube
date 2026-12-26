@@ -128,6 +128,7 @@ import kotlin.math.roundToInt
 
 private val YtLinkBlue = Color(0xFF58A6FF)
 private val YtGreen = Color(0xFF30D158)
+private val SheetRichTextRegex = Regex("((?:https?://|www\\.)[^\\s<>()]+)|(?<!\\d)(\\d{1,2}:\\d{2}(?::\\d{2})?)(?!\\d)|(#[\\p{L}\\p{N}_]+)")
 
 @Composable
 internal fun YouTubePlayerSettingsSheet(
@@ -1357,9 +1358,8 @@ private fun YtCommentItemView(
 }
 
 private fun buildRichYouTubeText(raw: String, accentColor: Color) = buildAnnotatedString {
-    val regex = Regex("((?:https?://|www\\.)[^\\s<>()]+)|(?<!\\d)(\\d{1,2}:\\d{2}(?::\\d{2})?)(?!\\d)|(#[\\p{L}\\p{N}_]+)")
     var lastIdx = 0
-    for (match in regex.findAll(raw)) {
+    for (match in SheetRichTextRegex.findAll(raw)) {
         val start = match.range.first
         val end = match.range.last + 1
         if (start > lastIdx) append(raw.substring(lastIdx, start))
