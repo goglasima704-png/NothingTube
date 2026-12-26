@@ -45,6 +45,7 @@ object InnerTubeFallback {
     @Volatile private var lastWorkingProfileDpi: String? = null
     @Volatile private var lastDpiPresetVerifiedAtMs: Long = 0L
     @Volatile private var lastDpiPresetVerifiedId: String? = null
+    @Volatile private var botCheckDetectedAtMs: Long = 0L
     private val nativeRuAudioCache = android.util.LruCache<String, RussianAudioTrack>(64)
     private val audioTracksCache = android.util.LruCache<String, List<YouTubeAudioTrackOption>>(64)
     private val videoIdCache = android.util.LruCache<String, String>(256)
@@ -52,10 +53,16 @@ object InnerTubeFallback {
     private val videoIdPathRegex = Regex("(?:youtu\\.be/|/shorts/|/live/|/embed/)([a-zA-Z0-9_-]{11})")
     private val verifiedMediaHosts = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
+    fun isBotCheckActive(): Boolean {
+        val ts = botCheckDetectedAtMs
+        return ts > 0L && (System.currentTimeMillis() - ts) < 300_000L
+    }
+
     fun clearVerifiedHosts() {
         verifiedMediaHosts.clear()
         lastDpiPresetVerifiedAtMs = 0L
         lastDpiPresetVerifiedId = null
+        botCheckDetectedAtMs = 0L
     }
 
     fun getCachedYouTubeAudioTracks(videoId: String?): List<YouTubeAudioTrackOption> {
@@ -142,13 +149,13 @@ object InnerTubeFallback {
             supportsWebAuth = true
         ),
         ClientProfile(
-            label = "TV_EMBED_AUTH",
-            name = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-            version = "2.0",
-            clientId = "85",
-            userAgent = TIZEN_UA,
-            referer = "https://www.youtube.com/tv",
-            isEmbed = true,
+            label = "MWEB_AUTH",
+            name = "MWEB",
+            version = "2.20251201.00.00",
+            clientId = "2",
+            userAgent = SAFARI_UA,
+            referer = "https://m.youtube.com/",
+            preferHls = true,
             supportsWebAuth = true
         ),
         ClientProfile(
@@ -569,9 +576,19 @@ object InnerTubeFallback {
             ?: throw IllegalStateException("Не удалось определить ID видео")
 
         val isVpn = NothingDpiProxy.isVpnActive.value
-        val rawProfiles = profiles.filter { !it.supportsWebAuth || YouTubeAuthManager.isLoggedIn() }
+        val loggedIn = YouTubeAuthManager.isLoggedIn()
+        val rawProfiles = profiles.filter { !it.supportsWebAuth || loggedIn }
+        val skipAnon = isBotCheckActive()
+        val filteredProfiles = if (skipAnon && loggedIn) {
+            rawProfiles.filter { it.supportsWebAuth }
+        } else {
+            rawProfiles
+        }
+        if (filteredProfiles.isEmpty()) {
+            throw IllegalStateException("IP ограничен бот-проверкой YouTube")
+        }
         val preferred = (if (isVpn) lastWorkingProfileVpn else lastWorkingProfileDpi) ?: lastWorkingProfileLabel
-        val activeProfiles = rawProfiles.sortedWith(
+        val activeProfiles = filteredProfiles.sortedWith(
             compareByDescending<ClientProfile> { it.label == preferred }
                 .thenByDescending { it.label == "ANDROID_VR" }
                 .thenBy { it.preferHls }
@@ -583,14 +600,25 @@ object InnerTubeFallback {
             launch(Dispatchers.IO) {
                 try {
                     if (idx >= 2) {
-                        delay(if (idx == 2) 320L else 520L)
+                        delay(if (idx == 2) 180L else 320L)
                     }
-                    val res = fetchSingleProfile(videoUrl, videoId, profile)
+                    val res = withTimeoutOrNull(2_400L) {
+                        fetchSingleProfile(videoUrl, videoId, profile)
+                    } ?: throw IllegalStateException("Timeout 2.4s")
                     resultChannel.trySend(profile.label to res)
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (t: Throwable) {
-                    val msg = "${profile.label}: ${t.message ?: t.javaClass.simpleName}"
+                    val rawErr = t.message ?: t.javaClass.simpleName
+                    if (!profile.supportsWebAuth && (
+                            rawErr.contains("не бот", ignoreCase = true) ||
+                            rawErr.contains("not a bot", ignoreCase = true) ||
+                            rawErr.contains("LOGIN_REQUIRED", ignoreCase = true)
+                        )
+                    ) {
+                        botCheckDetectedAtMs = System.currentTimeMillis()
+                    }
+                    val msg = "${profile.label}: $rawErr"
                     errors.add(msg)
                     NetworkClient.log(msg)
                     resultChannel.trySend(null)
@@ -606,6 +634,7 @@ object InnerTubeFallback {
                     val (label, candidate) = pair
                     val hasHd = candidate.qualities.any { it.height >= 480 }
                     if (hasHd) {
+                        botCheckDetectedAtMs = 0L
                         lastWorkingProfileLabel = label
                         if (isVpn) lastWorkingProfileVpn = label else lastWorkingProfileDpi = label
                         jobs.forEach { it.cancel() }

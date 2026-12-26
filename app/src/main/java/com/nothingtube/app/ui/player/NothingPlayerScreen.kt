@@ -1438,7 +1438,7 @@ fun NothingPlayerScreen(
 
     LaunchedEffect(initialVideo.url, directLoading, directDetails, useWebFallback, playFromLocal) {
         if (!playFromLocal && directLoading && directDetails == null && !useWebFallback && !videoId.isNullOrBlank()) {
-            delay(9_000L)
+            delay(3_600L)
             if (directDetails == null && !useWebFallback) {
                 NetworkClient.log("Быстрый старт: запуск WebView без ожидания")
                 useWebFallback = true
@@ -1572,6 +1572,10 @@ fun NothingPlayerScreen(
             return@LaunchedEffect
         }
         if (!force && directDetails != null) {
+            directLoading = false
+            return@LaunchedEffect
+        }
+        if (!force && !showDownloadDialog && useWebFallback) {
             directLoading = false
             return@LaunchedEffect
         }
@@ -2076,7 +2080,7 @@ fun NothingPlayerScreen(
         ?: webChannelId.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/channel/$it" }
         ?: initialVideo.channelUrl?.takeIf { it.isNotBlank() }
 
-    if (webState.isReady && !webState.isAd && ((webState.actualHeight > 0 && webState.currentSec > 0.12f) || webState.currentSec > 0.65f)) {
+    if (webState.isReady && !webState.isAd && ((webState.actualHeight > 0 && webState.currentSec > 0.01f) || webState.currentSec > 0.25f)) {
         webHadReady = true
     }
     val isVideoReady = when {

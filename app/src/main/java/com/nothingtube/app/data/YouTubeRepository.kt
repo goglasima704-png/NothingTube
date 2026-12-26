@@ -282,12 +282,13 @@ object YouTubeRepository {
 
     fun shouldStartWebImmediately(): Boolean {
         val ts = lastDirectFailureAt
-        return ts > 0L && consecutiveDirectFailures >= 2 && (System.currentTimeMillis() - ts) < 90_000L
+        return ts > 0L && consecutiveDirectFailures >= 1 && (System.currentTimeMillis() - ts) < 300_000L
     }
 
     fun resetDirectFailureHint() {
         lastDirectFailureAt = 0L
         consecutiveDirectFailures = 0
+        InnerTubeFallback.clearVerifiedHosts()
     }
 
     fun ensureInitialized() {
@@ -677,7 +678,7 @@ object YouTubeRepository {
             }
         }
         ensureInitialized()
-        val raceTimeoutMs = if (forceRefresh) 8_500L else 6_000L
+        val raceTimeoutMs = if (forceRefresh) 6_000L else 3_200L
         var stage1Err: String? = null
         val innerFailedSignal = kotlinx.coroutines.CompletableDeferred<Unit>()
         val winner = withTimeoutOrNull(raceTimeoutMs) {
@@ -698,7 +699,8 @@ object YouTubeRepository {
                 }
                 val jBackup = launch(Dispatchers.IO) {
                     try {
-                        withTimeoutOrNull(1_600L) { innerFailedSignal.await() }
+                        val waitMs = if (InnerTubeFallback.isBotCheckActive()) 0L else 450L
+                        if (waitMs > 0L) withTimeoutOrNull(waitMs) { innerFailedSignal.await() }
                         val res = raceBackupProviders(videoUrl)
                         ch.trySend(if (res != null) "Гонка (NewPipe/Invidious)" to res else null)
                     } catch (ce: CancellationException) {
@@ -744,9 +746,7 @@ object YouTubeRepository {
         }
 
         consecutiveDirectFailures++
-        if (consecutiveDirectFailures >= 2) {
-            lastDirectFailureAt = System.currentTimeMillis()
-        }
+        lastDirectFailureAt = System.currentTimeMillis()
         lastStreamSource = "Fallback -> WebView"
         lastStreamLoadMs = System.currentTimeMillis() - startedMs
         val msg = stage1Err ?: "Потоки заблокированы на текущем VPN-сервере"
@@ -895,7 +895,7 @@ object YouTubeRepository {
             val rawNp = loadViaNewPipe(videoUrl)
             val sample = rawNp.qualities.firstOrNull { it.height in 360..1080 } ?: rawNp.qualities.firstOrNull()
             if (sample != null) {
-                val ok = DevModeManager.skipStreamProbe.value || (
+                val ok = DevModeManager.skipStreamProbe.value || NothingDpiProxy.isVpnActive.value || (
                     InnerTubeFallback.isStreamReachable(sample.videoUrl, sample.userAgent, sample.isHls) &&
                     (sample.audioUrl.isNullOrBlank() || InnerTubeFallback.isStreamReachable(sample.audioUrl, sample.userAgent, sample.isHls))
                 )
