@@ -700,6 +700,8 @@ private fun NothingTubeApp() {
     val antiSpoilerEnabled by com.nothingtube.app.data.ContentFilterManager.enabled.collectAsState()
     val antiSpoilerWords by com.nothingtube.app.data.ContentFilterManager.blockedWords.collectAsState()
     val antiSpoilerChannels by com.nothingtube.app.data.ContentFilterManager.blockedChannels.collectAsState()
+    val hideLiveStreams by com.nothingtube.app.data.UiStyleExtras.hideLiveStreams.collectAsState()
+    val hideOldVideos by com.nothingtube.app.data.UiStyleExtras.hideOldVideos.collectAsState()
     val turboScrollEnabled by com.nothingtube.app.data.DevModeManager.turboScrollEnabled.collectAsState()
     val updaterState by AppUpdater.state.collectAsState()
     LaunchedEffect(Unit) {
@@ -1391,7 +1393,7 @@ private fun NothingTubeApp() {
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
-            val effWallDim = if (selectedTab == "system") wallpaperDim.coerceAtLeast(0.76f) else wallpaperDim
+            val effWallDim = if (selectedTab == "system") wallpaperDim.coerceAtLeast(0.91f) else wallpaperDim
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -2679,8 +2681,16 @@ private fun NothingTubeApp() {
                                     feedItems
                                 } else {
                                     feedItems.filter { (InnerTubeFallback.extractVideoId(it.url) ?: it.url) !in localHistoryKeys }
-                                }).filter { com.nothingtube.app.data.ContentFilterManager.isVideoAllowed(it, antiSpoilerEnabled, antiSpoilerWords, antiSpoilerChannels) }
-                                val visibleExtraFeed = extraFeedItems.filter { com.nothingtube.app.data.ContentFilterManager.isVideoAllowed(it, antiSpoilerEnabled, antiSpoilerWords, antiSpoilerChannels) }
+                                }).filter {
+                                    com.nothingtube.app.data.ContentFilterManager.isVideoAllowed(it, antiSpoilerEnabled, antiSpoilerWords, antiSpoilerChannels) &&
+                                        (!hideLiveStreams || !it.isLive) &&
+                                        (!hideOldVideos || !com.nothingtube.app.data.UiStyleExtras.isOldVideoMeta(it.metaText))
+                                }
+                                val visibleExtraFeed = extraFeedItems.filter {
+                                    com.nothingtube.app.data.ContentFilterManager.isVideoAllowed(it, antiSpoilerEnabled, antiSpoilerWords, antiSpoilerChannels) &&
+                                        (!hideLiveStreams || !it.isLive) &&
+                                        (!hideOldVideos || !com.nothingtube.app.data.UiStyleExtras.isOldVideoMeta(it.metaText))
+                                }
                                 items(displayFeed, key = { it.id }, contentType = { "video_card" }) { item ->
                                     val key = WatchHistoryManager.canonicalKey(item.url)
                                     NothingWatchedVideoCard(
@@ -2990,17 +3000,17 @@ private fun NothingTubeApp() {
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Text(
-                                            text = "АКТИВНЫЕ ЗАГРУЗКИ",
+                                            text = "Активные загрузки",
                                             color = NothingColors.TextSecondary,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 11.sp,
-                                            letterSpacing = 1.5.sp
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 13.5.sp
                                         )
-                                        NothingPillTag(
-                                            text = "СКРЫТЬ ГОТОВЫЕ",
-                                            accent = false,
-                                            onClick = { VideoDownloadManager.clearFinishedTasks() }
+                                        Text(
+                                            text = "Скрыть готовые",
+                                            color = NothingColors.TextSecondary,
+                                            fontWeight = FontWeight.Medium,
+                                            fontSize = 13.sp,
+                                            modifier = Modifier.clickable { VideoDownloadManager.clearFinishedTasks() }
                                         )
                                     }
                                 }
@@ -3100,17 +3110,12 @@ private fun NothingTubeApp() {
                                                 fontSize = 16.sp
                                             )
                                         } else {
-                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                                                Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(NothingColors.Red))
-                                                Text(
-                                                    text = "ОФЛАЙН-ХРАНИЛИЩЕ (${savedFiles.size})",
-                                                    color = NothingColors.TextSecondary,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 11.sp,
-                                                    letterSpacing = 1.4.sp
-                                                )
-                                            }
+                                            Text(
+                                                text = "Скачанные файлы (${savedFiles.size})",
+                                                color = NothingColors.TextPrimary,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 16.sp
+                                            )
                                         }
                                     }
                                     if (savedFiles.isNotEmpty()) {
@@ -3168,13 +3173,8 @@ private fun NothingTubeApp() {
                                     val isAudioFile = file.path.endsWith(".m4a", ignoreCase = true)
                                     Surface(
                                         shape = RoundedCornerShape(22.dp),
-                                        color = if (NothingColors.isLightTheme) NothingColors.Surface else Color(0xEB111117),
-                                        border = BorderStroke(
-                                            1.dp,
-                                            androidx.compose.ui.graphics.Brush.verticalGradient(
-                                                listOf(Color(0x32FFFFFF), NothingColors.Border)
-                                            )
-                                        ),
+                                        color = if (NothingColors.isLightTheme) NothingColors.Surface else Color(0xF015171F),
+                                        border = if (NothingColors.isLightTheme) BorderStroke(0.7.dp, NothingColors.BorderSubtle) else null,
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Column(modifier = Modifier.padding(14.dp)) {
@@ -4461,29 +4461,23 @@ private fun YouTubeLinkChooserDialog(
     ) {
         Surface(
             shape = RoundedCornerShape(24.dp),
-            color = if (NothingColors.isLightTheme) NothingColors.Surface else Color(0xF5101016),
-            border = BorderStroke(
-                1.dp,
-                androidx.compose.ui.graphics.Brush.verticalGradient(listOf(NothingColors.Red.copy(alpha = 0.7f), NothingColors.Border))
-            ),
+            color = if (NothingColors.isLightTheme) NothingColors.Surface else Color(0xF814161E),
+            border = if (NothingColors.isLightTheme) BorderStroke(0.7.dp, NothingColors.BorderSubtle) else null,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 18.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(20.dp)) {
                 Text(
-                    text = "ГДЕ ОТКРЫТЬ ССЫЛКУ?",
-                    color = NothingColors.Red,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp,
-                    letterSpacing = 1.4.sp
+                    text = "Где открыть ссылку",
+                    color = NothingColors.TextPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 18.sp
                 )
                 Text(
                     text = url,
                     color = NothingColors.TextSecondary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
+                    fontSize = 12.5.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -4497,12 +4491,10 @@ private fun YouTubeLinkChooserDialog(
                         .padding(vertical = 12.dp)
                 ) {
                     Text(
-                        text = "ОТКРЫТЬ В NOTHINGTUBE",
+                        text = "Открыть в NothingTube",
                         color = Color.White,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.5.sp,
-                        letterSpacing = 1.sp
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp
                     )
                 }
                 Box(
@@ -4511,17 +4503,14 @@ private fun YouTubeLinkChooserDialog(
                         .fillMaxWidth()
                         .clip(CircleShape)
                         .background(NothingColors.SurfaceElevated)
-                        .border(1.dp, NothingColors.Border, CircleShape)
                         .bounceClickable(scaleDown = 0.96f) { onOpenInOfficialYouTube() }
                         .padding(vertical = 12.dp)
                 ) {
                     Text(
-                        text = "ОТКРЫТЬ В ОБЫЧНОМ YOUTUBE",
-                        color = NothingColors.White,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.5.sp,
-                        letterSpacing = 1.sp
+                        text = "Открыть в обычном YouTube",
+                        color = NothingColors.TextPrimary,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 14.sp
                     )
                 }
                 Row(

@@ -503,15 +503,22 @@ fun SettingsScreen(
                 val targetFps by AppSettings.targetFps.collectAsState()
                 val availFps by DisplayRefreshManager.availableTargets.collectAsState()
 
+                val monoIconTint = if (isLight) Color(0xFF424754) else Color(0xFFC5CAD6)
+                val sectionAccent = when {
+                    isYtMode -> secondaryFg
+                    !isLight && switchAccent.luminance() < 0.16f -> Color(0xFFC5CAD6)
+                    isLight && switchAccent.luminance() > 0.85f -> Color(0xFF1A1D24)
+                    else -> switchAccent
+                }
                 SettingsSubPage(title = "Настройки мода", isYtMode = isYtMode, primaryFg = primaryFg, isLight = isLight, onBack = { page = "main" }) {
                     item {
-                        GroupLabel("Значок приложения", secondaryFg, isYtMode)
+                        GroupLabel("Значок приложения", sectionAccent, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
                             com.nothingtube.app.ui.settings.AppIconPickerRow(
                                 isLight = isLight,
                                 primaryFg = primaryFg,
                                 secondaryFg = secondaryFg,
-                                accent = switchAccent,
+                                accent = sectionAccent,
                                 onIconChanged = { label ->
                                     statusNote = "Значок изменён на «$label»"
                                 }
@@ -521,13 +528,14 @@ fun SettingsScreen(
                     item {
                         val dynColors by com.nothingtube.app.data.UiStyleExtras.dynamicColorsEnabled.collectAsState()
                         val appFont by com.nothingtube.app.data.UiStyleExtras.appFontStyle.collectAsState()
-                        val hideViews by com.nothingtube.app.data.UiStyleExtras.hideFeedViews.collectAsState()
-                        GroupLabel("Оформление и лента", secondaryFg, isYtMode)
+                        val avatarShape by com.nothingtube.app.data.UiStyleExtras.avatarShape.collectAsState()
+                        val avatarSpin by com.nothingtube.app.data.UiStyleExtras.avatarSpinEnabled.collectAsState()
+                        GroupLabel("Внешний вид", sectionAccent, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
                             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
                                 AdaptiveSwitchRow(
                                     title = "Цвета из обоев (Material You)",
-                                    subtitle = "Палитра акцента автоматически подстраивается под обои",
+                                    subtitle = "Палитра акцента подстраивается под обои системы",
                                     checked = dynColors,
                                     primaryFg = primaryFg,
                                     secondaryFg = secondaryFg,
@@ -538,15 +546,15 @@ fun SettingsScreen(
                                 )
                                 AdaptiveDivider(isYtMode, isLight, indented = false)
                             }
-                            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
                                 Text("Шрифт интерфейса", color = primaryFg, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                                 Spacer(modifier = Modifier.height(2.dp))
-                                Text("Применяется к меню, карточкам и окнам NothingTube", color = secondaryFg, fontSize = 12.5.sp)
+                                Text("Применяется к настройкам, карточкам и окнам", color = secondaryFg, fontSize = 12.5.sp)
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                     listOf("default" to "Стандарт", "serif" to "Засечки", "mono" to "Моно").forEach { (id, lbl) ->
                                         val sel = appFont == id
-                                        val pillBg = if (sel) switchAccent.copy(alpha = if (isLight) 0.16f else 0.24f) else if (isLight) Color(0xFFECEEF3) else Color(0xFF222530)
+                                        val pillBg = if (sel) sectionAccent.copy(alpha = if (isLight) 0.16f else 0.22f) else if (isLight) Color(0xFFECEEF3) else Color(0xFF21242E)
                                         Box(
                                             contentAlignment = Alignment.Center,
                                             modifier = Modifier
@@ -571,6 +579,93 @@ fun SettingsScreen(
                                 }
                             }
                             AdaptiveDivider(isYtMode, isLight, indented = false)
+                            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
+                                Text("Форма аватарок", color = primaryFg, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text("Аватарка канала вырезается выбранной фигурой", color = secondaryFg, fontSize = 12.5.sp)
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    listOf(
+                                        "circle" to "Круг",
+                                        "squircle" to "Квадрат",
+                                        "cookie" to "Печенька",
+                                        "wave" to "Волны"
+                                    ).forEach { (id, lbl) ->
+                                        val sel = avatarShape == id
+                                        val boxBg = if (sel) sectionAccent.copy(alpha = if (isLight) 0.15f else 0.20f) else if (isLight) Color(0xFFECEEF3) else Color(0xFF1F222C)
+                                        val figCol = if (sel) sectionAccent else if (isLight) Color(0xFF9EA4B2) else Color(0xFF7B8090)
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(boxBg)
+                                                .clickable {
+                                                    NothingHaptics.tick()
+                                                    com.nothingtube.app.data.UiStyleExtras.setAvatarShape(context, id)
+                                                }
+                                                .padding(vertical = 10.dp, horizontal = 4.dp)
+                                        ) {
+                                            com.nothingtube.app.ui.components.AvatarShapePreview(
+                                                shapeId = id,
+                                                color = figCol,
+                                                modifier = Modifier.size(34.dp)
+                                            )
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Text(
+                                                text = lbl,
+                                                color = if (sel) primaryFg else secondaryFg,
+                                                fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
+                                                fontSize = 11.5.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (avatarShape != "circle") {
+                                AdaptiveDivider(isYtMode, isLight, indented = false)
+                                AdaptiveSwitchRow(
+                                    title = "Вращение фигурки",
+                                    subtitle = "Контур аватарки медленно вращается",
+                                    checked = avatarSpin,
+                                    primaryFg = primaryFg,
+                                    secondaryFg = secondaryFg,
+                                    accent = switchAccent,
+                                    onCheckedChange = {
+                                        com.nothingtube.app.data.UiStyleExtras.setAvatarSpinEnabled(context, it)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    item {
+                        val hideViews by com.nothingtube.app.data.UiStyleExtras.hideFeedViews.collectAsState()
+                        val hideLive by com.nothingtube.app.data.UiStyleExtras.hideLiveStreams.collectAsState()
+                        val hideOld by com.nothingtube.app.data.UiStyleExtras.hideOldVideos.collectAsState()
+                        GroupLabel("Лента", sectionAccent, isYtMode)
+                        AdaptiveGroupContainer(isYtMode, isLight) {
+                            AdaptiveSwitchRow(
+                                title = "Скрывать прямые эфиры",
+                                subtitle = "Убирает трансляции из главной ленты",
+                                checked = hideLive,
+                                primaryFg = primaryFg,
+                                secondaryFg = secondaryFg,
+                                accent = switchAccent,
+                                onCheckedChange = { com.nothingtube.app.data.UiStyleExtras.setHideLiveStreams(context, it) }
+                            )
+                            AdaptiveDivider(isYtMode, isLight, indented = false)
+                            AdaptiveSwitchRow(
+                                title = "Скрывать видео старше года",
+                                subtitle = "Фильтрует старые ролики в ленте",
+                                checked = hideOld,
+                                primaryFg = primaryFg,
+                                secondaryFg = secondaryFg,
+                                accent = switchAccent,
+                                onCheckedChange = { com.nothingtube.app.data.UiStyleExtras.setHideOldVideos(context, it) }
+                            )
+                            AdaptiveDivider(isYtMode, isLight, indented = false)
                             AdaptiveSwitchRow(
                                 title = "Скрыть количество просмотров",
                                 subtitle = "Прячет число просмотров в карточках ленты",
@@ -578,14 +673,12 @@ fun SettingsScreen(
                                 primaryFg = primaryFg,
                                 secondaryFg = secondaryFg,
                                 accent = switchAccent,
-                                onCheckedChange = {
-                                    com.nothingtube.app.data.UiStyleExtras.setHideFeedViews(context, it)
-                                }
+                                onCheckedChange = { com.nothingtube.app.data.UiStyleExtras.setHideFeedViews(context, it) }
                             )
                         }
                     }
                     item {
-                        GroupLabel("Режим интерфейса", secondaryFg, isYtMode)
+                        GroupLabel("Режим интерфейса", sectionAccent, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
                                 SmoothSegmentedControl(
@@ -597,7 +690,7 @@ fun SettingsScreen(
                                     text = when (uiPreset) {
                                         "youtube" -> "Официальный вид YouTube: лента, плеер, профиль, меню и настройки."
                                         "nothing" -> "Фирменный стиль NothingTube со стеклом, обоями, Ambilight и цветами."
-                                        else -> "Отдельная вкладка «Свой» — заготовка под будущие настройки."
+                                        else -> "Полный конструктор карточек, отступов и шрифтов."
                                     },
                                     color = secondaryFg,
                                     fontSize = 12.sp,
@@ -605,28 +698,28 @@ fun SettingsScreen(
                                 )
                             }
                             AdaptiveDivider(isYtMode, isLight, indented = false)
-                            AdaptiveNavRow(Icons.Rounded.Palette, Color(0xFF5E5CE6), "Оформление и стиль", "Цвет акцента, цвет текста, обои, снег", UiStyleManager.presetLabel(uiPreset), swatchColor = liveAccent, isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { page = "appearance" }
+                            AdaptiveNavRow(Icons.Rounded.Palette, monoIconTint, "Оформление и стиль", "Цвет акцента, цвет текста, обои, снег", UiStyleManager.presetLabel(uiPreset), swatchColor = liveAccent, isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { page = "appearance" }
                             AdaptiveDivider(isYtMode, isLight)
-                            AdaptiveNavRow(Icons.Rounded.Tune, Color(0xFF0A84FF), "Панели и вкладки", "Порядок вкладок и позиция панели", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight, onClick = onOpenUiCustomizer)
+                            AdaptiveNavRow(Icons.Rounded.Tune, monoIconTint, "Панели и вкладки", "Порядок вкладок и позиция панели", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight, onClick = onOpenUiCustomizer)
                             AdaptiveDivider(isYtMode, isLight)
-                            AdaptiveNavRow(Icons.Rounded.VideoLibrary, Color(0xFFBF5AF2), "Кнопки плеера и жесты", "Жесты яркости, удержание, щипок, HUD", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight, onClick = onOpenPlayerOverlayCustomizer)
+                            AdaptiveNavRow(Icons.Rounded.VideoLibrary, monoIconTint, "Кнопки плеера и жесты", "Жесты яркости, удержание, щипок, HUD", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight, onClick = onOpenPlayerOverlayCustomizer)
                         }
                     }
                     item {
-                        GroupLabel("Обход блокировок и реклама", secondaryFg, isYtMode)
+                        GroupLabel("Обход блокировок и реклама", sectionAccent, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
                             val dpiLabel = if (vpnActive) "Через VPN" else AppSettings.dpiModeLabel(dpiMode)
-                            AdaptiveNavRow(Icons.Rounded.Public, Color(0xFF30D158), "Автопилот DPI", "Встроенный ByeDPI без VPN для Wi-Fi и 4G/5G", dpiLabel, valueTint = if (vpnActive || dpiMode != "off") Color(0xFF30D158) else secondaryFg, isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight, onClick = onOpenDpiDialog)
+                            AdaptiveNavRow(Icons.Rounded.Public, monoIconTint, "Автопилот DPI", "Встроенный ByeDPI без VPN для Wi-Fi и 4G/5G", dpiLabel, valueTint = if (vpnActive || dpiMode != "off") Color(0xFF30D158) else secondaryFg, isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight, onClick = onOpenDpiDialog)
                             AdaptiveDivider(isYtMode, isLight, indented = false)
                             AdaptiveSwitchRow("Автопропуск рекламы", "Реклама и спонсорские блоки", autoSkip, primaryFg, secondaryFg, switchAccent) { AppSettings.setAutoSkipAds(it) }
                             AdaptiveDivider(isYtMode, isLight, indented = false)
-                            AdaptiveNavRow(Icons.Rounded.Block, Color(0xFFFF453A), "Категории SponsorBlock", "Спонсоры, интро, аутро, самореклама", if (sbEnabled) "${sbCats.size} акт." else "Выкл", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight, onClick = onOpenSponsorBlock)
+                            AdaptiveNavRow(Icons.Rounded.Block, monoIconTint, "Категории SponsorBlock", "Спонсоры, интро, аутро, самореклама", if (sbEnabled) "${sbCats.size} акт." else "Выкл", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight, onClick = onOpenSponsorBlock)
                             AdaptiveDivider(isYtMode, isLight)
-                            AdaptiveNavRow(Icons.Rounded.Block, Color(0xFFFF9F0A), "Анти-спойлер", "Стоп-слова и чёрный список каналов", if (!spoilerOn) "Выкл" else "${spoilerWords.size} / ${spoilerChannels.size}", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { showAntiSpoilerDialog = true }
+                            AdaptiveNavRow(Icons.Rounded.Block, monoIconTint, "Анти-спойлер", "Стоп-слова и чёрный список каналов", if (!spoilerOn) "Выкл" else "${spoilerWords.size} / ${spoilerChannels.size}", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { showAntiSpoilerDialog = true }
                         }
                     }
                     item {
-                        GroupLabel("Умные функции и оптимизация", secondaryFg, isYtMode)
+                        GroupLabel("Умные функции и оптимизация", sectionAccent, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
                             AdaptiveSwitchRow("Анти-кликбейт (DeArrow)", "Спокойные заголовки и реальные кадры", antiClickbait, primaryFg, secondaryFg, switchAccent) { AppSettings.setAntiClickbaitEnabled(it) }
                             AdaptiveDivider(isYtMode, isLight, indented = false)
@@ -652,15 +745,15 @@ fun SettingsScreen(
                                 }
                             }
                             AdaptiveDivider(isYtMode, isLight, indented = false)
-                            AdaptiveNavRow(Icons.Rounded.Speed, Color(0xFF30D158), "Тест кодеков устройства", "AV1, VP9, H.264, HDR", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { showCodecTestDialog = true }
+                            AdaptiveNavRow(Icons.Rounded.Speed, monoIconTint, "Тест кодеков устройства", "AV1, VP9, H.264, HDR", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { showCodecTestDialog = true }
                             AdaptiveDivider(isYtMode, isLight)
-                            AdaptiveNavRow(Icons.Rounded.Download, Color(0xFF30D158), "Импорт подписок (Google Takeout)", "Загрузить subscriptions.csv или .json", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) {
+                            AdaptiveNavRow(Icons.Rounded.Download, monoIconTint, "Импорт подписок (Google Takeout)", "Загрузить subscriptions.csv или .json", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) {
                                 pickTakeoutFile.launch(arrayOf("text/*", "application/json", "*/*"))
                             }
                             AdaptiveDivider(isYtMode, isLight)
-                            AdaptiveNavRow(Icons.Rounded.Download, Color(0xFF0A84FF), "Резервная копия JSON", "Экспорт и импорт настроек", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight, onClick = onOpenBackupDialog)
+                            AdaptiveNavRow(Icons.Rounded.Download, monoIconTint, "Резервная копия JSON", "Экспорт и импорт настроек", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight, onClick = onOpenBackupDialog)
                             AdaptiveDivider(isYtMode, isLight)
-                            AdaptiveNavRow(Icons.Rounded.AutoAwesome, Color(0xFFBF5AF2), "Мастер быстрой настройки", "Пройти стартовую настройку заново", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { AppSettings.setOnboardingCompleted(false) }
+                            AdaptiveNavRow(Icons.Rounded.AutoAwesome, monoIconTint, "Мастер быстрой настройки", "Пройти стартовую настройку заново", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { AppSettings.setOnboardingCompleted(false) }
                         }
                     }
                     if (!statusNote.isNullOrBlank()) {
@@ -1598,7 +1691,12 @@ private fun MainSettingsPage(
         dpiMode == "off" -> "Выкл"
         else -> activeDpiTitle
     }
-    val modBadgeCol = if (isYtMode) Color(0xFF3EA6FF) else (if (liveAccent.luminance() < 0.16f) Color(0xFF30D158) else liveAccent)
+    val modBadgeCol = when {
+        isYtMode -> Color(0xFF3EA6FF)
+        !isLight && liveAccent.luminance() < 0.16f -> Color(0xFFE6E8EF)
+        isLight && liveAccent.luminance() > 0.85f -> Color(0xFF1A1D24)
+        else -> liveAccent
+    }
     val mainListState = rememberLazyListState()
 
     val searchItems = remember {
@@ -1687,43 +1785,66 @@ private fun MainSettingsPage(
                 }
             }
         } else {
-            Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 8.dp)) {
+            Column(modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 16.dp, top = 12.dp, bottom = 6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    Text("Настройки", color = primaryFg, fontWeight = FontWeight.ExtraBold, fontSize = 27.sp, letterSpacing = (-0.6).sp, maxLines = 1, softWrap = false, modifier = Modifier.weight(1f))
+                    Text("Настройки", color = primaryFg, fontWeight = FontWeight.ExtraBold, fontSize = 30.sp, letterSpacing = (-0.8).sp, maxLines = 1, softWrap = false, modifier = Modifier.weight(1f))
                     val hasUpd = updaterState.availableRelease != null
-                    Text(
-                        text = if (hasUpd) "Доступно обновление" else "v$appVersion",
-                        color = if (hasUpd) Color(0xFF30D158) else secondaryFg,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 12.5.sp,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(onClick = onUpdateClick)
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                val searchFill = if (isLight) Color(0xFFECEEF3) else Color(0xDC161922)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(searchFill)
-                        .padding(horizontal = 13.dp)
-                ) {
-                    Icon(Icons.Rounded.Search, contentDescription = null, tint = secondaryFg, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(9.dp))
-                    Box(modifier = Modifier.weight(1f)) {
-                        if (searchQuery.isEmpty()) Text("Поиск настроек", color = secondaryFg, fontSize = 14.sp, maxLines = 1)
-                        BasicTextField(value = searchQuery, onValueChange = onSearchChange, singleLine = true, textStyle = TextStyle(color = primaryFg, fontSize = 14.sp), cursorBrush = SolidColor(switchAccent), modifier = Modifier.fillMaxWidth())
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = if (hasUpd) "Обновление" else "v$appVersion",
+                            color = if (hasUpd) Color(0xFF30D158) else secondaryFg,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.5.sp,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(onClick = onUpdateClick)
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(if (isLight) Color(0xFFECEEF3) else Color(0xFF191C24))
+                                .bounceClickable(scaleDown = 0.92f, onClick = onToggleSearch)
+                        ) {
+                            Icon(
+                                imageVector = if (searchActive) Icons.Rounded.Close else Icons.Rounded.Search,
+                                contentDescription = "Поиск настроек",
+                                tint = primaryFg,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
                     }
-                    if (searchQuery.isNotEmpty()) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Очистить", tint = secondaryFg, modifier = Modifier.size(18.dp).clickable { onSearchChange("") })
+                }
+                AnimatedVisibility(
+                    visible = searchActive || searchQuery.isNotEmpty(),
+                    enter = expandVertically(tween(180)) + fadeIn(tween(150)),
+                    exit = shrinkVertically(tween(150)) + fadeOut(tween(120))
+                ) {
+                    val searchFill = if (isLight) Color(0xFFECEEF3) else Color(0xFF181B23)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .padding(top = 12.dp)
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(searchFill)
+                            .padding(horizontal = 14.dp)
+                    ) {
+                        Icon(Icons.Rounded.Search, contentDescription = null, tint = secondaryFg, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Box(modifier = Modifier.weight(1f)) {
+                            if (searchQuery.isEmpty()) Text("Поиск настроек", color = secondaryFg, fontSize = 14.sp, maxLines = 1)
+                            BasicTextField(value = searchQuery, onValueChange = onSearchChange, singleLine = true, textStyle = TextStyle(color = primaryFg, fontSize = 14.sp), cursorBrush = SolidColor(modBadgeCol), modifier = Modifier.fillMaxWidth())
+                        }
+                        if (searchQuery.isNotEmpty()) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Очистить", tint = secondaryFg, modifier = Modifier.size(18.dp).clickable { onSearchChange("") })
+                        }
                     }
                 }
             }
@@ -1780,32 +1901,32 @@ private fun MainSettingsPage(
                             Box(modifier = Modifier.fillMaxWidth().height(0.8.dp).background(ytDiv))
                         }
                     } else {
-                        val modFill = if (isLight) Color(0xFAFFFFFF) else Color(0xE8161922)
+                        val modFill = if (isLight) Color(0xFAFFFFFF) else Color(0xF2171922)
                         Surface(
-                            shape = RoundedCornerShape(20.dp),
+                            shape = RoundedCornerShape(24.dp),
                             color = modFill,
                             border = if (isLight) BorderStroke(0.7.dp, NothingColors.BorderSubtle) else null,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(20.dp))
+                                .clip(RoundedCornerShape(24.dp))
                                 .bounceClickable(scaleDown = 0.98f) { onOpenPage("mod") }
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 15.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 17.dp)) {
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(Brush.verticalGradient(listOf(modBadgeCol.copy(alpha = 0.24f), modBadgeCol.copy(alpha = 0.12f))))
+                                        .size(42.dp)
+                                        .clip(RoundedCornerShape(13.dp))
+                                        .background(modBadgeCol.copy(alpha = if (isLight) 0.12f else 0.16f))
                                 ) {
-                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = modBadgeCol, modifier = Modifier.size(20.dp))
+                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = modBadgeCol, modifier = Modifier.size(21.dp))
                                 }
                                 Spacer(modifier = Modifier.width(14.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text("Настройки мода", color = primaryFg, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, letterSpacing = (-0.2).sp)
-                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text("Настройки мода", color = primaryFg, fontWeight = FontWeight.SemiBold, fontSize = 16.5.sp, letterSpacing = (-0.25).sp)
+                                    Spacer(modifier = Modifier.height(3.dp))
                                     Text(
-                                        text = "${UiStyleManager.presetLabel(uiPreset)} · $dpiShort",
+                                        text = "${UiStyleManager.presetLabel(uiPreset)} · $dpiShort · ${if (sbEnabled) "Без рекламы" else "Стандарт"}",
                                         color = secondaryFg,
                                         fontSize = 13.sp,
                                         maxLines = 1,
@@ -1813,64 +1934,7 @@ private fun MainSettingsPage(
                                         style = TextStyle(fontFeatureSettings = "tnum")
                                     )
                                 }
-                                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = secondaryFg, modifier = Modifier.size(19.dp))
-                            }
-                        }
-                    }
-                }
-
-                if (!isYtMode) {
-                    item {
-                        val dpiRec by com.nothingtube.app.data.DpiAutoReconnect.state.collectAsState()
-                        GroupLabel("Быстрая настройка", secondaryFg, false)
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                QuickSettingsTile(
-                                    icon = Icons.Rounded.Public,
-                                    tint = Color(0xFF30D158),
-                                    title = "Обход (DPI)",
-                                    status = if (dpiRec.isReconnecting) "Подбор..." else dpiShort,
-                                    primaryFg = primaryFg,
-                                    secondaryFg = secondaryFg,
-                                    isLight = isLight,
-                                    onClick = onOpenDpi,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                QuickSettingsTile(
-                                    icon = Icons.Rounded.Palette,
-                                    tint = Color(0xFF5E5CE6),
-                                    title = "Стиль",
-                                    status = UiStyleManager.presetLabel(uiPreset),
-                                    primaryFg = primaryFg,
-                                    secondaryFg = secondaryFg,
-                                    isLight = isLight,
-                                    onClick = { onOpenPage("appearance") },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                QuickSettingsTile(
-                                    icon = Icons.Rounded.VideoLibrary,
-                                    tint = Color(0xFFFF9F0A),
-                                    title = "Качество",
-                                    status = "${formatQualityShort(wifiQ)} / ${formatQualityShort(mobileQ)}",
-                                    primaryFg = primaryFg,
-                                    secondaryFg = secondaryFg,
-                                    isLight = isLight,
-                                    onClick = { onOpenPage("quality") },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                QuickSettingsTile(
-                                    icon = Icons.Rounded.Block,
-                                    tint = Color(0xFFFF453A),
-                                    title = "Реклама",
-                                    status = if (sbEnabled) "Вырезается" else "Выкл",
-                                    primaryFg = primaryFg,
-                                    secondaryFg = secondaryFg,
-                                    isLight = isLight,
-                                    onClick = onOpenSponsorBlock,
-                                    modifier = Modifier.weight(1f)
-                                )
+                                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = secondaryFg.copy(alpha = 0.7f), modifier = Modifier.size(20.dp))
                             }
                         }
                     }
@@ -2246,7 +2310,7 @@ private fun AdaptiveDivider(isYtMode: Boolean, isLight: Boolean, indented: Boole
 
 @Composable
 private fun InsetGroupCard(isLight: Boolean, content: @Composable ColumnScope.() -> Unit) {
-    val fill = if (isLight) Color(0xFAFFFFFF) else Color(0xEB181A22)
+    val fill = if (isLight) Color(0xFAFFFFFF) else Color(0xF215171F)
     Surface(
         shape = RoundedCornerShape(24.dp),
         color = fill,
