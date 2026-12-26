@@ -317,9 +317,9 @@ private class YouTubeChunkedDataSource(
         closeChunk()
         if (currentPos >= endPos) return false
         val step = when (chunkIndex) {
-            0 -> 192L * 1024L
-            1 -> 1024L * 1024L
-            else -> 3L * 1024L * 1024L
+            0 -> 1_536L * 1024L
+            1 -> 4L * 1024L * 1024L
+            else -> 8L * 1024L * 1024L
         }
         val chunkEnd = minOf(currentPos + step - 1L, endPos - 1L)
         if (chunkEnd < currentPos) return false
@@ -1104,6 +1104,7 @@ fun NothingPlayerScreen(
     var relatedInfiniteStep by remember(initialVideo.url) { mutableStateOf(0) }
 
     var effectiveStartSec by remember(initialVideo.url) { mutableStateOf(initialStartSec) }
+    var seekHoldUntilMs by remember(initialVideo.url) { mutableStateOf(0L) }
     var exoIsPlaying by remember(initialVideo.url) { mutableStateOf(false) }
     var exoPositionSec by remember(initialVideo.url) { mutableStateOf(initialStartSec) }
     var exoDurationSec by remember(initialVideo.url) { mutableStateOf(0f) }
@@ -1126,10 +1127,10 @@ fun NothingPlayerScreen(
         val isLite = AppSettings.liteModeEnabled.value
         val fastLoadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                if (isLite) 12_000 else 22_000,
-                if (isLite) 35_000 else 70_000,
-                300,
-                1_500
+                if (isLite) 10_000 else 18_000,
+                if (isLite) 30_000 else 55_000,
+                850,
+                1_800
             )
             .setBackBuffer(if (isLite) 8_000 else 18_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
@@ -1217,6 +1218,7 @@ fun NothingPlayerScreen(
         NothingHaptics.tick()
         effectiveStartSec = 0f
         exoPositionSec = 0f
+        seekHoldUntilMs = android.os.SystemClock.elapsedRealtime() + 900L
         if (usingExo) {
             try { exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC) } catch (_: Throwable) {}
             exoPlayer.seekTo(0L)
@@ -1432,7 +1434,7 @@ fun NothingPlayerScreen(
 
     LaunchedEffect(initialVideo.url, directLoading, directDetails, useWebFallback, playFromLocal) {
         if (!playFromLocal && directLoading && directDetails == null && !useWebFallback && !videoId.isNullOrBlank()) {
-            delay(7_500L)
+            delay(9_000L)
             if (directDetails == null && !useWebFallback) {
                 NetworkClient.log("Быстрый старт: запуск WebView без ожидания")
                 useWebFallback = true
@@ -1440,11 +1442,25 @@ fun NothingPlayerScreen(
         }
     }
 
-    LaunchedEffect(usingExo, exoFirstFrame, directLoading, initialVideo.url, playFromLocal) {
+    LaunchedEffect(usingExo, useMasterHls, exoFirstFrame, directLoading, initialVideo.url, playFromLocal) {
         if (!playFromLocal && usingExo && !exoFirstFrame && !directLoading) {
-            delay(6_000L)
+            if (useMasterHls) {
+                delay(4_200L)
+                val nonHlsVids = curDirectDetails?.qualities?.filter { it.height >= 144 && !it.isHls }.orEmpty()
+                if (!exoFirstFrame && nonHlsVids.isNotEmpty() && !forceSkipHls) {
+                    NetworkClient.log("EXO HLS долго буферится — быстрый переход на MP4")
+                    forceSkipHls = true
+                    val prefH = AppSettings.getPreferredQualityHeight(context).let { if (it > 0) it else if (AppSettings.isWifiConnected(context)) 1080 else 720 }
+                    selectedDirectQuality = nonHlsVids.firstOrNull { it.height <= prefH } ?: nonHlsVids.last()
+                    return@LaunchedEffect
+                }
+            }
+            delay(9_500L)
+            if (!exoFirstFrame && exoPlayer.bufferedPosition > exoPlayer.currentPosition + 800L) {
+                delay(3_500L)
+            }
             if (!exoFirstFrame && !videoId.isNullOrBlank()) {
-                NetworkClient.log("EXO нет кадра за 6с — резервный поток")
+                NetworkClient.log("EXO нет кадра — резервный поток")
                 useWebFallback = true
             }
         }
@@ -1468,11 +1484,12 @@ fun NothingPlayerScreen(
 
     LaunchedEffect(usingExo, exoIsPlaying, controlsVisible, scrubDragging, showStatsForNerds) {
         while (usingExo) {
+            val nowElapsed = android.os.SystemClock.elapsedRealtime()
             val nextPos = (exoPlayer.currentPosition.coerceAtLeast(0L)) / 1000f
             val wpOn = com.nothingtube.app.data.WatchPartyManager.state.value.isActive
             val hudActive = controlsVisible || scrubDragging || showStatsForNerds || wpOn
             val minDelta = if (wpOn) 0.12f else if (hudActive) 0.2f else 0.45f
-            if (kotlin.math.abs(nextPos - exoPositionSec) >= minDelta) {
+            if (!scrubDragging && nowElapsed >= seekHoldUntilMs && kotlin.math.abs(nextPos - exoPositionSec) >= minDelta) {
                 exoPositionSec = nextPos
             }
             val d = exoPlayer.duration
@@ -3335,36 +3352,14 @@ fun NothingPlayerScreen(
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
-                        val showRestartBtn = effectiveStartSec > 5f && !compactMini && !inPip && !isWpHostLocked
+                        val hasSavedStart = effectiveStartSec > 5f && !compactMini && !inPip
                         if (isYtUiMode) {
                             Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.42f)))
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                CircularProgressIndicator(
-                                    color = Color.White,
-                                    strokeWidth = 3.dp,
-                                    modifier = Modifier.size(38.dp)
-                                )
-                                if (showRestartBtn) {
-                                    Spacer(modifier = Modifier.height(14.dp))
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(Color(0xD8181818))
-                                            .clickable { restartFromBeginning() }
-                                            .padding(horizontal = 13.dp, vertical = 7.dp)
-                                    ) {
-                                        Icon(Icons.Rounded.SkipPrevious, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(5.dp))
-                                        Text(
-                                            text = "С начала (0:00)",
-                                            color = Color.White,
-                                            fontWeight = FontWeight.Medium,
-                                            fontSize = 12.sp
-                                        )
-                                    }
-                                }
-                            }
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 3.dp,
+                                modifier = Modifier.size(38.dp)
+                            )
                         } else {
                             Box(
                                 modifier = Modifier
@@ -3380,32 +3375,11 @@ fun NothingPlayerScreen(
                                 )
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Text(
-                                    text = if (showRestartBtn) "Загрузка с ${YouTubeRepository.formatDuration(effectiveStartSec.toLong())}..." else "Загрузка...",
+                                    text = if (hasSavedStart) "Загрузка с ${YouTubeRepository.formatDuration(effectiveStartSec.toLong())}..." else "Загрузка...",
                                     color = Color.White,
                                     fontWeight = FontWeight.Medium,
                                     fontSize = 12.sp
                                 )
-                                if (showRestartBtn) {
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(Color(0xDC141720))
-                                            .border(0.8.dp, Color(0x38FFFFFF), CircleShape)
-                                            .clickable { restartFromBeginning() }
-                                            .padding(horizontal = 13.dp, vertical = 7.dp)
-                                    ) {
-                                        Icon(Icons.Rounded.SkipPrevious, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(5.dp))
-                                        Text(
-                                            text = "С начала (0:00)",
-                                            color = Color.White,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 12.sp
-                                        )
-                                    }
-                                }
                             }
                         }
                     }
@@ -3520,15 +3494,34 @@ fun NothingPlayerScreen(
                             hudTouchNonce++
                             if (usingExo) { if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() } else webController.togglePlayPause()
                         },
-                        onSeekTo = {
+                        onSeekTo = { target ->
                             if (blockIfWpHostLocked()) return@YouTubeNativePlayerHud
                             hudTouchNonce++
-                            if (usingExo) exoPlayer.seekTo((it * 1000f).toLong()) else { webState = webState.copy(isBuffering = true, isPlaying = false); webController.seekTo(it) }
+                            val safeT = target.coerceIn(0f, durSec.coerceAtLeast(1f))
+                            if (usingExo) {
+                                exoPositionSec = safeT
+                                seekHoldUntilMs = android.os.SystemClock.elapsedRealtime() + 700L
+                                try { exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC) } catch (_: Throwable) {}
+                                exoPlayer.seekTo((safeT * 1000f).toLong())
+                            } else {
+                                webState = webState.copy(isBuffering = true, isPlaying = false)
+                                webController.seekTo(safeT)
+                            }
                         },
                         onSeekBy = { delta ->
                             if (blockIfWpHostLocked()) return@YouTubeNativePlayerHud
                             hudTouchNonce++
-                            if (usingExo) exoPlayer.seekTo((exoPlayer.currentPosition + (delta * 1000f).toLong()).coerceAtLeast(0L)) else { webState = webState.copy(isBuffering = true, isPlaying = false); webController.seekBy(delta) }
+                            if (usingExo) {
+                                val maxMs = exoPlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: Long.MAX_VALUE
+                                val nextMs = (exoPlayer.currentPosition + (delta * 1000f).toLong()).coerceIn(0L, maxMs)
+                                exoPositionSec = nextMs / 1000f
+                                seekHoldUntilMs = android.os.SystemClock.elapsedRealtime() + 650L
+                                try { exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC) } catch (_: Throwable) {}
+                                exoPlayer.seekTo(nextMs)
+                            } else {
+                                webState = webState.copy(isBuffering = true, isPlaying = false)
+                                webController.seekBy(delta)
+                            }
                         },
                         onToggleMute = {
                             hudTouchNonce++
@@ -3760,19 +3753,27 @@ fun NothingPlayerScreen(
                     onSeekTo = { target ->
                         if (blockIfWpHostLocked()) return@NothingPlayerHud
                         hudTouchNonce++
+                        val safeT = target.coerceIn(0f, durSec.coerceAtLeast(1f))
                         if (usingExo) {
-                            exoPlayer.seekTo((target * 1000f).toLong())
+                            exoPositionSec = safeT
+                            seekHoldUntilMs = android.os.SystemClock.elapsedRealtime() + 700L
+                            try { exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC) } catch (_: Throwable) {}
+                            exoPlayer.seekTo((safeT * 1000f).toLong())
                         } else {
                             webState = webState.copy(isBuffering = true, isPlaying = false)
-                            webController.seekTo(target)
+                            webController.seekTo(safeT)
                         }
                     },
                     onSeekBy = { delta ->
                         if (blockIfWpHostLocked()) return@NothingPlayerHud
                         hudTouchNonce++
                         if (usingExo) {
-                            val next = (exoPlayer.currentPosition + (delta * 1000f).toLong()).coerceAtLeast(0L)
-                            exoPlayer.seekTo(next)
+                            val maxMs = exoPlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: Long.MAX_VALUE
+                            val nextMs = (exoPlayer.currentPosition + (delta * 1000f).toLong()).coerceIn(0L, maxMs)
+                            exoPositionSec = nextMs / 1000f
+                            seekHoldUntilMs = android.os.SystemClock.elapsedRealtime() + 650L
+                            try { exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC) } catch (_: Throwable) {}
+                            exoPlayer.seekTo(nextMs)
                         } else {
                             webState = webState.copy(isBuffering = true, isPlaying = false)
                             webController.seekBy(delta)
@@ -3812,6 +3813,34 @@ fun NothingPlayerScreen(
                 )
                 }
                 if (!compactMini && !inPip) {
+                    val showTopRestartBtn = (showLoadingPoster || (!exoFirstFrame && !webHadReady && isBufferingNow)) && effectiveStartSec > 5f && !isWpHostLocked
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showTopRestartBtn,
+                        enter = fadeIn(tween(150)),
+                        exit = fadeOut(tween(140)),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 14.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color(0xE6141720))
+                                .border(0.8.dp, Color(0x40FFFFFF), CircleShape)
+                                .clickable { restartFromBeginning() }
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Icon(Icons.Rounded.SkipPrevious, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "С начала (0:00)",
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.5.sp
+                            )
+                        }
+                    }
                     WatchPartyFloatingReactionsOverlay(modifier = Modifier.fillMaxSize())
                     androidx.compose.animation.AnimatedVisibility(
                         visible = showStatsForNerds && statsSnapshot != null,
@@ -5573,6 +5602,7 @@ private fun NothingPlayerHud(
     val currentOnSetZoomFill by rememberUpdatedState(onSetZoomFill)
     val btnSc = hudButtonScale.coerceIn(0.75f, 1.35f)
     var isDragging by remember { mutableStateOf(false) }
+    val currentScrubDragging by rememberUpdatedState(isDragging)
     var dragSec by remember { mutableStateOf(0f) }
     var boxWidth by remember { mutableStateOf(0) }
     var boxHeight by remember { mutableStateOf(1) }
@@ -5714,7 +5744,7 @@ private fun NothingPlayerHud(
                                 val dist = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
                                 if (dist > dragSlop) {
                                     holdJob?.cancel()
-                                    if (currentLocked || (boxHeight > 0 && startPos.y > boxHeight * 0.72f)) {
+                                    if (currentLocked || currentScrubDragging || (boxHeight > 0 && startPos.y > boxHeight * 0.62f)) {
                                         mode = 6
                                     } else if (kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.15f) {
                                         if (currentFullscreen && currentSwipeGestures && boxWidth > 0) {
@@ -5764,8 +5794,14 @@ private fun NothingPlayerHud(
                                     currentOnGestureOverlay("ГРОМКОСТЬ ${(curLevel * 100).toInt()}%", curLevel, false)
                                 }
                                 3 -> {
-                                    totalDown = (totalDown + deltaY).coerceAtLeast(0f)
-                                    currentOnSwipeProgress(totalDown)
+                                    if (currentScrubDragging) {
+                                        totalDown = 0f
+                                        currentOnSwipeProgress(0f)
+                                        mode = 6
+                                    } else {
+                                        totalDown = (totalDown + deltaY).coerceAtLeast(0f)
+                                        currentOnSwipeProgress(totalDown)
+                                    }
                                 }
                             }
                         }

@@ -187,8 +187,12 @@ fun NothingWatchedVideoCard(
         animationSpec = tween(140, easing = CardEaseOut),
         label = "cardScale"
     )
-    val subtitleLine = remember(channel, meta) {
-        if (meta.isNotBlank()) "$channel · $meta" else channel
+    val hideFeedViews by com.nothingtube.app.data.UiStyleExtras.hideFeedViews.collectAsState()
+    val cleanMeta = remember(meta, hideFeedViews) {
+        if (hideFeedViews) com.nothingtube.app.data.UiStyleExtras.stripViewsFromMeta(meta) else meta
+    }
+    val subtitleLine = remember(channel, cleanMeta) {
+        if (cleanMeta.isNotBlank()) "$channel · $cleanMeta" else channel
     }
 
     Surface(
@@ -325,10 +329,10 @@ fun NothingWatchedVideoCard(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        if (meta.isNotBlank()) {
+                        if (cleanMeta.isNotBlank()) {
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = meta,
+                                text = cleanMeta,
                                 color = NothingColors.TextMuted,
                                 fontSize = (11.5f * effFontScale).sp,
                                 maxLines = 1,

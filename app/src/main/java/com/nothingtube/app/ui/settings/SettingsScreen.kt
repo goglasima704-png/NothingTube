@@ -519,6 +519,72 @@ fun SettingsScreen(
                         }
                     }
                     item {
+                        val dynColors by com.nothingtube.app.data.UiStyleExtras.dynamicColorsEnabled.collectAsState()
+                        val appFont by com.nothingtube.app.data.UiStyleExtras.appFontStyle.collectAsState()
+                        val hideViews by com.nothingtube.app.data.UiStyleExtras.hideFeedViews.collectAsState()
+                        GroupLabel("Оформление и лента", secondaryFg, isYtMode)
+                        AdaptiveGroupContainer(isYtMode, isLight) {
+                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                                AdaptiveSwitchRow(
+                                    title = "Цвета из обоев (Material You)",
+                                    subtitle = "Палитра акцента автоматически подстраивается под обои",
+                                    checked = dynColors,
+                                    primaryFg = primaryFg,
+                                    secondaryFg = secondaryFg,
+                                    accent = switchAccent,
+                                    onCheckedChange = {
+                                        com.nothingtube.app.data.UiStyleExtras.setDynamicColorsEnabled(context, it)
+                                    }
+                                )
+                                AdaptiveDivider(isYtMode, isLight, indented = false)
+                            }
+                            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                                Text("Шрифт интерфейса", color = primaryFg, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text("Применяется к меню, карточкам и окнам NothingTube", color = secondaryFg, fontSize = 12.5.sp)
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    listOf("default" to "Стандарт", "serif" to "Засечки", "mono" to "Моно").forEach { (id, lbl) ->
+                                        val sel = appFont == id
+                                        val pillBg = if (sel) switchAccent.copy(alpha = if (isLight) 0.16f else 0.24f) else if (isLight) Color(0xFFECEEF3) else Color(0xFF222530)
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(pillBg)
+                                                .clickable {
+                                                    NothingHaptics.tick()
+                                                    com.nothingtube.app.data.UiStyleExtras.setAppFontStyle(context, id)
+                                                }
+                                                .padding(vertical = 10.dp)
+                                        ) {
+                                            Text(
+                                                text = lbl,
+                                                color = if (sel) primaryFg else secondaryFg,
+                                                fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
+                                                fontSize = 13.sp,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            AdaptiveDivider(isYtMode, isLight, indented = false)
+                            AdaptiveSwitchRow(
+                                title = "Скрыть количество просмотров",
+                                subtitle = "Прячет число просмотров в карточках ленты",
+                                checked = hideViews,
+                                primaryFg = primaryFg,
+                                secondaryFg = secondaryFg,
+                                accent = switchAccent,
+                                onCheckedChange = {
+                                    com.nothingtube.app.data.UiStyleExtras.setHideFeedViews(context, it)
+                                }
+                            )
+                        }
+                    }
+                    item {
                         GroupLabel("Режим интерфейса", secondaryFg, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
@@ -2180,9 +2246,9 @@ private fun AdaptiveDivider(isYtMode: Boolean, isLight: Boolean, indented: Boole
 
 @Composable
 private fun InsetGroupCard(isLight: Boolean, content: @Composable ColumnScope.() -> Unit) {
-    val fill = if (isLight) Color(0xFAFFFFFF) else Color(0xE6141720)
+    val fill = if (isLight) Color(0xFAFFFFFF) else Color(0xEB181A22)
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(24.dp),
         color = fill,
         border = if (isLight) BorderStroke(0.7.dp, NothingColors.BorderSubtle) else null,
         modifier = Modifier.fillMaxWidth()
@@ -2364,6 +2430,11 @@ private fun SettingsSubPage(
     val ytBg = if (isLight) Color.White else Color(0xFF0F0F0F)
     val ytDiv = if (isLight) Color(0xFFE5E5E5) else Color(0xFF242424)
     val subListState = rememberLazyListState()
+    val showCompactTitle by remember {
+        androidx.compose.runtime.derivedStateOf {
+            !isYtMode && (subListState.firstVisibleItemIndex > 0 || subListState.firstVisibleItemScrollOffset > 72)
+        }
+    }
     Column(modifier = Modifier.fillMaxSize().then(if (isYtMode) Modifier.background(ytBg).navigationBarsPadding() else Modifier)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -2373,24 +2444,40 @@ private fun SettingsSubPage(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(if (isYtMode) 40.dp else 36.dp)
+                    .size(if (isYtMode) 40.dp else 38.dp)
                     .clip(CircleShape)
-                    .then(if (isYtMode) Modifier else Modifier.background(if (isLight) Color(0xFFECEEF3) else Color(0xDC191C24)))
+                    .then(if (isYtMode) Modifier else Modifier.background(if (isLight) Color(0xFFECEEF3) else Color(0xDC1B1E28)))
                     .bounceClickable(scaleDown = 0.94f, onClick = onBack)
             ) {
-                Icon(Icons.Rounded.ArrowBack, contentDescription = "Назад", tint = primaryFg, modifier = Modifier.size(if (isYtMode) 22.dp else 18.dp))
+                Icon(Icons.Rounded.ArrowBack, contentDescription = "Назад", tint = primaryFg, modifier = Modifier.size(if (isYtMode) 22.dp else 19.dp))
             }
-            Text(title, color = primaryFg, fontWeight = FontWeight.Bold, fontSize = 20.sp, letterSpacing = (-0.4).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (isYtMode || showCompactTitle) {
+                Text(title, color = primaryFg, fontWeight = FontWeight.Bold, fontSize = 20.sp, letterSpacing = (-0.4).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
         if (isYtMode) {
             Box(modifier = Modifier.fillMaxWidth().height(0.6.dp).background(ytDiv))
         }
         LazyColumn(
             state = subListState,
-            contentPadding = PaddingValues(start = if (isYtMode) 0.dp else 16.dp, end = if (isYtMode) 0.dp else 16.dp, top = 8.dp, bottom = if (isYtMode) 36.dp else 152.dp),
+            contentPadding = PaddingValues(start = if (isYtMode) 0.dp else 16.dp, end = if (isYtMode) 0.dp else 16.dp, top = if (isYtMode) 8.dp else 2.dp, bottom = if (isYtMode) 36.dp else 152.dp),
             verticalArrangement = Arrangement.spacedBy(if (isYtMode) 4.dp else 14.dp),
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            content = content
-        )
+            modifier = Modifier.weight(1f).fillMaxWidth()
+        ) {
+            if (!isYtMode) {
+                item(key = "expressive_sub_header") {
+                    Text(
+                        text = title,
+                        color = primaryFg,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 30.sp,
+                        lineHeight = 34.sp,
+                        letterSpacing = (-0.8).sp,
+                        modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)
+                    )
+                }
+            }
+            content()
+        }
     }
 }
