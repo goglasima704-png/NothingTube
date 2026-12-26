@@ -487,174 +487,199 @@ internal fun PlayerPortraitFeedSection(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 10.dp)
+                            .clickable(enabled = !data.isLocalFile) {
+                                NothingHaptics.tick()
+                                actions.onOpenChannel(data.resolvedChannelUrl, data.resolvedChannel, resolvedAvatar)
+                            }
                     ) {
                         YouTubeAvatar(
                             name = data.resolvedChannel,
                             avatarUrl = resolvedAvatar,
                             size = 36.dp,
-                            fontSize = 14.sp,
-                            modifier = Modifier.bounceClickable(enabled = !data.isLocalFile, scaleDown = 0.92f) {
-                                actions.onOpenChannel(data.resolvedChannelUrl, data.resolvedChannel, resolvedAvatar)
-                            }
+                            fontSize = 14.sp
                         )
-                        if (!data.isLocalFile) {
-                            val isSubNow = remember(subscriptions, data.resolvedChannelUrl, data.resolvedChannel) {
-                                WatchHistoryManager.isSubscribed(data.resolvedChannelUrl, data.resolvedChannel)
-                            }
-                            val subFill by animateColorAsState(
-                                targetValue = if (isSubNow) ytCardBg else NothingColors.White,
-                                animationSpec = tween(200),
-                                label = "subBtnFill"
-                            )
-                            val subTextColor by animateColorAsState(
-                                targetValue = if (isSubNow) NothingColors.White else NothingColors.Black,
-                                animationSpec = tween(200),
-                                label = "subBtnTxt"
-                            )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(subFill)
-                                    .border(if (isSubNow) 0.75.dp else 0.dp, if (isSubNow) ytSubtleBorder else Color.Transparent, CircleShape)
-                                    .bounceClickable(scaleDown = 0.94f) {
-                                        val nowSub = WatchHistoryManager.toggleSubscription(
-                                            channelUrl = data.resolvedChannelUrl,
-                                            channelName = data.resolvedChannel,
-                                            avatarUrl = resolvedAvatar
-                                        )
-                                        if (data.isLoggedIn) {
-                                            scope.launch { GoogleSyncApi.sendSubscriptionAction(data.resolvedChannelUrl, nowSub) }
-                                        }
+                        Text(
+                            text = data.resolvedChannel,
+                            color = NothingColors.White,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                    }
+                    if (!data.isLocalFile) {
+                        val isSubNow = remember(subscriptions, data.resolvedChannelUrl, data.resolvedChannel) {
+                            WatchHistoryManager.isSubscribed(data.resolvedChannelUrl, data.resolvedChannel)
+                        }
+                        val subFill by animateColorAsState(
+                            targetValue = if (isSubNow) ytCardBg else NothingColors.White,
+                            animationSpec = tween(200),
+                            label = "subBtnFill"
+                        )
+                        val subTextColor by animateColorAsState(
+                            targetValue = if (isSubNow) NothingColors.White else NothingColors.Black,
+                            animationSpec = tween(200),
+                            label = "subBtnTxt"
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(subFill)
+                                .border(if (isSubNow) 0.75.dp else 0.dp, if (isSubNow) ytSubtleBorder else Color.Transparent, CircleShape)
+                                .bounceClickable(scaleDown = 0.94f) {
+                                    val nowSub = WatchHistoryManager.toggleSubscription(
+                                        channelUrl = data.resolvedChannelUrl,
+                                        channelName = data.resolvedChannel,
+                                        avatarUrl = resolvedAvatar
+                                    )
+                                    if (data.isLoggedIn) {
+                                        scope.launch { GoogleSyncApi.sendSubscriptionAction(data.resolvedChannelUrl, nowSub) }
                                     }
-                                    .padding(horizontal = 14.dp, vertical = 8.dp)
-                            ) {
-                                if (isSubNow) {
-                                    Icon(Icons.Rounded.Check, contentDescription = null, tint = subTextColor, modifier = Modifier.size(14.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
                                 }
-                                Text(
-                                    text = if (isSubNow) "Вы подписаны" else "Подписаться",
-                                    color = subTextColor,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 12.5.sp
-                                )
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            if (isSubNow) {
+                                Icon(Icons.Rounded.Check, contentDescription = null, tint = subTextColor, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
                             }
+                            Text(
+                                text = if (isSubNow) "Вы подписаны" else "Подписаться",
+                                color = subTextColor,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.5.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
-                    val likeTint by animateColorAsState(if (data.videoReaction == 1) NothingColors.Red else NothingColors.White, tween(180), label = "ytLk")
-                    val disTint by animateColorAsState(if (data.videoReaction == -1) NothingColors.Red else NothingColors.White, tween(180), label = "ytDs")
-                    val saveTint by animateColorAsState(if (inWatchLater) NothingColors.Red else NothingColors.White, tween(180), label = "ytSv")
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .bounceClickable(scaleDown = 0.88f) {
-                                    val next = if (data.videoReaction == 1) 0 else 1
-                                    WatchHistoryManager.setVideoReaction(data.videoReactionKey, next)
-                                    if (!data.isLocalFile) {
-                                        UserLibraryManager.setLikedVideo(
-                                            data.initialVideo.copy(
-                                                title = data.resolvedTitle,
-                                                channel = data.resolvedChannel,
-                                                avatarUrl = resolvedAvatar,
-                                                channelUrl = data.resolvedChannelUrl
-                                            ),
-                                            next == 1
-                                        )
-                                        if (!data.videoId.isNullOrBlank()) {
-                                            scope.launch { YouTubeInteractionsApi.sendVideoReaction(data.videoId, next) }
-                                        }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    item(key = "act_like_dislike") {
+                        VideoLikeDislikePill(
+                            likeLabel = likeLabel,
+                            dislikeLabel = dislikeLabel,
+                            likesCount = displayedLikeCount,
+                            dislikesCount = displayedDislikeCount,
+                            videoReaction = data.videoReaction,
+                            onLike = {
+                                val next = if (data.videoReaction == 1) 0 else 1
+                                WatchHistoryManager.setVideoReaction(data.videoReactionKey, next)
+                                if (!data.isLocalFile) {
+                                    UserLibraryManager.setLikedVideo(
+                                        data.initialVideo.copy(
+                                            title = data.resolvedTitle,
+                                            channel = data.resolvedChannel,
+                                            avatarUrl = resolvedAvatar,
+                                            channelUrl = data.resolvedChannelUrl
+                                        ),
+                                        next == 1
+                                    )
+                                    if (!data.videoId.isNullOrBlank()) {
+                                        scope.launch { YouTubeInteractionsApi.sendVideoReaction(data.videoId, next) }
                                     }
                                 }
-                        ) {
-                            Icon(Icons.Rounded.ThumbUp, contentDescription = "Нравится", tint = likeTint, modifier = Modifier.size(20.dp))
-                        }
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .bounceClickable(scaleDown = 0.88f) {
-                                    val next = if (data.videoReaction == -1) 0 else -1
-                                    WatchHistoryManager.setVideoReaction(data.videoReactionKey, next)
-                                    if (!data.isLocalFile) {
-                                        if (next == -1) UserLibraryManager.setLikedVideo(data.initialVideo, false)
-                                        if (!data.videoId.isNullOrBlank()) {
-                                            scope.launch { YouTubeInteractionsApi.sendVideoReaction(data.videoId, next) }
-                                        }
+                            },
+                            onDislike = {
+                                val next = if (data.videoReaction == -1) 0 else -1
+                                WatchHistoryManager.setVideoReaction(data.videoReactionKey, next)
+                                if (!data.isLocalFile) {
+                                    if (next == -1) UserLibraryManager.setLikedVideo(data.initialVideo, false)
+                                    if (!data.videoId.isNullOrBlank()) {
+                                        scope.launch { YouTubeInteractionsApi.sendVideoReaction(data.videoId, next) }
                                     }
                                 }
-                        ) {
-                            Icon(Icons.Rounded.ThumbDown, contentDescription = "Не нравится", tint = disTint, modifier = Modifier.size(20.dp))
-                        }
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .bounceClickable(scaleDown = 0.88f) {
-                                    try {
-                                        if (data.isLocalFile) {
-                                            val localPath = android.net.Uri.parse(data.initialVideo.url).path ?: data.initialVideo.url.removePrefix("file://")
-                                            val localFile = java.io.File(localPath)
-                                            val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", localFile)
-                                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                                type = if (localPath.endsWith(".m4a", true)) "audio/*" else "video/mp4"
-                                                putExtra(Intent.EXTRA_STREAM, uri)
-                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                            }
-                                            context.startActivity(Intent.createChooser(shareIntent, "Поделиться файлом"))
-                                        } else {
-                                            val shareUrl = data.videoId?.let { "https://youtu.be/$it" } ?: data.initialVideo.url
-                                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                                type = "text/plain"
-                                                putExtra(Intent.EXTRA_TEXT, shareUrl)
-                                            }
-                                            context.startActivity(Intent.createChooser(shareIntent, "Поделиться видео"))
-                                        }
-                                    } catch (_: Throwable) {
-                                    }
-                                }
-                        ) {
-                            Icon(Icons.Rounded.Share, contentDescription = "Поделиться", tint = NothingColors.White, modifier = Modifier.size(20.dp))
-                        }
-                        if (!data.isLocalFile) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .bounceClickable(scaleDown = 0.88f) {
-                                        val added = UserLibraryManager.toggleWatchLater(
-                                            data.initialVideo.copy(
-                                                title = data.resolvedTitle,
-                                                channel = data.resolvedChannel,
-                                                avatarUrl = resolvedAvatar,
-                                                channelUrl = data.resolvedChannelUrl
-                                            )
-                                        )
-                                        actions.onDownloadBanner(if (added) "Сохранено в «Смотреть позже»" else "Удалено из «Смотреть позже»")
-                                    }
-                            ) {
-                                Icon(if (inWatchLater) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder, contentDescription = "Сохранить", tint = saveTint, modifier = Modifier.size(20.dp))
                             }
+                        )
+                    }
+                    if (!data.isLocalFile) {
+                        item(key = "act_watch_party") {
+                            ActionChip(
+                                icon = Icons.Rounded.Groups,
+                                label = if (watchPartyState.isActive) "Вместе (${watchPartyState.memberCount})" else "Вместе",
+                                accent = watchPartyState.isActive,
+                                onClick = actions.onOpenWatchParty
+                            )
                         }
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .bounceClickable(scaleDown = 0.88f) { actions.onOpenMoreMenu() }
-                        ) {
-                            Icon(Icons.Rounded.MoreHoriz, contentDescription = "Ещё", tint = NothingColors.White, modifier = Modifier.size(21.dp))
+                    }
+                    item(key = "act_share") {
+                        ActionChip(
+                            icon = Icons.Rounded.Share,
+                            label = "Поделиться",
+                            accent = false,
+                            onClick = {
+                                try {
+                                    if (data.isLocalFile) {
+                                        val localPath = android.net.Uri.parse(data.initialVideo.url).path ?: data.initialVideo.url.removePrefix("file://")
+                                        val localFile = java.io.File(localPath)
+                                        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", localFile)
+                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = if (localPath.endsWith(".m4a", true)) "audio/*" else "video/mp4"
+                                            putExtra(Intent.EXTRA_STREAM, uri)
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        context.startActivity(Intent.createChooser(shareIntent, "Поделиться файлом"))
+                                    } else {
+                                        val shareUrl = data.videoId?.let { "https://youtu.be/$it" } ?: data.initialVideo.url
+                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_TEXT, shareUrl)
+                                        }
+                                        context.startActivity(Intent.createChooser(shareIntent, "Поделиться видео"))
+                                    }
+                                } catch (_: Throwable) {
+                                }
+                            }
+                        )
+                    }
+                    if (!data.isLocalFile) {
+                        item(key = "act_save") {
+                            ActionChip(
+                                icon = if (inWatchLater) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                label = if (inWatchLater) "Сохранено" else "Сохранить",
+                                accent = inWatchLater,
+                                onClick = {
+                                    val added = UserLibraryManager.toggleWatchLater(
+                                        data.initialVideo.copy(
+                                            title = data.resolvedTitle,
+                                            channel = data.resolvedChannel,
+                                            avatarUrl = resolvedAvatar,
+                                            channelUrl = data.resolvedChannelUrl
+                                        )
+                                    )
+                                    actions.onDownloadBanner(if (added) "Сохранено в «Смотреть позже»" else "Удалено из «Смотреть позже»")
+                                }
+                            )
                         }
+                        item(key = "act_download") {
+                            ActionChip(
+                                icon = Icons.Rounded.Download,
+                                label = "Скачать",
+                                accent = false,
+                                onClick = actions.onOpenDownload
+                            )
+                        }
+                    }
+                    item(key = "act_more") {
+                        ActionChip(
+                            icon = Icons.Rounded.MoreHoriz,
+                            label = "Ещё",
+                            accent = false,
+                            onClick = actions.onOpenMoreMenu
+                        )
                     }
                 }
 

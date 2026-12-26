@@ -106,6 +106,7 @@ object WatchPartyManager {
     @Volatile private var justJoinedUntilMs: Long = 0L
     @Volatile private var isChatTabOpen: Boolean = false
     private val clockOffsetMs = AtomicLong(0L)
+    private val bestClockRttMs = AtomicLong(Long.MAX_VALUE)
 
     private val _state = MutableStateFlow(WatchPartyRoomState())
     val state: StateFlow<WatchPartyRoomState> = _state.asStateFlow()
@@ -386,6 +387,7 @@ object WatchPartyManager {
         try { activeSseCall?.cancel() } catch (_: Throwable) {}
         activeSseCall = null
         roomJsonCache = JSONObject()
+        bestClockRttMs.set(Long.MAX_VALUE)
         seenReactionIds.clear()
         _floatingReactions.value = emptyList()
         _state.value = WatchPartyRoomState()
@@ -417,6 +419,7 @@ object WatchPartyManager {
             isPlaying = isPlaying,
             positionSec = safePos,
             playbackRate = safeRate,
+            updatedAtMs = estimatedServerNowMs(),
             updatedBy = clientId,
             updatedByName = _nickname.value,
             lastAction = reason,
@@ -699,7 +702,7 @@ object WatchPartyManager {
                         _state.value = _state.value.copy(isConnected = false)
                     }
                 }
-                delay(1_500L)
+                delay(800L)
             }
         }
         heartbeatJob = scope.launch {
@@ -981,8 +984,17 @@ object WatchPartyManager {
 
     private fun calibrateClock(serverMs: Long, reqStartMs: Long, reqEndMs: Long) {
         if (serverMs > 1_700_000_000_000L) {
+            val rtt = (reqEndMs - reqStartMs).coerceAtLeast(1L)
+            val best = bestClockRttMs.get()
             val localMid = (reqStartMs + reqEndMs) / 2L
-            clockOffsetMs.set(serverMs - localMid)
+            val sampleOffset = serverMs - localMid
+            if (best == Long.MAX_VALUE || rtt <= best + 120L) {
+                if (rtt < best) bestClockRttMs.set(rtt)
+                clockOffsetMs.set(sampleOffset)
+            } else {
+                val prev = clockOffsetMs.get()
+                clockOffsetMs.set(((prev * 3L) + sampleOffset) / 4L)
+            }
         }
     }
 

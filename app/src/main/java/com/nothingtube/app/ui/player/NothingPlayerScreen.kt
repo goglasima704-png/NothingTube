@@ -1400,8 +1400,9 @@ fun NothingPlayerScreen(
     LaunchedEffect(usingExo, exoIsPlaying, controlsVisible, scrubDragging, showStatsForNerds) {
         while (usingExo) {
             val nextPos = (exoPlayer.currentPosition.coerceAtLeast(0L)) / 1000f
-            val hudActive = controlsVisible || scrubDragging || showStatsForNerds
-            val minDelta = if (hudActive) 0.2f else 0.45f
+            val wpOn = com.nothingtube.app.data.WatchPartyManager.state.value.isActive
+            val hudActive = controlsVisible || scrubDragging || showStatsForNerds || wpOn
+            val minDelta = if (wpOn) 0.12f else if (hudActive) 0.2f else 0.45f
             if (kotlin.math.abs(nextPos - exoPositionSec) >= minDelta) {
                 exoPositionSec = nextPos
             }
@@ -1411,6 +1412,7 @@ fun NothingPlayerScreen(
                 if (nextDur != exoDurationSec) exoDurationSec = nextDur
             }
             val pollMs = when {
+                wpOn -> 200L
                 !exoIsPlaying -> 850L
                 appCfg.liteModeEnabled || isMinimized -> 600L
                 hudActive -> 220L
@@ -2115,8 +2117,10 @@ fun NothingPlayerScreen(
         isBuffering = isBufferingNow,
         curSec = curSec,
         playbackRate = playbackRate,
+        getExactPosSec = { if (usingExo) (exoPlayer.currentPosition.coerceAtLeast(0L) / 1000f) else webState.currentSec },
         onApplyPlayPause = { targetPlay ->
             if (usingExo) {
+                exoPlayer.playWhenReady = targetPlay
                 if (targetPlay && !exoPlayer.isPlaying) exoPlayer.play()
                 else if (!targetPlay && exoPlayer.isPlaying) exoPlayer.pause()
             } else if (usingWeb) {
@@ -2125,7 +2129,14 @@ fun NothingPlayerScreen(
         },
         onApplySeekTo = { targetSec ->
             if (usingExo) {
-                exoPlayer.seekTo((targetSec * 1000f).toLong())
+                try { exoPlayer.setSeekParameters(SeekParameters.EXACT) } catch (_: Throwable) {}
+                val targetMs = (targetSec * 1000f).toLong().coerceAtLeast(0L)
+                exoPlayer.seekTo(targetMs)
+                exoPositionSec = targetSec.coerceAtLeast(0f)
+                scope.launch {
+                    delay(450L)
+                    try { exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC) } catch (_: Throwable) {}
+                }
             } else if (usingWeb) {
                 webState = webState.copy(isBuffering = true, isPlaying = false)
                 webController.seekTo(targetSec)
@@ -2975,13 +2986,17 @@ fun NothingPlayerScreen(
                     }
                     .clip(RoundedCornerShape(if (isYtUiMode) 0.dp else 18.dp))
                     .background(
-                        if (isYtUiMode) {
-                            if (NothingColors.isLightTheme) Color(0xFFFFFFFF) else Color(0xFF212121)
-                        } else Color(0xF2121218)
+                        when {
+                            isYtUiMode && NothingColors.isLightTheme -> Color(0xFFFFFFFF)
+                            isYtUiMode -> Color(0xFF212121)
+                            NothingColors.isLightTheme -> Color(0xFAFFFFFF)
+                            else -> Color(0xF2141720)
+                        }
                     )
                     .then(
-                        if (isYtUiMode) Modifier.border(0.6.dp, if (NothingColors.isLightTheme) Color(0xFFE0E0E0) else Color(0x22FFFFFF))
-                        else Modifier.border(1.dp, Brush.verticalGradient(listOf(NothingColors.Red.copy(alpha = 0.65f), Color(0x2AFFFFFF))), RoundedCornerShape(18.dp))
+                        if (NothingColors.isLightTheme) Modifier.border(0.75.dp, Color(0xFFDDE0E8), RoundedCornerShape(if (isYtUiMode) 0.dp else 18.dp))
+                        else if (isYtUiMode) Modifier.border(0.6.dp, Color(0x22FFFFFF))
+                        else Modifier
                     )
                     .clickable {
                         NothingHaptics.tick()
@@ -4031,8 +4046,11 @@ fun NothingPlayerScreen(
                 }
             }
             if (isDockedMini) {
-                val miniFg = if (isYtUiMode && NothingColors.isLightTheme) Color(0xFF0F0F0F) else Color.White
-                val miniSubFg = if (isYtUiMode && NothingColors.isLightTheme) Color(0xFF606060) else Color(0xFFA0A0AE)
+                val isLightMini = NothingColors.isLightTheme
+                val miniFg = if (isLightMini) Color(0xFF111318) else Color(0xFFF3F4F7)
+                val miniSubFg = if (isLightMini) Color(0xFF555966) else Color(0xFFADAFB9)
+                val playBg = if (isYtUiMode) Color.Transparent else if (isLightMini) Color(0xFFEDEEF2) else Color(0x26FFFFFF)
+                val closeBg = if (isLightMini) Color(0xFFEDEEF2) else Color(0x1EFFFFFF)
                 Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -4047,7 +4065,7 @@ fun NothingPlayerScreen(
                     Text(
                         text = resolvedChannel,
                         color = miniSubFg,
-                        fontSize = 11.sp,
+                        fontSize = 11.5.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -4058,8 +4076,7 @@ fun NothingPlayerScreen(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
-                        .background(if (isYtUiMode) Color.Transparent else NothingColors.Red.copy(alpha = 0.22f))
-                        .then(if (isYtUiMode) Modifier else Modifier.border(1.dp, NothingColors.Red.copy(alpha = 0.7f), CircleShape))
+                        .background(playBg)
                         .clickable {
                             NothingHaptics.tap()
                             if (usingExo) {
@@ -4072,8 +4089,8 @@ fun NothingPlayerScreen(
                     Icon(
                         imageVector = if (currentlyPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = if (currentlyPlaying) "Пауза" else "Пуск",
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
+                        tint = miniFg,
+                        modifier = Modifier.size(19.dp)
                     )
                 }
                 Spacer(modifier = Modifier.width(6.dp))
@@ -4082,7 +4099,7 @@ fun NothingPlayerScreen(
                     modifier = Modifier
                         .size(32.dp)
                         .clip(CircleShape)
-                        .background(Color(0x20FFFFFF))
+                        .background(closeBg)
                         .clickable {
                             NothingHaptics.tick()
                             onClose()
@@ -4091,7 +4108,7 @@ fun NothingPlayerScreen(
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "Закрыть",
-                        tint = Color.White,
+                        tint = miniFg,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -4099,17 +4116,24 @@ fun NothingPlayerScreen(
             }
             if (isDockedMini && durSec > 1f) {
                 val dockedFrac = (curSec / durSec).coerceIn(0f, 1f)
+                val redLuma = NothingColors.Red.red * 0.299f + NothingColors.Red.green * 0.587f + NothingColors.Red.blue * 0.114f
+                val barTrack = if (NothingColors.isLightTheme) Color(0x1F111318) else Color(0x33FFFFFF)
+                val barFill = when {
+                    isYtUiMode -> Color(0xFFFF0033)
+                    !NothingColors.isLightTheme && redLuma < 0.16f -> Color(0xFFF3F4F7)
+                    else -> NothingColors.Red
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(2.5.dp)
-                        .background(Color(0x33FFFFFF))
+                        .background(barTrack)
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(dockedFrac)
                             .height(2.5.dp)
-                            .background(if (isYtUiMode) Color(0xFFFF0033) else NothingColors.Red)
+                            .background(barFill)
                     )
                 }
             }
@@ -6294,8 +6318,10 @@ internal fun ActionChip(
             )
             .padding(horizontal = 13.dp, vertical = 8.dp)
     ) {
+        val redLuma = NothingColors.Red.red * 0.299f + NothingColors.Red.green * 0.587f + NothingColors.Red.blue * 0.114f
         val chipFg = when {
             isYtChip && accent -> if (isLight) Color.White else Color(0xFF0F0F0F)
+            accent && redLuma > 0.62f -> Color(0xFF111318)
             accent -> Color.White
             else -> NothingColors.White
         }
@@ -6311,7 +6337,9 @@ internal fun ActionChip(
                 text = label,
                 color = chipFg,
                 fontWeight = FontWeight.Medium,
-                fontSize = 12.5.sp
+                fontSize = 12.5.sp,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }
