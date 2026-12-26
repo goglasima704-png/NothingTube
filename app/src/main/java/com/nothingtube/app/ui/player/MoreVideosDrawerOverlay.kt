@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -166,7 +165,7 @@ fun MoreVideosDrawerOverlay(
     val tabs = remember(cleanChannel) {
         buildList {
             add("all" to "Все видео")
-            if (cleanChannel != null) { add("author" to "Автор: ${cleanChannel.take(20)}") }
+            if (cleanChannel != null) { add("author" to "Автор: ${cleanChannel.take(22)}") }
             add("similar" to "Похожий контент")
             add("foryou" to "Для вас")
         }
@@ -175,13 +174,33 @@ fun MoreVideosDrawerOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .graphicsLayer { translationY = animatedDragY }
             .background(
                 Brush.verticalGradient(
-                    0f to Color(0x55000000),
-                    0.35f to Color(0xBD0A0B0F),
-                    1f to Color(0xF208090D)
+                    0f to Color(0xDC08090D),
+                    0.5f to Color(0xE808090D),
+                    1f to Color(0xF508090D)
                 )
             )
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onDragEnd = {
+                        if (dragOffsetPx > dismissThresholdPx) {
+                            NothingHaptics.tick()
+                            onDismiss()
+                        }
+                        dragOffsetPx = 0f
+                    },
+                    onDragCancel = { dragOffsetPx = 0f },
+                    onVerticalDrag = { change, dragAmount ->
+                        val next = (dragOffsetPx + dragAmount).coerceAtLeast(0f)
+                        if (next > 0f || dragOffsetPx > 0f) {
+                            change.consume()
+                            dragOffsetPx = next
+                        }
+                    }
+                )
+            }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -190,51 +209,16 @@ fun MoreVideosDrawerOverlay(
     ) {
         Column(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .graphicsLayer { translationY = animatedDragY }
-                .pointerInput(Unit) {
-                    detectVerticalDragGestures(
-                        onDragEnd = {
-                            if (dragOffsetPx > dismissThresholdPx) {
-                                NothingHaptics.tick()
-                                onDismiss()
-                            }
-                            dragOffsetPx = 0f
-                        },
-                        onDragCancel = { dragOffsetPx = 0f },
-                        onVerticalDrag = { change, dragAmount ->
-                            val next = (dragOffsetPx + dragAmount).coerceAtLeast(0f)
-                            if (next > 0f || dragOffsetPx > 0f) {
-                                change.consume()
-                                dragOffsetPx = next
-                            }
-                        }
-                    )
-                }
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {}
-                )
-                .then(if (isFullscreen) Modifier.displayCutoutPadding() else Modifier.navigationBarsPadding())
-                .padding(top = 8.dp, bottom = if (isFullscreen) 12.dp else 18.dp)
+                .fillMaxSize()
+                .displayCutoutPadding()
+                .padding(top = 12.dp, bottom = 14.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .width(38.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(Color(0x55FFFFFF))
-            )
-            Spacer(modifier = Modifier.height(8.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
+                    .padding(horizontal = 20.dp)
             ) {
                 Text(
                     text = "Ещё видео",
@@ -265,7 +249,7 @@ fun MoreVideosDrawerOverlay(
             Spacer(modifier = Modifier.height(10.dp))
 
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -282,7 +266,7 @@ fun MoreVideosDrawerOverlay(
                                     selectedTab = id
                                 }
                             }
-                            .padding(horizontal = 13.dp, vertical = 7.dp)
+                            .padding(horizontal = 14.dp, vertical = 7.dp)
                     ) {
                         Text(
                             text = label,
@@ -296,16 +280,14 @@ fun MoreVideosDrawerOverlay(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            val cardWidth = if (isFullscreen) 232.dp else 216.dp
-            val rowMinHeight = if (isFullscreen) 186.dp else 176.dp
             if (selectedTab == "author" && authorLoading && activeItems.isEmpty()) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(rowMinHeight)
+                        .weight(1f)
                 ) {
                     CircularProgressIndicator(
                         color = Color.White,
@@ -318,7 +300,7 @@ fun MoreVideosDrawerOverlay(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(rowMinHeight)
+                        .weight(1f)
                 ) {
                     Text(
                         text = "В этой вкладке пока нет рекомендаций",
@@ -328,16 +310,19 @@ fun MoreVideosDrawerOverlay(
                 }
             } else {
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.Top,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
                 ) {
                     items(activeItems.take(24), key = { "mv_${selectedTab}_${it.id}" }) { item ->
                         val prog = progressMap[WatchHistoryManager.canonicalKey(item.url)] ?: 0f
                         MoreVideoCard(
                             item = item,
                             watchProgress = prog,
-                            widthDp = cardWidth,
+                            widthDp = 252.dp,
                             onClick = {
                                 NothingHaptics.tap()
                                 onSelectVideo(item)
@@ -362,7 +347,7 @@ private fun MoreVideoCard(
         if (item.thumbnailUrl.isNullOrBlank()) null
         else ImageRequest.Builder(context)
             .data(item.thumbnailUrl)
-            .size(480, 270)
+            .size(540, 304)
             .precision(coil.size.Precision.INEXACT)
             .crossfade(60)
             .allowHardware(true)
@@ -397,7 +382,7 @@ private fun MoreVideoCard(
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(end = 6.dp, bottom = if (watchProgress > 0.01f) 8.dp else 6.dp)
+                        .padding(end = 7.dp, bottom = if (watchProgress > 0.01f) 8.dp else 7.dp)
                         .clip(RoundedCornerShape(6.dp))
                         .background(if (item.isLive) NothingColors.Red else Color(0xCC0A0B0F))
                         .padding(horizontal = 6.dp, vertical = 2.dp)
@@ -406,7 +391,7 @@ private fun MoreVideoCard(
                         text = item.durationText,
                         color = Color(0xFFF6F7F9),
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 10.5.sp,
+                        fontSize = 11.sp,
                         style = TextStyle(fontFeatureSettings = "tnum")
                     )
                 }
@@ -428,7 +413,7 @@ private fun MoreVideoCard(
                 }
             }
         }
-        Spacer(modifier = Modifier.height(7.dp))
+        Spacer(modifier = Modifier.height(8.dp))
         Row(
             verticalAlignment = Alignment.Top,
             modifier = Modifier.fillMaxWidth()
@@ -436,17 +421,17 @@ private fun MoreVideoCard(
             YouTubeAvatar(
                 name = item.channel,
                 avatarUrl = item.avatarUrl,
-                size = 28.dp,
-                fontSize = 11.sp
+                size = 30.dp,
+                fontSize = 12.sp
             )
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(9.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = item.title,
                     color = Color(0xFFF3F4F7),
                     fontWeight = FontWeight.Medium,
-                    fontSize = 12.5.sp,
-                    lineHeight = 16.5.sp,
+                    fontSize = 13.sp,
+                    lineHeight = 17.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -454,7 +439,7 @@ private fun MoreVideoCard(
                 Text(
                     text = subtitle,
                     color = Color(0xFFB0B4C0),
-                    fontSize = 11.sp,
+                    fontSize = 11.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     style = TextStyle(fontFeatureSettings = "tnum")

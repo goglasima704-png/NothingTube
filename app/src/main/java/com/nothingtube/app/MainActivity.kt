@@ -324,7 +324,7 @@ class MainActivity : ComponentActivity() {
             pipSourceRect = sourceRect
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val effectiveAuto = canAutoEnter && AppSettings.pipEnabled.value
+            val effectiveAuto = canAutoEnter && isPlaying && AppSettings.pipEnabled.value
             val qRect = if (!isInPictureInPictureMode && pipSourceRect != null) {
                 val r = pipSourceRect!!
                 "${r.left / 8},${r.top / 8},${r.right / 8},${r.bottom / 8}"
@@ -465,6 +465,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
+        isEnteringPipFlow.value = false
+        if (!isInPictureInPictureMode) {
+            isInPipModeFlow.value = false
+        }
         setIntent(intent)
         IncomingLinkHandler.handleIntent(intent)
     }
@@ -558,12 +562,14 @@ class MainActivity : ComponentActivity() {
             }
             if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
                 com.nothingtube.app.ui.components.FeedPreviewPlayerManager.stop()
+                ActiveVideoWebHolder.releaseAll()
             }
         }
     }
 
     override fun onDestroy() {
         com.nothingtube.app.ui.components.FeedPreviewPlayerManager.release()
+        ActiveVideoWebHolder.releaseAll()
         try {
             unregisterReceiver(pipActionReceiver)
         } catch (_: Throwable) {
@@ -775,7 +781,7 @@ private fun NothingTubeApp() {
         val cur = activeVideo
         if (cur == null) {
             prevActiveUrl = null
-            ActiveVideoWebHolder.releaseAll()
+            ActiveVideoWebHolder.parkWarm()
             AppSessionCache.saveActiveVideo(context, null, 0f, false)
         } else {
             if (prevActiveUrl != cur.url) {

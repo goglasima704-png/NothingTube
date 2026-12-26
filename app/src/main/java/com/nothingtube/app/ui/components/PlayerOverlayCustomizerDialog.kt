@@ -93,6 +93,7 @@ fun PlayerOverlayCustomizerDialog(
     val safeDtapZone by AppSettings.safeDoubleTapZone.collectAsState()
     val holdEnabled by AppSettings.holdSpeedEnabled.collectAsState()
     val holdRate by AppSettings.holdSpeedRate.collectAsState()
+    val swipeGesturesOn by AppSettings.swipeGesturesEnabled.collectAsState()
     val pinchZoom by AppSettings.pinchZoomEnabled.collectAsState()
     val defaultZoom by AppSettings.defaultZoomFill.collectAsState()
 
@@ -463,6 +464,7 @@ fun PlayerOverlayCustomizerDialog(
                             OverlayToggleRow("Нижние кнопки (Лайк / Комм. / Подел.)", showActionsRow) { AppSettings.setHudShowActionsRow(it) }
                         }
                         "gestures" -> {
+                            OverlayToggleRow("Свайпы яркости и громкости (в полном экране)", swipeGesturesOn) { AppSettings.setSwipeGesturesEnabled(it) }
                             OverlayToggleRow("Растянуть экран щипком (2 пальца)", pinchZoom) { AppSettings.setPinchZoomEnabled(it) }
                             OverlayToggleRow("Всегда растягивать полный экран", defaultZoom) { AppSettings.setDefaultZoomFill(it) }
                             OverlayToggleRow("Двойной тап — перемотка", dtapEnabled) { AppSettings.setDoubleTapSeekEnabled(it) }

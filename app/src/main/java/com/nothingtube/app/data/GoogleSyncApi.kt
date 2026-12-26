@@ -237,8 +237,14 @@ object GoogleSyncApi {
             if (out.size >= 6) return out to nextGoogleCont
         }
 
-        // 3. Добор по интересам из истории просмотров или по теме категории (гарантирует бесконечность)
-        val query = buildPersonalizedVideoQuery(category, history, step)
+        // 3. Добор по подпискам пользователя, интересам из истории или по теме категории
+        val subs = WatchHistoryManager.subscriptions.value
+        val query = if (category == "РЕКОМЕНДАЦИИ" && subs.isNotEmpty() && step % 2 == 0) {
+            val sub = subs[step.coerceAtLeast(0) % subs.size]
+            "${sub.name} видео"
+        } else {
+            buildPersonalizedVideoQuery(category, history, step)
+        }
         try {
             val page = YouTubeRepository.loadFeed(query)
             addUnique(page.items)
@@ -487,6 +493,7 @@ object GoogleSyncApi {
         }.trim()
         val dateTxt = extractText(obj.optJSONObject("publishedTimeText")).trim()
         val meta = listOf(viewsTxt, dateTxt).filter { it.isNotBlank() }.joinToString(" • ").ifBlank { "YOUTUBE" }
+        if (YouTubeAccountApi.isPaidOrMovieContent(owner, meta, obj)) return null
         val thumb = extractBestThumbnail(obj.optJSONObject("thumbnail"))
             ?: "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
         val avatar = extractBestThumbnail(

@@ -455,6 +455,31 @@ object YouTubeAccountApi {
         }
     }
 
+    internal fun isPaidOrMovieContent(channel: String, meta: String, rawObj: JSONObject? = null): Boolean {
+        val ch = channel.trim().lowercase(java.util.Locale.US)
+        val mt = meta.trim().lowercase(java.util.Locale.US)
+        if (ch == "youtube movies" || ch == "youtube фильмы" || ch == "movies & tv" || ch == "фильмы и сериалы") return true
+        if (mt.contains("youtube movies") || mt.contains("бесплатно с рекламой") || mt.contains("free with ads") || mt.contains("купить или взять напрокат") || mt.contains("buy or rent")) return true
+        val movieGenres = listOf("мультфильмы", "боевики и приключения", "комедии", "драмы", "триллеры", "ужасы", "фантастика и фэнтези", "семейные фильмы", "action & adventure", "animation")
+        if (movieGenres.any { ch == it || mt.startsWith(it) } && (mt.contains("youtube") || Regex("\\b(19|20)\\d{2}\\b").containsMatchIn(mt))) {
+            return true
+        }
+        if (rawObj != null) {
+            val badges = rawObj.optJSONArray("badges")
+            if (badges != null) {
+                for (i in 0 until badges.length()) {
+                    val br = badges.optJSONObject(i)?.optJSONObject("metadataBadgeRenderer") ?: continue
+                    val style = br.optString("style", "").uppercase(java.util.Locale.US)
+                    val label = br.optString("label", "").lowercase(java.util.Locale.US)
+                    if (style.contains("YPC") || label.contains("купить") || label.contains("напрокат") || label.contains("бесплатно с рекламой") || label.contains("free with ads") || label.contains("buy or rent")) {
+                        return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
     private fun isLiveText(text: String): Boolean {
         val t = text.trim()
         return t.equals("LIVE", ignoreCase = true) ||
@@ -540,6 +565,7 @@ object YouTubeAccountApi {
         )
         val published = YouTubeRepository.localizeRelativeDateRu(extractText(obj.optJSONObject("publishedTimeText")))
         val meta = listOf(views, published).filter { it.isNotBlank() }.joinToString(" • ").ifBlank { "YouTube" }
+        if (isPaidOrMovieContent(channel, meta, obj)) return null
 
         val thumb = pickOptimalThumbnailUrl(obj.optJSONObject("thumbnail")?.optJSONArray("thumbnails"))
             ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
@@ -619,6 +645,7 @@ object YouTubeAccountApi {
         val isLive = badgeInfo.second
         val url = "https://www.youtube.com/watch?v=$videoId"
         val niceMeta = metaParts.map { YouTubeRepository.localizeRelativeDateRu(it) }.filter { it.isNotBlank() }.joinToString(" • ").ifBlank { "YouTube" }
+        if (isPaidOrMovieContent(channel, niceMeta, obj)) return null
 
         return VideoCardItem(
             id = url,

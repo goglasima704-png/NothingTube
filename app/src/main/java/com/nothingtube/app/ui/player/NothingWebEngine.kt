@@ -69,9 +69,11 @@ object ActiveVideoWebHolder {
         "/youtubei/v1/guide",
         "/api/stats/qoe",
         "/api/stats/watchtime",
+        "/api/stats/atr",
         "google-analytics.com",
         "fonts.gstatic.com",
-        "yt3.ggpht.com"
+        "yt3.ggpht.com",
+        "i.ytimg.com/vi/"
     )
     private val rangeRegex = Regex("[?&](?:range|rn|rbuf)=[^&]*")
 
@@ -115,9 +117,11 @@ object ActiveVideoWebHolder {
         initialStartSec: Float,
         controller: NothingEngineController
     ) {
-        if (currentVideoId == videoId && container != null && webView != null) {
+        if (container != null && webView != null) {
             val existingRoot = container!!
             val existingWv = webView!!
+            val sameVideo = currentVideoId == videoId
+            currentVideoId = videoId
             if (existingRoot.parent !== host) {
                 (existingRoot.parent as? ViewGroup)?.removeView(existingRoot)
                 host.removeAllViews()
@@ -130,6 +134,7 @@ object ActiveVideoWebHolder {
                 )
             }
             controller.attach(existingWv)
+            val safeStart = initialStartSec.coerceAtLeast(0f)
             existingWv.post {
                 try {
                     existingWv.onResume()
@@ -139,7 +144,15 @@ object ActiveVideoWebHolder {
                     existingWv.invalidate()
                 } catch (_: Throwable) {
                 }
-                existingWv.evaluateJavascript("if(window.__ntRefit) window.__ntRefit();", null)
+                if (sameVideo) {
+                    existingWv.evaluateJavascript("if(window.__ntRefit) window.__ntRefit();", null)
+                } else {
+                    val safeVid = videoId.replace("'", "")
+                    existingWv.evaluateJavascript(
+                        "if(window.__ntSwitchVideo){window.__ntSwitchVideo('$safeVid',$safeStart);}else{location.replace('https://m.youtube.com/watch?v=$safeVid&hl=ru&gl=RU');}",
+                        null
+                    )
+                }
             }
             return
         }
@@ -361,6 +374,20 @@ object ActiveVideoWebHolder {
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         )
+    }
+
+    fun parkWarm() {
+        val root = container ?: return
+        val wv = webView ?: return
+        currentVideoId = null
+        wv.post {
+            try {
+                (wv as? BackgroundWebView)?.allowBackgroundAudio = false
+                wv.evaluateJavascript("if(window.__ntBgPauseSoft) window.__ntBgPauseSoft();", null)
+                (root.parent as? ViewGroup)?.removeView(root)
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     fun releaseAll() {
@@ -792,6 +819,7 @@ private const val SAFE_MOBILE_JS =
     "window.__ntSetQuality=function(q){var p=getP(),v=getV();if(!p)return;window.__ntUserPickedQ=(q!=='auto');try{if(q==='auto'){if(p.setPlaybackQualityRange)p.setPlaybackQualityRange('tiny','highres');}else{if(p.setPlaybackQualityRange)p.setPlaybackQualityRange(q,q);if(p.setPlaybackQuality)p.setPlaybackQuality(q);}}catch(e){}emitMob(false,true);};" +
     "window.__ntSetCaptions=function(on){window.__ntCaptionsOn=!!on;var p=getP(),v=getV();if(on){document.documentElement.classList.remove('nt-hide-cc');applyCapStyle(window.__ntCaptionSize||16,window.__ntCaptionAlign||'center');if(!window.__ntCcReady){window.__ntCcAttempts=0;loadCustomCaptions();try{if(p&&p.loadModule)p.loadModule('captions');var tl=p&&p.getOption?p.getOption('captions','tracklist'):null;if(Array.isArray(tl)&&tl.length>0&&p.setOption){var tr=tl.find(function(x){return x&&x.languageCode&&x.languageCode.indexOf('ru')===0;})||tl[0];if(tr)p.setOption('captions','track',tr);}}catch(e){}}renderCustomCc(v&&isFinite(v.currentTime)?v.currentTime:0);}else{document.documentElement.classList.add('nt-hide-cc');var b=document.getElementById('nt-cc-box');if(b)b.style.display='none';}};" +
     "window.__ntSetPipMode=function(inPip){window.__ntInPip=!!inPip;var v=getV();if(inPip){document.documentElement.classList.add('nt-pip-hide-cc');var b=document.getElementById('nt-cc-box');if(b)b.style.display='none';}else{document.documentElement.classList.remove('nt-pip-hide-cc');if(window.__ntCaptionsOn){document.documentElement.classList.remove('nt-hide-cc');if(!window.__ntCcReady)loadCustomCaptions();renderCustomCc(v&&isFinite(v.currentTime)?v.currentTime:0);}}};" +
+    "window.__ntSwitchVideo=function(vid,startSec){try{var p=getP();window.__ntUserPaused=false;window.__ntSoftBgPaused=false;window.__ntStartedOnce=false;window.__ntStreamsSent=false;window.__ntDescSent=false;window.__ntChanSent=false;window.__ntRealHeights=[];window.__ntLastEmit='';window.__ntWaiting=true;window.__ntStartSec=startSec||0;window.__ntStartSeekDone=false;window.__ntCcReady=false;window.__ntCcLoading=false;window.__ntCcAttempts=0;window.__ntCues=[];window.__ntAutoMaxDone=false;if(p&&typeof p.loadVideoById==='function'){p.loadVideoById({videoId:vid,startSeconds:Math.max(0,startSec||0)});setTimeout(function(){playClean();window.__ntRefit();emitMob(true,true);},60);return;}}catch(e){}var tp=(startSec&&startSec>=2)?('&t='+Math.floor(startSec)+'s'):'';location.replace('https://m.youtube.com/watch?v='+vid+tp+'&hl=ru&gl=RU');};" +
     "window.__ntSetMiniMode=function(inMini){window.__ntMiniMode=!!inMini;var v=getV();if(inMini){document.documentElement.classList.add('nt-mini-hide-cc');var b=document.getElementById('nt-cc-box');if(b)b.style.display='none';}else{document.documentElement.classList.remove('nt-mini-hide-cc');if(window.__ntCaptionsOn){document.documentElement.classList.remove('nt-hide-cc');if(!window.__ntCcReady)loadCustomCaptions();renderCustomCc(v&&isFinite(v.currentTime)?v.currentTime:0);}}if(window.__ntRefit)window.__ntRefit();};" +
     "window.__ntRefit();" +
     "function ntLoop(){try{var p=getP(),v=getV();if(v&&v!==window.__ntBoundV){window.__ntRefit();}patchPlayerPause(p);tryExtractMeta(p);if(!window.__ntCcReady&&!window.__ntCcLoading&&(window.__ntCcAttempts||0)<2){loadCustomCaptions();}if(v){renderCustomCc(isFinite(v.currentTime)?v.currentTime:0);}window.__ntForceMaxQuality(p);var isAd=!!document.querySelector('.ad-showing,.ad-interrupting');" +

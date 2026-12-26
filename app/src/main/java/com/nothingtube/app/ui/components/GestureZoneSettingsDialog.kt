@@ -30,6 +30,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -54,6 +56,7 @@ import kotlin.math.roundToInt
 
 @Composable
 fun GestureZoneSettingsDialog(onDismiss: () -> Unit) {
+    val swipeGesturesEnabled by AppSettings.swipeGesturesEnabled.collectAsState()
     val brightnessOnLeft by AppSettings.brightnessOnLeft.collectAsState()
     val brightnessPct by AppSettings.brightnessZonePercent.collectAsState()
     val volumePct by AppSettings.volumeZonePercent.collectAsState()
@@ -113,12 +116,39 @@ fun GestureZoneSettingsDialog(onDismiss: () -> Unit) {
                     }
                 }
 
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "Работают только в полном экране • нажми на зону для превью меню",
-                    color = NothingColors.TextSecondary,
-                    fontSize = 11.sp
-                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(NothingColors.SurfaceElevated)
+                        .clickable { AppSettings.setSwipeGesturesEnabled(!swipeGesturesEnabled) }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            text = "Свайпы яркости и громкости",
+                            color = NothingColors.White,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.5.sp
+                        )
+                        Text(
+                            text = "Включает или полностью отключает жесты в полном экране",
+                            color = NothingColors.TextSecondary,
+                            fontSize = 11.sp
+                        )
+                    }
+                    Switch(
+                        checked = swipeGesturesEnabled,
+                        onCheckedChange = { AppSettings.setSwipeGesturesEnabled(it) },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = NothingColors.Red
+                        )
+                    )
+                }
                 Spacer(modifier = Modifier.height(12.dp))
 
                 // Интерактивное превью экрана плеера 16:9

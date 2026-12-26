@@ -1237,6 +1237,7 @@ fun NothingPlayerScreen(
 
     fun exitFullscreen() {
         isFullscreen = false
+        showMoreVideosDrawer = false
         MainActivity.isPlayerFullscreenNow = false
         isZoomFill = false
         activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
@@ -2092,6 +2093,17 @@ fun NothingPlayerScreen(
     }
     if (isVideoReady && !everRenderedFrame) everRenderedFrame = true
     val showLoadingPoster = !isVideoReady && !everRenderedFrame
+    var loadTimedOut by remember(initialVideo.url, streamReloadNonce) { mutableStateOf(false) }
+    LaunchedEffect(showLoadingPoster, initialVideo.url, streamReloadNonce) {
+        if (showLoadingPoster) {
+            delay(15_000L)
+            if (!isVideoReady && !everRenderedFrame) {
+                loadTimedOut = true
+            }
+        } else {
+            loadTimedOut = false
+        }
+    }
     val wpRoomState by com.nothingtube.app.data.WatchPartyManager.state.collectAsState()
     val isWpHostLocked = wpRoomState.isActive && !com.nothingtube.app.data.WatchPartyManager.canControl(wpRoomState)
     fun blockIfWpHostLocked(): Boolean {
@@ -2305,8 +2317,7 @@ fun NothingPlayerScreen(
     val pipMutedNow = if (usingExo) exoMuted else webState.isMuted
 
     LaunchedEffect(currentlyPlaying, isBufferingNow, isRoadMode, isMinimized, inPip, appCfg.pipEnabled, pipBoundsRect, pipMutedNow, canGoNext, resolvedTitle, resolvedChannel) {
-        val activePlayback = currentlyPlaying || isBufferingNow || (usingExo && exoPlayer.playWhenReady)
-        val canPip = appCfg.pipEnabled && !isRoadMode && !isMinimized && (activePlayback || inPip)
+        val canPip = appCfg.pipEnabled && !isRoadMode && !isMinimized && currentlyPlaying
         (activity as? MainActivity)?.syncPipState(
             canAutoEnter = canPip,
             isPlaying = currentlyPlaying,
@@ -3818,7 +3829,7 @@ fun NothingPlayerScreen(
                         }
                     },
                     onSwipeUpMoreVideos = {
-                        if (!isLocalFile) {
+                        if (isFullscreen && !isLocalFile) {
                             controlsVisible = false
                             showMoreVideosDrawer = true
                         }
@@ -3834,7 +3845,55 @@ fun NothingPlayerScreen(
                 )
                 }
                 if (!compactMini && !inPip) {
-                    val showTopRestartBtn = (showLoadingPoster || (!exoFirstFrame && !webHadReady && isBufferingNow)) && effectiveStartSec > 5f && !isWpHostLocked
+                    if (loadTimedOut && showLoadingPoster) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(0xCC08090D))
+                                .padding(horizontal = 20.dp)
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = "Видео не удалось загрузить",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Возможно, это платный фильм (DRM) или сбой сети",
+                                    color = Color(0xFFB5B8C4),
+                                    fontSize = 11.5.sp,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF232632))
+                                        .clickable {
+                                            loadTimedOut = false
+                                            nativeErrorCount = 0
+                                            forceSkipHls = false
+                                            retriedAfter403 = false
+                                            useWebFallback = false
+                                            exoFirstFrame = false
+                                            webHadReady = false
+                                            webState = WebPlayerState()
+                                            streamReloadNonce++
+                                        }
+                                        .padding(horizontal = 16.dp, vertical = 7.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Повторить", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                    val showTopRestartBtn = !loadTimedOut && (showLoadingPoster || (!exoFirstFrame && !webHadReady && isBufferingNow)) && effectiveStartSec > 5f && !isWpHostLocked
                     androidx.compose.animation.AnimatedVisibility(
                         visible = showTopRestartBtn,
                         enter = fadeIn(tween(150)),
@@ -4822,7 +4881,7 @@ fun NothingPlayerScreen(
         }
 
         androidx.compose.animation.AnimatedVisibility(
-            visible = showMoreVideosDrawer && !compactMini && !inPip && !isLocalFile,
+            visible = showMoreVideosDrawer && isFullscreen && !compactMini && !inPip && !isLocalFile,
             enter = slideInVertically(
                 initialOffsetY = { it / 2 },
                 animationSpec = spring(dampingRatio = 0.86f, stiffness = 400f)
@@ -5796,7 +5855,7 @@ private fun NothingPlayerHud(
                                 val dist = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
                                 if (dist > dragSlop) {
                                     holdJob?.cancel()
-                                    val isUpward = dy < 0f && kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.15f
+                                    val isUpward = currentFullscreen && dy < 0f && kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.15f
                                     if (currentLocked || currentScrubDragging) {
                                         mode = 6
                                     } else if (isUpward && (!currentVisible || boxHeight <= 0 || startPos.y < boxHeight * 0.72f)) {
