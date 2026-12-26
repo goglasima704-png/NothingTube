@@ -368,19 +368,53 @@ object YouTubeRepository {
         }
     }
 
+    fun isStrictShort(item: VideoCardItem): Boolean {
+        if (item.isLive) return false
+        val isShortsUrl = item.url.contains("/shorts/", ignoreCase = true)
+        val dur = item.durationText.trim()
+        if (dur.isNotEmpty() && !dur.equals("SHORTS", ignoreCase = true)) {
+            val parts = dur.split(":").mapNotNull { it.toIntOrNull() }
+            if (parts.size >= 3) return false
+            if (parts.size == 2) {
+                val totalSec = parts[0] * 60 + parts[1]
+                val maxAllowed = if (isShortsUrl) 185 else 65
+                return totalSec in 1..maxAllowed
+            }
+        }
+        return isShortsUrl || item.isShort
+    }
+
     suspend fun loadShortsFeed(seedIndex: Int = 0): FeedPageResult = withTimeout(20_000L) {
         withContext(Dispatchers.IO) {
             ensureInitialized()
-            val q = shortsQueries[seedIndex.coerceAtLeast(0) % shortsQueries.size]
-            val extractor = ServiceList.YouTube.getSearchExtractor(q)
-            extractor.fetchPage()
-            val page = extractor.initialPage
-            val mapped = mapItems(page.items)
-            val onlyShorts = mapped.filter { it.isShort }.ifEmpty { mapped }
+            val collected = ArrayList<VideoCardItem>()
+            val seen = HashSet<String>()
+            var lastNext: Page? = null
+            var usedQuery = shortsQueries[seedIndex.coerceAtLeast(0) % shortsQueries.size]
+            for (attempt in 0 until 3) {
+                val q = shortsQueries[(seedIndex.coerceAtLeast(0) + attempt) % shortsQueries.size]
+                try {
+                    val extractor = ServiceList.YouTube.getSearchExtractor(q)
+                    extractor.fetchPage()
+                    val page = extractor.initialPage
+                    val onlyShorts = mapItems(page.items).filter { isStrictShort(it) }
+                    for (sh in onlyShorts) {
+                        if (seen.add(WatchHistoryManager.canonicalKey(sh.url))) {
+                            collected.add(sh.copy(isShort = true))
+                        }
+                    }
+                    if (onlyShorts.isNotEmpty()) {
+                        lastNext = page.nextPage
+                        usedQuery = q
+                    }
+                    if (collected.size >= 6) break
+                } catch (_: Throwable) {
+                }
+            }
             FeedPageResult(
-                items = onlyShorts.map { it.copy(isShort = true) },
-                nextPage = page.nextPage,
-                query = q
+                items = collected,
+                nextPage = lastNext,
+                query = usedQuery
             )
         }
     }
@@ -390,8 +424,7 @@ object YouTubeRepository {
             ensureInitialized()
             val extractor = ServiceList.YouTube.getSearchExtractor(query)
             val page = extractor.getPage(nextPage)
-            val mapped = mapItems(page.items)
-            val onlyShorts = mapped.filter { it.isShort }.ifEmpty { mapped }
+            val onlyShorts = mapItems(page.items).filter { isStrictShort(it) }
             FeedPageResult(
                 items = onlyShorts.map { it.copy(isShort = true) },
                 nextPage = page.nextPage,

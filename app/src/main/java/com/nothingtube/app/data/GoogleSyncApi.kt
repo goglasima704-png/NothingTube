@@ -264,6 +264,7 @@ object GoogleSyncApi {
 
         fun addShorts(list: List<VideoCardItem>) {
             for (item in list) {
+                if (!YouTubeRepository.isStrictShort(item)) continue
                 val k = WatchHistoryManager.canonicalKey(item.url)
                 if (localSeen.add(k)) {
                     out.add(item.copy(isShort = true))
@@ -281,23 +282,22 @@ object GoogleSyncApi {
             }
         }
 
-        // 2. Персональный запрос Shorts на основе каналов/видео, которые ты реально смотришь
+        // 2. Персональный запрос Shorts на основе истории просмотров (только реальные Shorts)
         val history = WatchHistoryManager.history.value
         val query = buildPersonalizedShortsQuery(history, step)
         try {
             val res = YouTubeRepository.loadFeed(query)
-            val preferShort = res.items.filter { it.isShort }.ifEmpty { res.items }
-            addShorts(preferShort)
+            addShorts(res.items)
         } catch (_: Throwable) {
         }
 
-        // 3. Если персональный запрос дал мало — подмешиваем бесконечный пул Shorts
-        if (out.size < 5) {
-            val fallbackQ = fallbackShortsQueries[step.coerceAtLeast(0) % fallbackShortsQueries.size]
+        // 3. Добираем реальные Shorts из пула запросов без подмешивания длинных видео
+        for (retry in 0 until 3) {
+            if (out.size >= 5) break
+            val fallbackQ = fallbackShortsQueries[(step.coerceAtLeast(0) + retry) % fallbackShortsQueries.size]
             try {
                 val res = YouTubeRepository.loadFeed(fallbackQ)
-                val preferShort = res.items.filter { it.isShort }.ifEmpty { res.items }
-                addShorts(preferShort)
+                addShorts(res.items)
             } catch (_: Throwable) {
             }
         }

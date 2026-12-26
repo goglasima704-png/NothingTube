@@ -9,11 +9,8 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -212,13 +209,6 @@ fun NothingWatchedVideoCard(
                 }
             )
             .clip(cardShape)
-            .pointerInput(resolvedQuickUrl) {
-                val u = resolvedQuickUrl ?: return@pointerInput
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
-                    com.nothingtube.app.data.YouTubeRepository.prefetchStreamAsync(u)
-                }
-            }
             .combinedClickable(
                 interactionSource = cardInteraction,
                 indication = LocalIndication.current,

@@ -4,6 +4,8 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.CubicBezierEasing
@@ -46,6 +48,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -972,12 +975,37 @@ internal fun YouTubeCommentsSheet(
                         }
                     }
                     else -> {
-                        LazyColumn(
-                            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 36.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        AnimatedContent(
+                            targetState = sortMode,
+                            transitionSpec = {
+                                if (liteMode) {
+                                    EnterTransition.None togetherWith ExitTransition.None
+                                } else {
+                                    val glide = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+                                    val toRight = targetState == "popular"
+                                    if (toRight) {
+                                        (slideInHorizontally(tween(210, easing = glide)) { it / 4 } + fadeIn(tween(170))) togetherWith
+                                            (slideOutHorizontally(tween(170, easing = glide)) { -it / 5 } + fadeOut(tween(120)))
+                                    } else {
+                                        (slideInHorizontally(tween(210, easing = glide)) { -it / 4 } + fadeIn(tween(170))) togetherWith
+                                            (slideOutHorizontally(tween(170, easing = glide)) { it / 5 } + fadeOut(tween(120)))
+                                    }
+                                }
+                            },
+                            label = "commentsSortTabs",
                             modifier = Modifier.fillMaxSize()
-                        ) {
-                            items(displayedComments, key = { it.id }, contentType = { "comment" }) { item ->
+                        ) { activeSort ->
+                            val tabListState = rememberLazyListState()
+                            val tabComments = remember(comments, activeSort) {
+                                if (activeSort == "popular") comments.sortedByDescending { it.likeCount } else comments
+                            }
+                            LazyColumn(
+                                state = tabListState,
+                                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 36.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                items(tabComments, key = { "${activeSort}_${it.id}" }, contentType = { "comment" }) { item ->
                                 val isOpen = openReplyIds.contains(item.id)
                                 val isRepLoading = loadingReplies.contains(item.id)
                                 val repList = expandedReplies[item.id].orEmpty()
@@ -1134,6 +1162,7 @@ internal fun YouTubeCommentsSheet(
                                     }
                                 }
                             }
+                            }
                         }
                     }
                 }
@@ -1218,8 +1247,9 @@ private fun YtCommentItemView(
                     modifier = Modifier.clickable(onClick = onAuthorClick)
                 )
                 if (item.dateText.isNotBlank()) {
+                    val ruDate = remember(item.dateText) { com.nothingtube.app.data.YouTubeRepository.localizeRelativeDateRu(item.dateText) }
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(text = "• ${item.dateText}", color = NothingColors.TextMuted, fontSize = 11.sp, maxLines = 1)
+                    Text(text = "• $ruDate", color = NothingColors.TextMuted, fontSize = 11.sp, maxLines = 1)
                 }
             }
             Spacer(modifier = Modifier.height(4.dp))

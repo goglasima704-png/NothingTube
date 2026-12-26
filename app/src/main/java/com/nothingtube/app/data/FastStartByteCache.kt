@@ -14,9 +14,9 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 object FastStartByteCache {
-    private const val MAX_CACHE_BYTES = 12 * 1024 * 1024
+    private const val MAX_CACHE_BYTES = 8 * 1024 * 1024
     private const val ENTRY_TTL_MS = 25 * 60_000L
-    private const val MAX_CONCURRENT_PRELOADS = 3
+    private const val MAX_CONCURRENT_PRELOADS = 2
 
     data class CachedPrefix(
         val bytes: ByteArray,

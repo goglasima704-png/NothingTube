@@ -2,6 +2,7 @@ package com.nothingtube.app.data
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import androidx.core.content.FileProvider
@@ -10,18 +11,21 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Call
+import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 data class ReleaseDownloadStat(
     val tagName: String,
@@ -78,6 +82,26 @@ object AppUpdater {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var activeCall: Call? = null
     @Volatile private var downloadJob: Job? = null
+
+    private val updaterApiClient: OkHttpClient by lazy {
+        NetworkClient.okHttpClient.newBuilder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(30, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+
+    private val updaterDownloadClient: OkHttpClient by lazy {
+        NetworkClient.streamingHttpClient.newBuilder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(35, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(0, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
 
     private val _state = MutableStateFlow(UpdaterUiState())
     val state: StateFlow<UpdaterUiState> = _state.asStateFlow()
@@ -287,48 +311,90 @@ object AppUpdater {
             val finalFile = File(dir, "NothingTube_$safeTag.apk")
 
             try {
-                val req = Request.Builder()
-                    .url(apkUrl)
-                    .header("User-Agent", "NothingTube-Updater")
-                    .header("Accept", "application/octet-stream")
-                    .get()
-                    .build()
-                val call = NetworkClient.streamingHttpClient.newCall(req)
-                activeCall = call
+                var lastErr: Throwable? = null
+                var completed = false
+                for (attempt in 1..3) {
+                    try {
+                        var existingBytes = if (partFile.exists()) partFile.length() else 0L
+                        val rb = Request.Builder()
+                            .url(apkUrl)
+                            .header("User-Agent", NetworkClient.USER_AGENT)
+                            .header("Accept", "application/octet-stream, */*")
+                            .get()
+                        if (existingBytes > 0L) {
+                            rb.header("Range", "bytes=$existingBytes-")
+                        }
+                        val call = updaterDownloadClient.newCall(rb.build())
+                        activeCall = call
 
-                call.execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        throw IllegalStateException("HTTP ${resp.code}")
-                    }
-                    val body = resp.body ?: throw IllegalStateException("Пустой ответ сервера")
-                    val total = body.contentLength().takeIf { it > 0L } ?: release.apkSizeBytes
-                    val buf = ByteArray(128 * 1024)
-                    var done = 0L
-                    var lastEmitMs = 0L
+                        call.execute().use { resp ->
+                            if (resp.code == 416) {
+                                partFile.delete()
+                                throw IllegalStateException("Повтор с начала (HTTP 416)")
+                            }
+                            if (!resp.isSuccessful) {
+                                throw IllegalStateException("HTTP ${resp.code}")
+                            }
+                            val body = resp.body ?: throw IllegalStateException("Пустой ответ сервера")
+                            val isPartial = resp.code == 206 && existingBytes > 0L
+                            if (!isPartial) {
+                                existingBytes = 0L
+                            }
+                            val cRangeTotal = resp.header("Content-Range")?.substringAfterLast('/')?.trim()?.toLongOrNull()
+                            val contentLen = body.contentLength()
+                            val total = when {
+                                cRangeTotal != null && cRangeTotal > 0L -> cRangeTotal
+                                isPartial && contentLen > 0L -> existingBytes + contentLen
+                                contentLen > 0L -> contentLen
+                                else -> release.apkSizeBytes
+                            }
+                            val buf = ByteArray(64 * 1024)
+                            var done = existingBytes
+                            var lastEmitMs = 0L
 
-                    body.byteStream().use { input ->
-                        FileOutputStream(partFile).use { output ->
-                            while (true) {
-                                val n = input.read(buf)
-                                if (n <= 0) break
-                                output.write(buf, 0, n)
-                                done += n
-                                val now = System.currentTimeMillis()
-                                if (now - lastEmitMs >= 100L || (total > 0L && done >= total)) {
-                                    lastEmitMs = now
-                                    val prog = if (total > 0L) (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
-                                    _state.value = _state.value.copy(
-                                        downloadProgress = prog,
-                                        downloadedBytes = done,
-                                        totalBytes = total
-                                    )
+                            body.byteStream().use { input ->
+                                FileOutputStream(partFile, isPartial).use { output ->
+                                    while (true) {
+                                        val n = input.read(buf)
+                                        if (n <= 0) break
+                                        output.write(buf, 0, n)
+                                        done += n
+                                        val now = System.currentTimeMillis()
+                                        if (now - lastEmitMs >= 100L || (total > 0L && done >= total)) {
+                                            lastEmitMs = now
+                                            val prog = if (total > 0L) (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                                            _state.value = _state.value.copy(
+                                                downloadProgress = prog,
+                                                downloadedBytes = done,
+                                                totalBytes = total
+                                            )
+                                        }
+                                    }
+                                    output.flush()
                                 }
                             }
-                            output.flush()
+                            if (total > 0L && done < total) {
+                                throw IllegalStateException("Загрузка оборвалась (${done / 1024} / ${total / 1024} КБ)")
+                            }
+                        }
+                        completed = true
+                        break
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (t: Throwable) {
+                        lastErr = t
+                        activeCall = null
+                        NetworkClient.log("OTA попытка $attempt/3 сбой: ${t.message ?: t.javaClass.simpleName}")
+                        if (attempt < 3) {
+                            _state.value = _state.value.copy(statusMessage = "Докачка ${release.tagName} (попытка ${attempt + 1}/3)...")
+                            delay(900L)
                         }
                     }
                 }
                 activeCall = null
+                if (!completed) {
+                    throw (lastErr ?: IllegalStateException("Не удалось скачать файл"))
+                }
                 if (partFile.length() < 100_000L) {
                     partFile.delete()
                     throw IllegalStateException("Файл обновления повреждён")
@@ -408,6 +474,15 @@ object AppUpdater {
                 setDataAndType(uri, "application/vnd.android.package-archive")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+            @Suppress("DEPRECATION")
+            val resInfos = context.packageManager.queryIntentActivities(installIntent, PackageManager.MATCH_DEFAULT_ONLY)
+            for (ri in resInfos) {
+                try {
+                    context.grantUriPermission(ri.activityInfo.packageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                } catch (_: Throwable) {
+                }
             }
             _state.value = _state.value.copy(needsInstallPermission = false)
             context.startActivity(installIntent)
@@ -481,7 +556,7 @@ object AppUpdater {
                 .header("Cache-Control", "no-cache")
                 .get()
                 .build()
-            NetworkClient.okHttpClient.newCall(req).execute().use { resp ->
+            updaterApiClient.newCall(req).execute().use { resp ->
                 if (resp.code == 404) return null
                 val raw = resp.body?.string().orEmpty()
                 if (resp.isSuccessful && raw.startsWith("[")) {
@@ -535,7 +610,7 @@ object AppUpdater {
             .header("Cache-Control", "no-cache")
             .get()
             .build()
-        val xml = NetworkClient.okHttpClient.newCall(req).execute().use { resp ->
+        val xml = updaterApiClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) throw IllegalStateException("GitHub Atom HTTP ${resp.code}")
             resp.body?.string().orEmpty()
         }
@@ -566,7 +641,7 @@ object AppUpdater {
                 .header("Cache-Control", "no-cache")
                 .get()
                 .build()
-            val html = NetworkClient.okHttpClient.newCall(listReq).execute().use { r ->
+            val html = updaterApiClient.newCall(listReq).execute().use { r ->
                 if (!r.isSuccessful) throw IllegalStateException("GitHub Web HTTP ${r.code}")
                 r.body?.string().orEmpty()
             }
@@ -611,7 +686,7 @@ object AppUpdater {
         var tag = explicitTag.orEmpty()
         var finalUrl = targetUrl
         var pageHtml = ""
-        NetworkClient.okHttpClient.newCall(req).execute().use { resp ->
+        updaterApiClient.newCall(req).execute().use { resp ->
             if (resp.code == 404) return null
             if (!resp.isSuccessful) {
                 throw IllegalStateException("GitHub Web HTTP ${resp.code}")
@@ -668,7 +743,7 @@ object AppUpdater {
                 .get()
                 .build()
             try {
-                NetworkClient.okHttpClient.newCall(aReq).execute().use { aResp ->
+                updaterApiClient.newCall(aReq).execute().use { aResp ->
                     if (aResp.isSuccessful) {
                         val aHtml = aResp.body?.string().orEmpty()
                         apkPath = apkRegex.find(aHtml)?.groupValues?.get(1)

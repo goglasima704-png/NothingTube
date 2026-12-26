@@ -898,13 +898,14 @@ private fun NothingTubeApp() {
             AppSessionCache.feedScrollOffset = feedListState.firstVisibleItemScrollOffset
         }
     }
-    LaunchedEffect(feedListState.firstVisibleItemIndex, feedItems.size, extraFeedItems.size, liteModeEnabled) {
-        if (liteModeEnabled) return@LaunchedEffect
+    LaunchedEffect(feedListState.isScrollInProgress, feedListState.firstVisibleItemIndex, feedItems.size, extraFeedItems.size, liteModeEnabled) {
+        if (liteModeEnabled || feedListState.isScrollInProgress) return@LaunchedEffect
+        delay(160L)
         val firstIdx = feedListState.firstVisibleItemIndex.coerceAtLeast(0)
         val pool = if (extraFeedItems.isEmpty()) feedItems else feedItems + extraFeedItems
         if (pool.isNotEmpty()) {
             val from = (firstIdx + 1).coerceAtMost(pool.size)
-            val to = (firstIdx + 8).coerceAtMost(pool.size)
+            val to = (firstIdx + 5).coerceAtMost(pool.size)
             if (from < to) {
                 val urls = pool.subList(from, to).mapNotNull { it.thumbnailUrl }
                 if (urls.isNotEmpty()) {
@@ -913,15 +914,16 @@ private fun NothingTubeApp() {
             }
         }
     }
-    LaunchedEffect(feedListState.firstVisibleItemIndex, feedItems.size, extraFeedItems.size, liteModeEnabled, activeVideo == null) {
-        if (liteModeEnabled || activeVideo != null) return@LaunchedEffect
+    LaunchedEffect(feedListState.isScrollInProgress, feedListState.firstVisibleItemIndex, feedItems.size, extraFeedItems.size, liteModeEnabled, activeVideo == null) {
+        if (liteModeEnabled || activeVideo != null || feedListState.isScrollInProgress) return@LaunchedEffect
         val pool = if (extraFeedItems.isEmpty()) feedItems else feedItems + extraFeedItems
         if (pool.isEmpty()) return@LaunchedEffect
-        delay(80L)
+        delay(600L)
         val idx = feedListState.firstVisibleItemIndex.coerceIn(0, (pool.size - 1).coerceAtLeast(0))
         pool.getOrNull(idx)?.url?.let { YouTubeRepository.prefetchStreamAsync(it) }
-        pool.getOrNull(idx + 1)?.url?.let { YouTubeRepository.prefetchStreamAsync(it) }
-        pool.getOrNull(idx + 2)?.url?.let { YouTubeRepository.prefetchStreamAsync(it) }
+        if (AppSettings.isWifiConnected(context)) {
+            pool.getOrNull(idx + 1)?.url?.let { YouTubeRepository.prefetchStreamAsync(it) }
+        }
     }
     LaunchedEffect(searchItems, isSearchOpen, liteModeEnabled) {
         if (!isSearchOpen || liteModeEnabled || searchItems.isEmpty()) return@LaunchedEffect
@@ -1014,10 +1016,24 @@ private fun NothingTubeApp() {
             when {
                 selectedCategory == "РЕКОМЕНДАЦИИ" && isLoggedIn -> {
                     val page = YouTubeAccountApi.fetchHomeFeed()
-                    feedItems = page.items
-                    feedContinuation = page.continuation
-                    if (page.items.isEmpty()) {
-                        feedError = "Не удалось получить личные рекомендации. Попробуйте обновить."
+                    if (page.items.isNotEmpty()) {
+                        feedItems = page.items
+                        feedContinuation = page.continuation
+                    } else {
+                        val gHome = GoogleSyncApi.fetchGoogleHomeRecommendations()
+                        if (gHome != null && gHome.videos.isNotEmpty()) {
+                            feedItems = gHome.videos
+                            feedContinuation = gHome.continuation
+                        } else {
+                            val fallbackQuery = YouTubeRepository.queryForCategory("РЕКОМЕНДАЦИИ")
+                            feedQuery = fallbackQuery
+                            val fallbackPage = YouTubeRepository.loadFeed(fallbackQuery)
+                            feedItems = fallbackPage.items
+                            feedNextPage = fallbackPage.nextPage
+                            if (fallbackPage.items.isEmpty()) {
+                                feedError = "Не удалось получить личные рекомендации. Попробуйте обновить."
+                            }
+                        }
                     }
                 }
                 selectedCategory == "ИСТОРИЯ" && isLoggedIn -> {
@@ -2609,6 +2625,33 @@ private fun NothingTubeApp() {
                             renderFeedQuickBar()
                         }
 
+                        val localHistoryKeys = remember(selectedCategory, watchHistory) {
+                            if (selectedCategory == "ИСТОРИЯ") {
+                                watchHistory.map { InnerTubeFallback.extractVideoId(it.video.url) ?: it.video.url }.toHashSet()
+                            } else emptySet()
+                        }
+                        val displayFeed = remember(
+                            feedItems, localHistoryKeys, antiSpoilerEnabled, antiSpoilerWords, antiSpoilerChannels, hideLiveStreams, hideOldVideos
+                        ) {
+                            (if (localHistoryKeys.isEmpty()) {
+                                feedItems
+                            } else {
+                                feedItems.filter { (InnerTubeFallback.extractVideoId(it.url) ?: it.url) !in localHistoryKeys }
+                            }).filter {
+                                com.nothingtube.app.data.ContentFilterManager.isVideoAllowed(it, antiSpoilerEnabled, antiSpoilerWords, antiSpoilerChannels) &&
+                                    (!hideLiveStreams || !it.isLive) &&
+                                    (!hideOldVideos || !com.nothingtube.app.data.UiStyleExtras.isOldVideoMeta(it.metaText))
+                            }
+                        }
+                        val visibleExtraFeed = remember(
+                            extraFeedItems, antiSpoilerEnabled, antiSpoilerWords, antiSpoilerChannels, hideLiveStreams, hideOldVideos
+                        ) {
+                            extraFeedItems.filter {
+                                com.nothingtube.app.data.ContentFilterManager.isVideoAllowed(it, antiSpoilerEnabled, antiSpoilerWords, antiSpoilerChannels) &&
+                                    (!hideLiveStreams || !it.isLive) &&
+                                    (!hideOldVideos || !com.nothingtube.app.data.UiStyleExtras.isOldVideoMeta(it.metaText))
+                            }
+                        }
                         val feedHorizPad = if (effectiveFeedIsYt) 0.dp else 16.dp
                         LazyColumn(
                             state = feedListState,
@@ -2681,23 +2724,6 @@ private fun NothingTubeApp() {
                                     )
                                 }
                             } else {
-                                val localHistoryKeys = if (selectedCategory == "ИСТОРИЯ") {
-                                    watchHistory.map { InnerTubeFallback.extractVideoId(it.video.url) ?: it.video.url }.toHashSet()
-                                } else emptySet()
-                                val displayFeed = (if (localHistoryKeys.isEmpty()) {
-                                    feedItems
-                                } else {
-                                    feedItems.filter { (InnerTubeFallback.extractVideoId(it.url) ?: it.url) !in localHistoryKeys }
-                                }).filter {
-                                    com.nothingtube.app.data.ContentFilterManager.isVideoAllowed(it, antiSpoilerEnabled, antiSpoilerWords, antiSpoilerChannels) &&
-                                        (!hideLiveStreams || !it.isLive) &&
-                                        (!hideOldVideos || !com.nothingtube.app.data.UiStyleExtras.isOldVideoMeta(it.metaText))
-                                }
-                                val visibleExtraFeed = extraFeedItems.filter {
-                                    com.nothingtube.app.data.ContentFilterManager.isVideoAllowed(it, antiSpoilerEnabled, antiSpoilerWords, antiSpoilerChannels) &&
-                                        (!hideLiveStreams || !it.isLive) &&
-                                        (!hideOldVideos || !com.nothingtube.app.data.UiStyleExtras.isOldVideoMeta(it.metaText))
-                                }
                                 items(displayFeed, key = { it.id }, contentType = { "video_card" }) { item ->
                                     val key = WatchHistoryManager.canonicalKey(item.url)
                                     NothingWatchedVideoCard(

@@ -80,6 +80,7 @@ fun MoreVideosDrawerOverlay(
 
     var selectedTab by remember(currentVideoUrl) { mutableStateOf("all") }
     var authorVideos by remember(currentVideoUrl) { mutableStateOf<List<VideoCardItem>>(emptyList()) }
+    var authorRuTitles by remember(currentVideoUrl) { mutableStateOf>(emptyMap()) }
     var authorLoading by remember(currentVideoUrl) { mutableStateOf(false) }
     var authorFetched by remember(currentVideoUrl) { mutableStateOf(false) }
 
@@ -109,18 +110,24 @@ fun MoreVideosDrawerOverlay(
 
     LaunchedEffect(selectedTab, currentVideoUrl, cleanChannel, channelUrl) {
         if (selectedTab != "author" || authorFetched || cleanChannel == null) return@LaunchedEffect
-        if (localAuthorMatches.size >= 8) {
-            authorFetched = true
-            return@LaunchedEffect
-        }
-        authorLoading = true
+        authorLoading = localAuthorMatches.isEmpty()
         try {
-            val ch = YouTubeRepository.loadChannel(channelUrl, cleanChannel, currentVideoUrl)
-            val seen = HashSet<String>().apply { add(currentKey) }
-            val merged = (localAuthorMatches + ch.homeVideos).filter {
-                !it.isShort && seen.add(WatchHistoryManager.canonicalKey(it.url))
+            var resolvedChUrl = channelUrl
+            if (localAuthorMatches.size < 8) {
+                val ch = YouTubeRepository.loadChannel(channelUrl, cleanChannel, currentVideoUrl)
+                resolvedChUrl = ch.url.ifBlank { channelUrl }
+                val seen = HashSet<String>().apply { add(currentKey) }
+                val merged = (localAuthorMatches + ch.homeVideos).filter {
+                    !it.isShort && seen.add(WatchHistoryManager.canonicalKey(it.url))
+                }
+                authorVideos = merged
             }
-            authorVideos = merged
+            if (!resolvedChUrl.isNullOrBlank()) {
+                val ruMap = com.nothingtube.app.data.YouTubeAccountApi.fetchChannelRuTitles(resolvedChUrl, "videos")
+                if (ruMap.isNotEmpty()) {
+                    authorRuTitles = authorRuTitles + ruMap
+                }
+            }
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Throwable) {
@@ -130,13 +137,24 @@ fun MoreVideosDrawerOverlay(
         }
     }
 
-    val allTabItems = remember(relatedItems, fallbackVideos, currentKey) {
-        val seen = HashSet<String>().apply { add(currentKey) }
-        (relatedItems + fallbackVideos).filter { !it.isShort && seen.add(WatchHistoryManager.canonicalKey(it.url)) }
+    fun localizeVideoList(src: List<VideoCardItem>, ruMap: Map<String, String>): List<VideoCardItem> {
+        if (ruMap.isEmpty() || src.isEmpty()) return src
+        return src.map { item ->
+            val vid = com.nothingtube.app.data.InnerTubeFallback.extractVideoId(item.url)
+            val ru = if (vid != null) ruMap[vid] else null
+            if (!ru.isNullOrBlank() && ru != item.title) item.copy(title = ru) else item
+        }
     }
 
-    val authorTabItems = remember(authorVideos, localAuthorMatches) {
-        if (authorVideos.isNotEmpty()) authorVideos else localAuthorMatches
+    val allTabItems = remember(relatedItems, fallbackVideos, currentKey, authorRuTitles) {
+        val seen = HashSet<String>().apply { add(currentKey) }
+        val list = (relatedItems + fallbackVideos).filter { !it.isShort && seen.add(WatchHistoryManager.canonicalKey(it.url)) }
+        localizeVideoList(list, authorRuTitles)
+    }
+
+    val authorTabItems = remember(authorVideos, localAuthorMatches, authorRuTitles) {
+        val base = if (authorVideos.isNotEmpty()) authorVideos else localAuthorMatches
+        localizeVideoList(base, authorRuTitles)
     }
 
     val similarTabItems = remember(relatedItems, fallbackVideos, cleanChannel, currentKey) {
@@ -353,8 +371,10 @@ private fun MoreVideoCard(
             .allowHardware(true)
             .build()
     }
-    val subtitle = remember(item.channel, item.metaText) {
-        if (item.metaText.isNotBlank()) "${item.channel} · ${item.metaText}" else item.channel
+    val ruMeta = remember(item.metaText) { YouTubeRepository.localizeRelativeDateRu(item.metaText) }
+    val ruDur = remember(item.durationText) { YouTubeRepository.localizeRelativeDateRu(item.durationText) }
+    val subtitle = remember(item.channel, ruMeta) {
+        if (ruMeta.isNotBlank()) "${item.channel} · $ruMeta" else item.channel
     }
 
     Column(
@@ -378,7 +398,7 @@ private fun MoreVideoCard(
                     modifier = Modifier.fillMaxSize()
                 )
             }
-            if (item.durationText.isNotBlank()) {
+            if (ruDur.isNotBlank()) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -388,7 +408,7 @@ private fun MoreVideoCard(
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
                     Text(
-                        text = item.durationText,
+                        text = ruDur,
                         color = Color(0xFFF6F7F9),
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 11.sp,
