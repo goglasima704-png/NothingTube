@@ -458,13 +458,21 @@ object NothingDpiProxy {
         }
     }
 
+    fun reportVideo16kStall(host: String) {
+        if (activeMode != "native_byedpi" || _isVpnActive.value || loginBypassPaused) return
+        val clean = host.trim().lowercase(Locale.US)
+        if (clean.isBlank() || !clean.contains("googlevideo.com")) return
+        NetworkClient.log("DPI: подтверждён блок 16КБ на $clean — меняем стратегию")
+        onProxyConnectionFailure(clean, immediate = true)
+    }
+
     private fun onProxyConnectionFailure(host: String, immediate: Boolean = false) {
         if (activeMode != "native_byedpi" || _isVpnActive.value || loginBypassPaused) return
         val fails = consecutiveFailures.incrementAndGet()
-        if (!immediate && fails < 2) return
+        if (!immediate && fails < 3) return
         val now = System.currentTimeMillis()
         val prev = lastAutoHealAtMs.get()
-        if (now - prev < 12_000L) return
+        if (now - prev < 20_000L) return
         if (!lastAutoHealAtMs.compareAndSet(prev, now)) return
         consecutiveFailures.set(0)
 
@@ -686,24 +694,24 @@ object NothingDpiProxy {
                         forwardFirstTlsPacketWithSplitV2(cIn, rOut, multi = true, isMediaHost = isMediaHost)
                     }
 
+                    val isVideoHost = host.contains("googlevideo.com", ignoreCase = true)
                     val isImageHost = host.contains("ytimg.com", ignoreCase = true) ||
                         host.contains("ggpht.com", ignoreCase = true) ||
                         host.contains("googleusercontent.com", ignoreCase = true)
-                    val pipeBufSize = if (isMediaHost) 131_072 else 65_536
+                    val pipeBufSize = if (isVideoHost) 131_072 else 65_536
                     val firstByteTimeout = when {
                         !isTarget -> 0
                         isImageHost -> 4_000
-                        isMediaHost -> 4_500
+                        isVideoHost -> 4_500
                         else -> 5_500
                     }
                     val ongoingTimeout = when {
-                        isImageHost -> 8_000
-                        isMediaHost -> 6_000
-                        else -> 20_000
+                        isImageHost -> 45_000
+                        isVideoHost -> 35_000
+                        else -> 35_000
                     }
-                    val stallDetected = java.util.concurrent.atomic.AtomicBoolean(false)
                     val tDown = pool.submit<Long> {
-                        val down = pipeStreams(rIn, cOut, pipeBufSize, remote, firstByteTimeout, ongoingTimeout, stallDetected)
+                        val down = pipeStreams(rIn, cOut, pipeBufSize, remote, firstByteTimeout, ongoingTimeout, null)
                         try { client.shutdownOutput() } catch (_: Throwable) {}
                         down
                     }
@@ -712,14 +720,10 @@ object NothingDpiProxy {
                     val bytesDown = try { tDown.get() } catch (_: Throwable) { 0L }
 
                     if (isTarget) {
-                        val hitTspu16k = isMediaHost && stallDetected.get() && bytesDown in 1L..98_304L
-                        if (hitTspu16k) {
-                            NetworkClient.log("DPI: зависание на $host (${bytesDown / 1024} КБ) — блок 16КБ, меняем стратегию")
-                            onProxyConnectionFailure(host, immediate = true)
-                        } else if (bytesDown > 0L) {
+                        if (bytesDown > 0L) {
                             onProxyConnectionSuccess()
                         } else if (bytesUp > 40L) {
-                            onProxyConnectionFailure(host, immediate = isMediaHost)
+                            onProxyConnectionFailure(host, immediate = false)
                         }
                     }
                 }
@@ -782,8 +786,8 @@ object NothingDpiProxy {
             try {
                 val conn = java.net.URL(ep)
                     .openConnection(Proxy.NO_PROXY) as javax.net.ssl.HttpsURLConnection
-                conn.connectTimeout = 1_800
-                conn.readTimeout = 1_800
+                conn.connectTimeout = 1_200
+                conn.readTimeout = 1_200
                 conn.setRequestProperty("Accept", "application/dns-json")
                 try {
                     if (conn.responseCode !in 200..299) continue

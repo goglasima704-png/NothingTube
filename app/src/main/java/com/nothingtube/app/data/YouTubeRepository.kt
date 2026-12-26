@@ -678,7 +678,7 @@ object YouTubeRepository {
             }
         }
         ensureInitialized()
-        val raceTimeoutMs = if (forceRefresh) 6_000L else 3_200L
+        val raceTimeoutMs = if (forceRefresh) 5_000L else 2_400L
         var stage1Err: String? = null
         val innerFailedSignal = kotlinx.coroutines.CompletableDeferred<Unit>()
         val winner = withTimeoutOrNull(raceTimeoutMs) {

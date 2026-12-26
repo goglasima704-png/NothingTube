@@ -245,7 +245,10 @@ object InnerTubeFallback {
                             out.write(buf, 0, n)
                         }
                         val downloaded = out.toByteArray()
-                        if (downloaded.size < 18_432) return@use "Stream 16KB stall"
+                        if (downloaded.size < 18_432) {
+                            if (hostKey.isNotBlank()) NothingDpiProxy.reportVideo16kStall(hostKey)
+                            return@use "Stream 16KB stall"
+                        }
                         FastStartByteCache.put(url, downloaded)
                     }
                     null
@@ -602,9 +605,9 @@ object InnerTubeFallback {
                     if (idx >= 2) {
                         delay(if (idx == 2) 180L else 320L)
                     }
-                    val res = withTimeoutOrNull(2_400L) {
+                    val res = withTimeoutOrNull(2_000L) {
                         fetchSingleProfile(videoUrl, videoId, profile)
-                    } ?: throw IllegalStateException("Timeout 2.4s")
+                    } ?: throw IllegalStateException("Timeout 2.0s")
                     resultChannel.trySend(profile.label to res)
                 } catch (ce: CancellationException) {
                     throw ce
@@ -888,12 +891,23 @@ object InnerTubeFallback {
         }
 
         if (!rawHlsUrl.isNullOrBlank() && qualityMap.keys.none { it >= 480 }) {
-            val hlsQualities = parseMasterHlsQualities(rawHlsUrl, ua)
+            val hlsQualities = withTimeoutOrNull(900L) { parseMasterHlsQualities(rawHlsUrl, ua) }.orEmpty()
+            verifiedHlsUrl = rawHlsUrl
             if (hlsQualities.isNotEmpty()) {
-                verifiedHlsUrl = rawHlsUrl
                 for (hq in hlsQualities) {
                     if (!qualityMap.containsKey(hq.height)) { qualityMap[hq.height] = hq }
                 }
+            } else if (qualityMap.keys.none { it >= 480 }) {
+                qualityMap[720] = VideoQualityOption(
+                    label = "720P",
+                    height = 720,
+                    videoUrl = rawHlsUrl,
+                    audioUrl = null,
+                    isVideoOnly = false,
+                    isMp4 = false,
+                    isHls = true,
+                    userAgent = ua
+                )
             }
         }
 

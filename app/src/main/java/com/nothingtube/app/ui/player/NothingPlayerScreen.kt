@@ -991,6 +991,7 @@ fun NothingPlayerScreen(
     var miniTouchNonce by remember(initialVideo.url) { mutableStateOf(0) }
     var isSpeedBoost by remember(initialVideo.url) { mutableStateOf(false) }
     var showChaptersSheet by remember(initialVideo.url) { mutableStateOf(false) }
+    var showMoreVideosDrawer by remember(initialVideo.url) { mutableStateOf(false) }
     var scrubDragging by remember(initialVideo.url) { mutableStateOf(false) }
     var scrubSec by remember(initialVideo.url) { mutableStateOf(0f) }
     var scrubFraction by remember(initialVideo.url) { mutableStateOf(0f) }
@@ -1280,7 +1281,7 @@ fun NothingPlayerScreen(
         }
     }
 
-    LaunchedEffect(isFullscreen, inPip, controlsVisible, showSettingsSheet, showCommentsSheet, showWatchPartySheet, showMoreMenuSheet) {
+    LaunchedEffect(isFullscreen, inPip, controlsVisible, showSettingsSheet, showCommentsSheet, showWatchPartySheet, showMoreMenuSheet, showMoreVideosDrawer) {
         if (isFullscreen && !inPip && !showSettingsSheet && !showCommentsSheet && !showWatchPartySheet && !showMoreMenuSheet) {
             delay(140L)
             applyFullscreenSystemBars(true)
@@ -1307,6 +1308,7 @@ fun NothingPlayerScreen(
     BackHandler(enabled = !isMinimized && !inPip) {
         when {
             isRoadMode -> isRoadMode = false
+            showMoreVideosDrawer -> showMoreVideosDrawer = false
             showChaptersSheet -> showChaptersSheet = false
             descriptionExpanded -> descriptionExpanded = false
             showWatchPartySheet -> showWatchPartySheet = false
@@ -1438,7 +1440,7 @@ fun NothingPlayerScreen(
 
     LaunchedEffect(initialVideo.url, directLoading, directDetails, useWebFallback, playFromLocal) {
         if (!playFromLocal && directLoading && directDetails == null && !useWebFallback && !videoId.isNullOrBlank()) {
-            delay(3_600L)
+            delay(2_700L)
             if (directDetails == null && !useWebFallback) {
                 NetworkClient.log("Быстрый старт: запуск WebView без ожидания")
                 useWebFallback = true
@@ -2385,6 +2387,7 @@ fun NothingPlayerScreen(
             showCommentsSheet = false
             descriptionExpanded = false
             showWatchPartySheet = false
+            showMoreVideosDrawer = false
             (activity as? MainActivity)?.updatePipActions(currentlyPlaying)
             if (usingWeb) {
                 webController.protectRotation()
@@ -3814,6 +3817,12 @@ fun NothingPlayerScreen(
                             handleCollapse()
                         }
                     },
+                    onSwipeUpMoreVideos = {
+                        if (!isLocalFile) {
+                            controlsVisible = false
+                            showMoreVideosDrawer = true
+                        }
+                    },
                     onToggleFullscreen = {
                         hudTouchNonce++
                         if (isFullscreen) {
@@ -4813,6 +4822,33 @@ fun NothingPlayerScreen(
         }
 
         androidx.compose.animation.AnimatedVisibility(
+            visible = showMoreVideosDrawer && !compactMini && !inPip && !isLocalFile,
+            enter = slideInVertically(
+                initialOffsetY = { it / 2 },
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = 400f)
+            ) + fadeIn(tween(180)),
+            exit = slideOutVertically(
+                targetOffsetY = { it / 2 },
+                animationSpec = tween(170)
+            ) + fadeOut(tween(140)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            MoreVideosDrawerOverlay(
+                currentVideoUrl = initialVideo.url,
+                channelName = resolvedChannel,
+                channelUrl = resolvedChannelUrl,
+                relatedItems = filteredRelatedItems,
+                fallbackVideos = fallbackVideos,
+                isFullscreen = isFullscreen,
+                onSelectVideo = { picked ->
+                    showMoreVideosDrawer = false
+                    onSelectVideo(picked, curSec)
+                },
+                onDismiss = { showMoreVideosDrawer = false }
+            )
+        }
+
+        androidx.compose.animation.AnimatedVisibility(
             visible = showMoreMenuSheet && !compactMini && !inPip,
             enter = slideInVertically(initialOffsetY = { it / 2 }, animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f)) + fadeIn(tween(170)),
             exit = slideOutVertically(targetOffsetY = { it / 3 }, animationSpec = tween(170)) + fadeOut(tween(140)),
@@ -5581,6 +5617,7 @@ private fun NothingPlayerHud(
     onToggleMute: () -> Unit,
     onSwipeDownProgress: (Float) -> Unit = {},
     onSwipeDownDismiss: () -> Unit = {},
+    onSwipeUpMoreVideos: () -> Unit = {},
     onToggleZoomFill: () -> Unit,
     onToggleFullscreen: () -> Unit
 ) {
@@ -5593,6 +5630,8 @@ private fun NothingPlayerHud(
     val currentOnCollapse by rememberUpdatedState(onCollapse)
     val currentOnSwipeProgress by rememberUpdatedState(onSwipeDownProgress)
     val currentOnSwipeDismiss by rememberUpdatedState(onSwipeDownDismiss)
+    val currentOnSwipeUpMore by rememberUpdatedState(onSwipeUpMoreVideos)
+    val currentVisible by rememberUpdatedState(visible)
     val currentOnSeekBy by rememberUpdatedState(onSeekBy)
     val currentOnSpeedBoost by rememberUpdatedState(onSpeedBoostChange)
     val currentOnGestureOverlay by rememberUpdatedState(onGestureOverlay)
@@ -5682,6 +5721,7 @@ private fun NothingPlayerHud(
                     var mode = 0
                     var curLevel = 0.5f
                     var totalDown = 0f
+                    var totalUp = 0f
                     var zoomAccum = 1f
                     var zoomTriggered = false
                     var consumedByChild = false
@@ -5756,7 +5796,31 @@ private fun NothingPlayerHud(
                                 val dist = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
                                 if (dist > dragSlop) {
                                     holdJob?.cancel()
-                                    if (currentLocked || currentScrubDragging || (boxHeight > 0 && startPos.y > boxHeight * 0.62f)) {
+                                    val isUpward = dy < 0f && kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.15f
+                                    if (currentLocked || currentScrubDragging) {
+                                        mode = 6
+                                    } else if (isUpward && (!currentVisible || boxHeight <= 0 || startPos.y < boxHeight * 0.72f)) {
+                                        if (currentFullscreen && currentSwipeGestures && boxWidth > 0 && startPos.y < boxHeight * 0.72f) {
+                                            val leftIsBr = currentBrightnessOnLeft
+                                            val leftFrac = (if (leftIsBr) currentBrightnessZonePct else currentVolumeZonePct).coerceIn(15, 50) / 100f
+                                            val rightFrac = (if (leftIsBr) currentVolumeZonePct else currentBrightnessZonePct).coerceIn(15, 50) / 100f
+                                            mode = when {
+                                                startPos.x < boxWidth * leftFrac -> if (leftIsBr) 1 else 2
+                                                startPos.x > boxWidth * (1f - rightFrac) -> if (leftIsBr) 2 else 1
+                                                else -> 7
+                                            }
+                                            if (mode == 1) {
+                                                val attr = hudActivity?.window?.attributes?.screenBrightness ?: -1f
+                                                curLevel = if (attr in 0f..1f) attr else 0.5f
+                                            } else if (mode == 2) {
+                                                val maxV = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                                val curV = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                                curLevel = curV.toFloat() / maxV.toFloat()
+                                            }
+                                        } else {
+                                            mode = 7
+                                        }
+                                    } else if (boxHeight > 0 && startPos.y > boxHeight * 0.62f) {
                                         mode = 6
                                     } else if (kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.15f) {
                                         if (currentFullscreen && currentSwipeGestures && boxWidth > 0) {
@@ -5815,6 +5879,10 @@ private fun NothingPlayerHud(
                                         currentOnSwipeProgress(totalDown)
                                     }
                                 }
+                                7 -> {
+                                    change.consume()
+                                    totalUp = (totalUp - deltaY).coerceAtLeast(0f)
+                                }
                             }
                         }
                     } finally {
@@ -5834,6 +5902,12 @@ private fun NothingPlayerHud(
                                 currentOnSwipeDismiss()
                             } else {
                                 currentOnSwipeProgress(0f)
+                            }
+                        }
+                        7 -> {
+                            if (!currentLocked && totalUp > dismissThresholdPx * 0.52f) {
+                                NothingHaptics.tick()
+                                currentOnSwipeUpMore()
                             }
                         }
                         0 -> {
@@ -6409,6 +6483,35 @@ private fun NothingPlayerHud(
                                     accentBorder = false,
                                     onClick = onShare
                                 )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(Color(0x9A0E1015))
+                                        .clickable {
+                                            NothingHaptics.tick()
+                                            currentOnSwipeUpMore()
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = "Ещё видео",
+                                        tint = Color.White,
+                                        modifier = Modifier
+                                            .size((16f * btnSc).dp)
+                                            .graphicsLayer { rotationZ = 180f }
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "Ещё видео",
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                                 if (wpState.isActive) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
