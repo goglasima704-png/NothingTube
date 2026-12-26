@@ -551,6 +551,7 @@ class MainActivity : ComponentActivity() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            com.nothingtube.app.data.FastStartByteCache.clear()
             try {
                 coil.Coil.imageLoader(applicationContext).memoryCache?.clear()
             } catch (_: Throwable) {
@@ -910,7 +911,7 @@ private fun NothingTubeApp() {
         if (liteModeEnabled || activeVideo != null) return@LaunchedEffect
         val pool = if (extraFeedItems.isEmpty()) feedItems else feedItems + extraFeedItems
         if (pool.isEmpty()) return@LaunchedEffect
-        delay(220L)
+        delay(80L)
         val idx = feedListState.firstVisibleItemIndex.coerceIn(0, (pool.size - 1).coerceAtLeast(0))
         pool.getOrNull(idx)?.url?.let { YouTubeRepository.prefetchStreamAsync(it) }
         pool.getOrNull(idx + 1)?.url?.let { YouTubeRepository.prefetchStreamAsync(it) }

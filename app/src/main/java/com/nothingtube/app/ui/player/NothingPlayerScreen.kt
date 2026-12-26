@@ -317,9 +317,9 @@ private class YouTubeChunkedDataSource(
         closeChunk()
         if (currentPos >= endPos) return false
         val step = when (chunkIndex) {
-            0 -> 1_536L * 1024L
-            1 -> 4L * 1024L * 1024L
-            else -> 8L * 1024L * 1024L
+            0 -> 384L * 1024L
+            1 -> 1_536L * 1024L
+            else -> 4L * 1024L * 1024L
         }
         val chunkEnd = minOf(currentPos + step - 1L, endPos - 1L)
         if (chunkEnd < currentPos) return false
@@ -1035,7 +1035,8 @@ fun NothingPlayerScreen(
     var recentBufferingStalls by remember(initialVideo.url) { mutableStateOf(0) }
     var lastAutoSwitchAtMs by remember(initialVideo.url) { mutableStateOf(0L) }
     var selectedDirectQuality by remember(initialVideo.url) {
-        val vids = cached?.qualities?.filter { it.height >= 144 }.orEmpty()
+        val vidsAll = cached?.qualities?.filter { it.height >= 144 }.orEmpty()
+        val vids = vidsAll.filter { !it.isHls }.ifEmpty { vidsAll }
         val targetH = if (initialNetPrefHeight > 0) initialNetPrefHeight else if (AppSettings.isWifiConnected(context)) 1080 else 720
         mutableStateOf(vids.firstOrNull { it.height <= targetH } ?: vids.lastOrNull() ?: vids.firstOrNull())
     }
@@ -1127,10 +1128,10 @@ fun NothingPlayerScreen(
         val isLite = AppSettings.liteModeEnabled.value
         val fastLoadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                if (isLite) 10_000 else 18_000,
-                if (isLite) 30_000 else 55_000,
-                850,
-                1_800
+                if (isLite) 10_000 else 15_000,
+                if (isLite) 30_000 else 50_000,
+                250,
+                1_500
             )
             .setBackBuffer(if (isLite) 8_000 else 18_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
@@ -1152,7 +1153,10 @@ fun NothingPlayerScreen(
     val nativeVideoQualities = remember(directDetails) {
         directDetails?.qualities?.filter { it.height >= 144 }.orEmpty()
     }
-    val useMasterHls = !playFromLocal && !useWebFallback && !forceSkipHls && !directDetails?.hlsUrl.isNullOrBlank()
+    val hasDirectNonHls = remember(nativeVideoQualities) {
+        nativeVideoQualities.any { !it.isHls && it.height >= 360 }
+    }
+    val useMasterHls = !playFromLocal && !useWebFallback && !forceSkipHls && !hasDirectNonHls && !directDetails?.hlsUrl.isNullOrBlank()
     val curDirectDetails by rememberUpdatedState(directDetails)
     val curUseMasterHls by rememberUpdatedState(useMasterHls)
     val curSelectedDirectQ by rememberUpdatedState(selectedDirectQuality)
@@ -1585,7 +1589,7 @@ fun NothingPlayerScreen(
                     ?: loaded.subtitles.first()
             }
             val vidsAll = loaded.qualities.filter { it.height >= 144 }
-            val vids = if (forceSkipHls) vidsAll.filter { !it.isHls } else vidsAll
+            val vids = vidsAll.filter { !it.isHls }.ifEmpty { vidsAll }
             val prefH = AppSettings.getPreferredQualityHeight(context)
             val targetH = if (prefH > 0) prefH else if (AppSettings.isWifiConnected(context)) 1080 else 720
             selectedDirectQuality = vids.firstOrNull { it.height <= targetH } ?: vids.lastOrNull() ?: vids.firstOrNull()
@@ -1751,7 +1755,7 @@ fun NothingPlayerScreen(
         }
 
         val sources = ArrayList<MediaSource>()
-        val hlsMaster = if (forceSkipHls) null else currentDetails.hlsUrl
+        val hlsMaster = if (!useMasterHls) null else currentDetails.hlsUrl
         val ua = if (!hlsMaster.isNullOrBlank()) {
             currentDetails.streamUserAgent
         } else {
@@ -1763,7 +1767,11 @@ fun NothingPlayerScreen(
         val dataSourceFactory: DataSource.Factory = if (!hlsMaster.isNullOrBlank()) {
             httpFactory
         } else {
-            DataSource.Factory { CachedMediaDataSource(YouTubeChunkedDataSource(httpFactory.createDataSource()), recordToCache = false) }
+            DataSource.Factory {
+                com.nothingtube.app.data.FastStartByteCache.wrapDataSource(
+                    CachedMediaDataSource(YouTubeChunkedDataSource(httpFactory.createDataSource()), recordToCache = false)
+                )
+            }
         }
 
         if (!hlsMaster.isNullOrBlank()) {

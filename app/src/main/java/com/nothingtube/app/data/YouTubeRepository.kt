@@ -130,11 +130,13 @@ object YouTubeRepository {
     private val inFlightStreams = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<StreamDetails?>>()
     private val shortsQueries = listOf("#shorts", "#shorts приколы", "#shorts майнкрафт", "#shorts игры", "#shorts топ")
     @Volatile private var diskCachePrefs: android.content.SharedPreferences? = null
+    @Volatile private var appContext: android.content.Context? = null
 
     @Volatile var lastStreamSource: String = "—"
     @Volatile var lastStreamLoadMs: Long = 0L
 
     fun initStreamCache(context: android.content.Context) {
+        appContext = context.applicationContext
         if (diskCachePrefs == null) {
             diskCachePrefs = context.applicationContext.getSharedPreferences("nothingtube_stream_cache_v1", android.content.Context.MODE_PRIVATE)
         }
@@ -260,6 +262,8 @@ object YouTubeRepository {
 
     fun clearStreamCache() {
         synchronized(streamCache) { streamCache.evictAll() }
+        FastStartByteCache.clear()
+        InnerTubeFallback.clearVerifiedHosts()
         try { diskCachePrefs?.edit()?.clear()?.apply() } catch (_: Throwable) {}
         lastDirectFailureAt = 0L
         consecutiveDirectFailures = 0
@@ -584,9 +588,39 @@ object YouTubeRepository {
         return null
     }
 
+    private fun pickPreferredDirectQuality(details: StreamDetails): VideoQualityOption? {
+        val vids = details.qualities.filter { !it.isHls && it.height >= 144 }
+        if (vids.isEmpty()) return null
+        val ctx = appContext
+        val prefH = if (ctx != null) AppSettings.getPreferredQualityHeight(ctx) else 0
+        val isWifi = ctx == null || AppSettings.isWifiConnected(ctx)
+        val targetH = if (prefH > 0) prefH else if (isWifi) 1080 else 720
+        return vids.firstOrNull { it.height <= targetH } ?: vids.lastOrNull() ?: vids.firstOrNull()
+    }
+
+    fun warmStartBytesAsync(details: StreamDetails, force: Boolean = false) {
+        if (AppSettings.liteModeEnabled.value && !force) return
+        val targetQ = pickPreferredDirectQuality(details) ?: return
+        val isWifi = appContext?.let { AppSettings.isWifiConnected(it) } ?: true
+        val videoBytes = if (isWifi) 393_216 else 262_144
+        prefetchScope.launch {
+            FastStartByteCache.preloadPrefix(targetQ.videoUrl, targetQ.userAgent, videoBytes, force = force)
+        }
+        val audioUrl = targetQ.audioUrl
+        if (targetQ.isVideoOnly && !audioUrl.isNullOrBlank()) {
+            prefetchScope.launch {
+                FastStartByteCache.preloadPrefix(audioUrl, targetQ.userAgent, 98_304, force = force)
+            }
+        }
+    }
+
     fun prefetchStreamAsync(videoUrl: String) {
         if (videoUrl.isBlank() || videoUrl.startsWith("file://")) return
-        if (getCachedStream(videoUrl) != null) return
+        val existing = getCachedStream(videoUrl)
+        if (existing != null) {
+            warmStartBytesAsync(existing, force = false)
+            return
+        }
         if (shouldStartWebImmediately() || DevModeManager.forceWebPlayer.value) return
         val deferred = kotlinx.coroutines.CompletableDeferred<StreamDetails?>()
         if (inFlightStreams.putIfAbsent(videoUrl, deferred) != null) return
@@ -599,27 +633,14 @@ object YouTubeRepository {
             var resolved: StreamDetails? = null
             try {
                 ensureInitialized()
-                val fast = withTimeoutOrNull(4_200L) {
+                val fast = withTimeoutOrNull(4_800L) {
                     InnerTubeFallback.fetchStreamDetailsFast(videoUrl)
                 }
                 if (fast != null && fast.qualities.any { it.height >= 480 }) {
                     synchronized(streamCache) { streamCache.put(videoUrl, Pair(System.currentTimeMillis(), fast)) }
                     saveToDiskCache(videoUrl, fast)
                     resolved = fast
-                    val warmUrl = fast.qualities.firstOrNull { !it.isHls && it.height in 360..1080 }?.videoUrl
-                    if (!warmUrl.isNullOrBlank()) {
-                        try {
-                            val sep = if (warmUrl.contains("?")) "&" else "?"
-                            val target = if (warmUrl.contains("googlevideo.com", true) && !warmUrl.contains("range=", true)) "${warmUrl}${sep}range=0-1023" else warmUrl
-                            val req = okhttp3.Request.Builder()
-                                .url(target)
-                                .header("User-Agent", fast.streamUserAgent)
-                                .get()
-                                .build()
-                            NetworkClient.streamingHttpClient.newCall(req).execute().close()
-                        } catch (_: Throwable) {
-                        }
-                    }
+                    warmStartBytesAsync(fast, force = false)
                 }
             } catch (_: Throwable) {
             } finally {
@@ -639,23 +660,26 @@ object YouTubeRepository {
             getCachedStream(videoUrl)?.let {
                 lastStreamSource = "Кэш"
                 lastStreamLoadMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L)
+                warmStartBytesAsync(it, force = true)
                 return it
             }
             inFlightStreams[videoUrl]?.let { pending ->
-                val awaited = withTimeoutOrNull(2_600L) { pending.await() }
+                val awaited = withTimeoutOrNull(3_400L) { pending.await() }
                 if (awaited != null) {
                     lastDirectFailureAt = 0L
                     consecutiveDirectFailures = 0
                     lastStreamSource = "Предзагрузка"
                     lastStreamLoadMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L)
                     NetworkClient.log("Поток $vid OK: Предзагрузка (${lastStreamLoadMs} мс)")
+                    warmStartBytesAsync(awaited, force = true)
                     return awaited
                 }
             }
         }
         ensureInitialized()
-        val raceTimeoutMs = if (forceRefresh) 8_000L else 5_500L
+        val raceTimeoutMs = if (forceRefresh) 8_500L else 6_000L
         var stage1Err: String? = null
+        val innerFailedSignal = kotlinx.coroutines.CompletableDeferred<Unit>()
         val winner = withTimeoutOrNull(raceTimeoutMs) {
             coroutineScope {
                 val ch = Channel<Pair<String, StreamDetails>?>(2)
@@ -667,13 +691,14 @@ object YouTubeRepository {
                         throw ce
                     } catch (t: Throwable) {
                         stage1Err = t.message
+                        innerFailedSignal.complete(Unit)
                         NetworkClient.log("Гонка InnerTube ($vid): ${t.message ?: t.javaClass.simpleName}")
                         ch.trySend(null)
                     }
                 }
                 val jBackup = launch(Dispatchers.IO) {
                     try {
-                        kotlinx.coroutines.delay(380L)
+                        withTimeoutOrNull(1_600L) { innerFailedSignal.await() }
                         val res = raceBackupProviders(videoUrl)
                         ch.trySend(if (res != null) "Гонка (NewPipe/Invidious)" to res else null)
                     } catch (ce: CancellationException) {
@@ -714,6 +739,7 @@ object YouTubeRepository {
             NetworkClient.log("Поток $vid OK: $lastStreamSource (${lastStreamLoadMs} мс)")
             synchronized(streamCache) { streamCache.put(videoUrl, Pair(System.currentTimeMillis(), winner.second)) }
             saveToDiskCache(videoUrl, winner.second)
+            warmStartBytesAsync(winner.second, force = true)
             return winner.second
         }
 

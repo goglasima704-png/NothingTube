@@ -41,6 +41,10 @@ data class YouTubeAudioTrackOption(
 object InnerTubeFallback {
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     @Volatile var lastWorkingProfileLabel: String? = null
+    @Volatile private var lastWorkingProfileVpn: String? = null
+    @Volatile private var lastWorkingProfileDpi: String? = null
+    @Volatile private var lastDpiPresetVerifiedAtMs: Long = 0L
+    @Volatile private var lastDpiPresetVerifiedId: String? = null
     private val nativeRuAudioCache = android.util.LruCache<String, RussianAudioTrack>(64)
     private val audioTracksCache = android.util.LruCache<String, List<YouTubeAudioTrackOption>>(64)
     private val videoIdCache = android.util.LruCache<String, String>(256)
@@ -50,6 +54,8 @@ object InnerTubeFallback {
 
     fun clearVerifiedHosts() {
         verifiedMediaHosts.clear()
+        lastDpiPresetVerifiedAtMs = 0L
+        lastDpiPresetVerifiedId = null
     }
 
     fun getCachedYouTubeAudioTracks(videoId: String?): List<YouTubeAudioTrackOption> {
@@ -189,42 +195,65 @@ object InnerTubeFallback {
     }
 
     private suspend fun probeStreamErrorSuspend(url: String, userAgent: String, isHls: Boolean): String? {
+        if (NothingDpiProxy.isVpnActive.value) return null
+        if (!isHls && FastStartByteCache.hasAtLeast(url, 18_432)) return null
         val hostKey = try { URI(url).host.orEmpty() } catch (_: Throwable) { "" }
         val now = System.currentTimeMillis()
         if (hostKey.isNotBlank()) {
             val verifiedAt = verifiedMediaHosts[hostKey]
-            if (verifiedAt != null && now - verifiedAt < 60_000L) return null
+            if (verifiedAt != null && now - verifiedAt < 120_000L) return null
+        }
+        val curPreset = NativeByeDpiEngine.activePresetId
+        if (!curPreset.isNullOrBlank() && curPreset == lastDpiPresetVerifiedId && (now - lastDpiPresetVerifiedAtMs) < 45_000L) {
+            return null
         }
         return try {
+            val isGv = url.contains("googlevideo.com", ignoreCase = true)
+            val targetBytes = 65_536
+            val reqUrl = if (!isHls && isGv && !url.contains("range=", ignoreCase = true)) {
+                val sep = if (url.contains("?")) "&" else "?"
+                "${url}${sep}range=0-${targetBytes - 1}"
+            } else {
+                url
+            }
             val b = Request.Builder()
-                .url(url)
+                .url(reqUrl)
                 .header("User-Agent", userAgent)
                 .header("Accept", "*/*")
                 .get()
-            if (!isHls) {
-                b.header("Range", "bytes=0-20479")
+            if (!isHls && !isGv) {
+                b.header("Range", "bytes=0-${targetBytes - 1}")
             }
-            val result = withTimeoutOrNull(2_200L) {
-                NetworkClient.executeCancellable(NetworkClient.probeHttpClient, b.build()).use { resp ->
+            val result = withTimeoutOrNull(2_400L) {
+                NetworkClient.executeCancellable(NetworkClient.streamingHttpClient, b.build()).use { resp ->
                     if (resp.code != 200 && resp.code != 206) return@use "Stream HTTP ${resp.code}"
                     if (!isHls) {
                         val body = resp.body ?: return@use "Stream Empty"
                         val ins = body.byteStream()
-                        val buf = ByteArray(8_192)
-                        var readTotal = 0
-                        while (readTotal < 17_408) {
-                            val n = ins.read(buf)
+                        val out = java.io.ByteArrayOutputStream(targetBytes)
+                        val buf = ByteArray(16_384)
+                        while (out.size() < targetBytes) {
+                            val n = ins.read(buf, 0, minOf(buf.size, targetBytes - out.size()))
                             if (n <= 0) break
-                            readTotal += n
+                            out.write(buf, 0, n)
                         }
-                        if (readTotal < 17_408) return@use "Stream 16KB stall"
+                        val downloaded = out.toByteArray()
+                        if (downloaded.size < 18_432) return@use "Stream 16KB stall"
+                        FastStartByteCache.put(url, downloaded)
                     }
                     null
                 }
             } ?: "Stream Timeout"
-            if (result == null && hostKey.isNotBlank()) {
-                if (verifiedMediaHosts.size > 64) verifiedMediaHosts.clear()
-                verifiedMediaHosts[hostKey] = System.currentTimeMillis()
+            if (result == null) {
+                val okAt = System.currentTimeMillis()
+                if (hostKey.isNotBlank()) {
+                    if (verifiedMediaHosts.size > 64) verifiedMediaHosts.clear()
+                    verifiedMediaHosts[hostKey] = okAt
+                }
+                if (!curPreset.isNullOrBlank()) {
+                    lastDpiPresetVerifiedId = curPreset
+                    lastDpiPresetVerifiedAtMs = okAt
+                }
             }
             result
         } catch (ce: CancellationException) {
@@ -539,21 +568,22 @@ object InnerTubeFallback {
         val videoId = extractVideoId(videoUrl)
             ?: throw IllegalStateException("Не удалось определить ID видео")
 
+        val isVpn = NothingDpiProxy.isVpnActive.value
         val rawProfiles = profiles.filter { !it.supportsWebAuth || YouTubeAuthManager.isLoggedIn() }
-        val preferred = lastWorkingProfileLabel
-        val activeProfiles = if (!preferred.isNullOrBlank()) {
-            rawProfiles.sortedByDescending { it.label == preferred }
-        } else {
-            rawProfiles
-        }
+        val preferred = (if (isVpn) lastWorkingProfileVpn else lastWorkingProfileDpi) ?: lastWorkingProfileLabel
+        val activeProfiles = rawProfiles.sortedWith(
+            compareByDescending<ClientProfile> { it.label == preferred }
+                .thenByDescending { it.label == "ANDROID_VR" }
+                .thenBy { it.preferHls }
+        )
         val resultChannel = Channel<Pair<String, StreamDetails>?>(activeProfiles.size)
         val errors = Collections.synchronizedList(ArrayList<String>())
 
         val jobs = activeProfiles.mapIndexed { idx, profile ->
             launch(Dispatchers.IO) {
                 try {
-                    if (idx > 2 && !preferred.isNullOrBlank()) {
-                        delay(20L)
+                    if (idx >= 2) {
+                        delay(if (idx == 2) 320L else 520L)
                     }
                     val res = fetchSingleProfile(videoUrl, videoId, profile)
                     resultChannel.trySend(profile.label to res)
@@ -577,6 +607,7 @@ object InnerTubeFallback {
                     val hasHd = candidate.qualities.any { it.height >= 480 }
                     if (hasHd) {
                         lastWorkingProfileLabel = label
+                        if (isVpn) lastWorkingProfileVpn = label else lastWorkingProfileDpi = label
                         jobs.forEach { it.cancel() }
                         return@coroutineScope candidate
                     } else {
@@ -620,7 +651,7 @@ object InnerTubeFallback {
             throw IllegalStateException("Потоки защищены SABR/cipher")
         }
 
-        if (!DevModeManager.skipStreamProbe.value) {
+        if (!DevModeManager.skipStreamProbe.value && !NothingDpiProxy.isVpnActive.value) {
             val sample = parsed.qualities.firstOrNull { !it.isHls && it.height in 360..1080 } ?: parsed.qualities.first()
             val err = probeStreamErrorSuspend(sample.videoUrl, sample.userAgent, sample.isHls)
             if (err != null) {
@@ -827,7 +858,7 @@ object InnerTubeFallback {
             }
         }
 
-        if (!rawHlsUrl.isNullOrBlank() && (profile.preferHls || qualityMap.keys.none { it >= 720 })) {
+        if (!rawHlsUrl.isNullOrBlank() && qualityMap.keys.none { it >= 480 }) {
             val hlsQualities = parseMasterHlsQualities(rawHlsUrl, ua)
             if (hlsQualities.isNotEmpty()) {
                 verifiedHlsUrl = rawHlsUrl
