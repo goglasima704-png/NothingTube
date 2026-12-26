@@ -78,8 +78,10 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.nothingtube.app.data.ChannelDetails
 import com.nothingtube.app.data.GoogleSyncApi
+import com.nothingtube.app.data.InnerTubeFallback
 import com.nothingtube.app.data.VideoCardItem
 import com.nothingtube.app.data.WatchHistoryManager
+import com.nothingtube.app.data.YouTubeAccountApi
 import com.nothingtube.app.data.YouTubeAuthManager
 import com.nothingtube.app.data.YouTubeRepository
 import com.nothingtube.app.ui.components.NothingPillTag
@@ -91,6 +93,18 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.schabi.newpipe.extractor.Page
 import java.util.Locale
+
+private fun applyChannelRuTitles(
+    src: List<VideoCardItem>,
+    titles: Map<String, String>
+): List<VideoCardItem> {
+    if (titles.isEmpty() || src.isEmpty()) return src
+    return src.map { item ->
+        val vid = InnerTubeFallback.extractVideoId(item.url)
+        val ru = if (vid != null) titles[vid] else null
+        if (ru != null && ru.isNotBlank() && ru != item.title) item.copy(title = ru) else item
+    }
+}
 
 private fun localizeChannelTabTitle(filter: String, rawTitle: String): String {
     return when (filter.lowercase(Locale.US)) {
@@ -178,7 +192,7 @@ fun ChannelScreen(
     var isLoadingMore by remember(channelUrl, channelName) { mutableStateOf(false) }
     var errorText by remember(channelUrl, channelName) { mutableStateOf<String?>(null) }
     var reloadNonce by remember(channelUrl, channelName) { mutableStateOf(0) }
-    var ruTitles by remember(channelUrl, channelName) { mutableStateOf>(emptyMap()) }
+    var ruTitles by remember(channelUrl, channelName) { mutableStateOf(emptyMap<String, String>()) }
 
     BackHandler {
         if (searchOpen) {
@@ -289,30 +303,21 @@ fun ChannelScreen(
 
     LaunchedEffect(resolvedUrl, activeTabKey, reloadNonce) {
         val target = resolvedUrl?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
-        val map = com.nothingtube.app.data.YouTubeAccountApi.fetchChannelRuTitles(target, activeTabKey)
+        val map = YouTubeAccountApi.fetchChannelRuTitles(target, activeTabKey)
         if (map.isNotEmpty()) {
             ruTitles = ruTitles + map
         }
     }
 
-    fun applyRuTitles(src: List<VideoCardItem>): List<VideoCardItem> {
-        if (ruTitles.isEmpty() || src.isEmpty()) return src
-        return src.map { item ->
-            val vid = com.nothingtube.app.data.InnerTubeFallback.extractVideoId(item.url)
-            val ru = if (vid != null) ruTitles[vid] else null
-            if (!ru.isNullOrBlank() && ru != item.title) item.copy(title = ru) else item
-        }
-    }
-
     val rawShorts = tabVideos["shorts"] ?: details?.homeShorts.orEmpty()
     val rawVideos = tabVideos["videos"] ?: details?.homeVideos.orEmpty()
-    val allShorts = remember(rawShorts, ruTitles) { applyRuTitles(rawShorts) }
-    val allVideos = remember(rawVideos, ruTitles) { applyRuTitles(rawVideos) }
+    val allShorts = remember(rawShorts, ruTitles) { applyChannelRuTitles(rawShorts, ruTitles) }
+    val allVideos = remember(rawVideos, ruTitles) { applyChannelRuTitles(rawVideos, ruTitles) }
     val activeListRaw = remember(activeTabKey, allShorts, allVideos, tabVideos, ruTitles) {
         when (activeTabKey) {
             "shorts" -> allShorts
             "videos" -> allVideos
-            else -> applyRuTitles(tabVideos[activeTabKey].orEmpty())
+            else -> applyChannelRuTitles(tabVideos[activeTabKey].orEmpty(), ruTitles)
         }
     }
     val activeListSorted = remember(activeListRaw, sortMode, searchQuery) {
