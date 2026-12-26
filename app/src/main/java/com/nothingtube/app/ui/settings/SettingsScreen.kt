@@ -247,26 +247,6 @@ fun SettingsScreen(
         }
     }
 
-    val pickHighResCover = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            val saved = withContext(Dispatchers.IO) {
-                com.nothingtube.app.ui.components.saveHighResCoverImage(context, uri)
-            }
-            if (saved != null) {
-                UiStyleManager.setHighResCoverPath(saved.absolutePath)
-                UiStyleManager.setParallaxArtTheme("custom_4k")
-                UiStyleManager.setParallaxHeroEnabled(true)
-                NothingHaptics.confirm()
-                statusNote = "4K-обложка установлена"
-            } else {
-                statusNote = "Не удалось загрузить обложку"
-            }
-        }
-    }
-
     val pickWallpaper = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
@@ -523,22 +503,6 @@ fun SettingsScreen(
                 val availFps by DisplayRefreshManager.availableTargets.collectAsState()
 
                 SettingsSubPage(title = "Настройки мода", isYtMode = isYtMode, primaryFg = primaryFg, isLight = isLight, onBack = { page = "main" }) {
-                    item {
-                        val dpiRec by com.nothingtube.app.data.DpiAutoReconnect.state.collectAsState()
-                        GroupLabel("Быстрая помощь", secondaryFg, isYtMode)
-                        AdaptiveGroupContainer(isYtMode, isLight) {
-                            AdaptiveActionRow(
-                                title = if (dpiRec.isReconnecting) "Подбираем рабочий обход..." else "Не грузит YouTube?",
-                                subtitle = dpiRec.statusText.ifBlank { "Автоматически перезапустит обход и подберёт рабочую стратегию для текущей сети" },
-                                actionLabel = if (dpiRec.isReconnecting) "Ждём..." else "Починить",
-                                primaryFg = primaryFg,
-                                secondaryFg = if (dpiRec.isReconnecting) Color(0xFFFFB300) else secondaryFg,
-                                isLight = isLight
-                            ) {
-                                com.nothingtube.app.data.DpiAutoReconnect.forceReconnectAndSwitchAsync()
-                            }
-                        }
-                    }
                     item {
                         GroupLabel("Режим интерфейса", secondaryFg, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
@@ -822,93 +786,6 @@ fun SettingsScreen(
                                                 onSelectPreset = {},
                                                 showPresets = false
                                             )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        item {
-                            val parallaxOn by UiStyleManager.parallaxHeroEnabled.collectAsState()
-                            val artTheme by UiStyleManager.parallaxArtTheme.collectAsState()
-                            val coverPath by UiStyleManager.highResCoverPath.collectAsState()
-                            val hasCover = coverPath.isNotBlank() && File(coverPath).exists()
-                            GroupLabel("4K-обложки и 2.5D-параллакс", secondaryFg, isYtMode)
-                            AdaptiveGroupContainer(isYtMode, isLight) {
-                                AdaptiveSwitchRow(
-                                    title = "2.5D-обложка в шапке ленты",
-                                    subtitle = "Трёхслойная сцена с параллаксом и плавным сворачиванием",
-                                    checked = parallaxOn,
-                                    primaryFg = primaryFg,
-                                    secondaryFg = secondaryFg,
-                                    accent = switchAccent,
-                                    onCheckedChange = { UiStyleManager.setParallaxHeroEnabled(it) }
-                                )
-                                AnimatedVisibility(visible = parallaxOn, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                                    Column {
-                                        AdaptiveDivider(isYtMode, isLight, indented = false)
-                                        Box(modifier = Modifier.padding(14.dp)) {
-                                            com.nothingtube.app.ui.components.ParallaxFeedHeroStage(
-                                                themeId = artTheme,
-                                                customCoverPath = coverPath,
-                                                categoryLabel = "NothingTube",
-                                                accentColor = liveAccent,
-                                                liteMode = liteMode,
-                                                onOpenCustomize = {},
-                                                stageHeight = 132.dp
-                                            )
-                                        }
-                                        LazyRow(
-                                            contentPadding = PaddingValues(horizontal = 14.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            items(
-                                                listOf(
-                                                    "obsidian" to "Обсидиан",
-                                                    "nocturnal" to "Ночной залив",
-                                                    "alpine" to "Альпы",
-                                                    "custom_4k" to "Своя 4K"
-                                                )
-                                            ) { (id, label) ->
-                                                AdaptiveChip(label, artTheme == id, switchAccent, isLight, isYtMode) {
-                                                    UiStyleManager.setParallaxArtTheme(id)
-                                                }
-                                            }
-                                        }
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(14.dp)) {
-                                            Box(
-                                                contentAlignment = Alignment.Center,
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .clip(RoundedCornerShape(12.dp))
-                                                    .background(switchAccent)
-                                                    .bounceClickable(scaleDown = 0.96f) { pickHighResCover.launch("image/*") }
-                                                    .padding(vertical = 11.dp)
-                                            ) {
-                                                Text(
-                                                    text = if (hasCover) "Сменить 4K-обложку" else "Загрузить 4K-обложку из галереи",
-                                                    color = if (switchAccent.luminance() > 0.72f) Color(0xFF0F0F0F) else Color.White,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    fontSize = 13.5.sp
-                                                )
-                                            }
-                                            if (hasCover) {
-                                                Box(
-                                                    contentAlignment = Alignment.Center,
-                                                    modifier = Modifier
-                                                        .size(42.dp)
-                                                        .clip(RoundedCornerShape(12.dp))
-                                                        .background(if (isLight) Color(0xFFEEEEF2) else Color(0xFF26262E))
-                                                        .bounceClickable(scaleDown = 0.92f) {
-                                                            try { File(coverPath).delete() } catch (_: Throwable) {}
-                                                            UiStyleManager.setHighResCoverPath("")
-                                                            if (artTheme == "custom_4k") UiStyleManager.setParallaxArtTheme("obsidian")
-                                                            statusNote = "4K-обложка удалена"
-                                                        }
-                                                ) {
-                                                    Icon(Icons.Rounded.Delete, contentDescription = "Удалить", tint = Color(0xFFFF453A), modifier = Modifier.size(18.dp))
-                                                }
-                                            }
                                         }
                                     }
                                 }
@@ -1880,18 +1757,6 @@ private fun MainSettingsPage(
                                     onClick = onOpenSponsorBlock,
                                     modifier = Modifier.weight(1f)
                                 )
-                            }
-                            InsetGroupCard(isLight) {
-                                AdaptiveActionRow(
-                                    title = if (dpiRec.isReconnecting) "Подбор стратегии..." else "Не грузит YouTube?",
-                                    subtitle = dpiRec.statusText.ifBlank { "Починить обход и сбросить сокеты в 1 нажатие" },
-                                    actionLabel = if (dpiRec.isReconnecting) "..." else "Починить",
-                                    primaryFg = primaryFg,
-                                    secondaryFg = if (dpiRec.isReconnecting) Color(0xFFFFB300) else secondaryFg,
-                                    isLight = isLight
-                                ) {
-                                    com.nothingtube.app.data.DpiAutoReconnect.forceReconnectAndSwitchAsync()
-                                }
                             }
                         }
                     }

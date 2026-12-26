@@ -47,6 +47,8 @@ object DpiAutoReconnect {
 
     fun notifyExternalReconnect(presetTitle: String) {
         consecutiveFailures.set(0)
+        InnerTubeFallback.clearVerifiedHosts()
+        YouTubeRepository.clearStreamCache()
         YouTubeRepository.resetDirectFailureHint()
         val prev = _state.value
         _state.value = prev.copy(

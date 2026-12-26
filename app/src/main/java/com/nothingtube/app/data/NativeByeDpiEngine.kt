@@ -46,16 +46,16 @@ object NativeByeDpiEngine {
     val presets: List<ByeDpiPreset> = listOf(
         ByeDpiPreset(
             id = "ru_mobile_4g_2026",
-            title = "4G/LTE Анти-RST 2026",
-            desc = "Для мобильного интернета (без хрупкого TTL): Split + OOB + TLSRec -> Disorder -> DisOOB",
-            args = listOf("-s1", "-o1", "-r1+s", "-a1", "-At,r,s", "-d1", "-r1+s", "-s2+s", "-a1", "-At,r,s", "-q1+s", "-r1+s", "-a1", "-At,r,s", "-s0+s", "-d1", "-r2+s", "-a1"),
+            title = "4G/LTE Анти-16КБ 2026",
+            desc = "Для мобильного интернета: OOB + TLSRec -> Disorder + Split SNI -> DisOOB -> чистый срез",
+            args = listOf("-o1", "-r1+s", "-a1", "-At,r,s", "-d1", "-r1+s", "-s2+s", "-a1", "-At,r,s", "-q1+s", "-r1+s", "-a1", "-At,r,s", "-r1+s", "-s1+s", "-s5+s", "-s11+s", "-a1"),
             mobilePriority = 1
         ),
         ByeDpiPreset(
             id = "ru_fake_sni_2026",
             title = "Fake SNI + OOB (Универсал)",
-            desc = "Fake TTL5 (ozon) + TLSRec + Disorder -> OOB + Split SNI -> DisOOB",
-            args = listOf("-f-1", "-t5", "-n", "www.ozon.ru", "-r1+s", "-d1", "-a1", "-At,r,s", "-o1", "-r1+s", "-s1+s", "-a1", "-At,r,s", "-q1+s", "-r-2+se", "-a1"),
+            desc = "Fake TTL4 + TLSRec + Disorder -> OOB конец SNI -> Fake MD5",
+            args = listOf("-f-1", "-t4", "-n", "www.google.com", "-r1+s", "-d1", "-a1", "-At,r,s", "-o1", "-r-5+se", "-s-1+se", "-a1", "-At,r,s", "-f-1", "-S", "-d1", "-r1+s", "-a1"),
             mobilePriority = 2
         ),
         ByeDpiPreset(
@@ -569,8 +569,8 @@ object NativeByeDpiEngine {
             resolvedIpv4 = imgIp,
             timeoutMs = 3_600,
             attempts = 2,
-            path = "/vi/dQw4w9WgXcQ/hqdefault.jpg",
-            minPayloadBytes = 18_432
+            path = "/vi/dQw4w9WgXcQ/sddefault.jpg",
+            minPayloadBytes = 24_576
         )
         if (!img.ok) return false
         val gv = probeHttpsThroughSocks5(port, "manifest.googlevideo.com", gvIp, 3_200, 2)
@@ -696,8 +696,8 @@ object NativeByeDpiEngine {
                                         resolvedIpv4 = imgIp,
                                         timeoutMs = 3_800,
                                         attempts = tries,
-                                        path = "/vi/dQw4w9WgXcQ/hqdefault.jpg",
-                                        minPayloadBytes = 18_432
+                                        path = "/vi/dQw4w9WgXcQ/sddefault.jpg",
+                                        minPayloadBytes = 24_576
                                     )
                                 } else {
                                     null
@@ -779,7 +779,7 @@ object NativeByeDpiEngine {
                     "YouTube ${yt.ms} мс • Видео БЛОК ($nodeErr) • ${bestFallback.preset.title}"
                 }
                 NetworkClient.log("Автопилот ($netLabel) частично: $msg")
-                return@withContext AutoPickResult(bestFallback.preset, msg, true)
+                return@withContext AutoPickResult(bestFallback.preset, msg, bestFallback.gv?.ok == true)
             }
 
             AutoPickResult(

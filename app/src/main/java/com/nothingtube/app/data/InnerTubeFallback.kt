@@ -48,6 +48,10 @@ object InnerTubeFallback {
     private val videoIdPathRegex = Regex("(?:youtu\\.be/|/shorts/|/live/|/embed/)([a-zA-Z0-9_-]{11})")
     private val verifiedMediaHosts = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
+    fun clearVerifiedHosts() {
+        verifiedMediaHosts.clear()
+    }
+
     fun getCachedYouTubeAudioTracks(videoId: String?): List<YouTubeAudioTrackOption> {
         if (videoId.isNullOrBlank()) return emptyList()
         return synchronized(audioTracksCache) { audioTracksCache.get(videoId.trim()) }.orEmpty()
@@ -186,11 +190,10 @@ object InnerTubeFallback {
 
     private suspend fun probeStreamErrorSuspend(url: String, userAgent: String, isHls: Boolean): String? {
         val hostKey = try { URI(url).host.orEmpty() } catch (_: Throwable) { "" }
-        val cdnKey = if (hostKey.endsWith(".googlevideo.com", true)) "cdn:${userAgent.hashCode()}" else ""
         val now = System.currentTimeMillis()
         if (hostKey.isNotBlank()) {
-            val verifiedAt = verifiedMediaHosts[hostKey] ?: if (cdnKey.isNotBlank()) verifiedMediaHosts[cdnKey] else null
-            if (verifiedAt != null && now - verifiedAt < 180_000L) return null
+            val verifiedAt = verifiedMediaHosts[hostKey]
+            if (verifiedAt != null && now - verifiedAt < 60_000L) return null
         }
         return try {
             val b = Request.Builder()
@@ -199,18 +202,29 @@ object InnerTubeFallback {
                 .header("Accept", "*/*")
                 .get()
             if (!isHls) {
-                b.header("Range", "bytes=0-255")
+                b.header("Range", "bytes=0-20479")
             }
-            val result = withTimeoutOrNull(1_100L) {
+            val result = withTimeoutOrNull(2_200L) {
                 NetworkClient.executeCancellable(NetworkClient.probeHttpClient, b.build()).use { resp ->
-                    if (resp.code == 200 || resp.code == 206) null else "Stream HTTP ${resp.code}"
+                    if (resp.code != 200 && resp.code != 206) return@use "Stream HTTP ${resp.code}"
+                    if (!isHls) {
+                        val body = resp.body ?: return@use "Stream Empty"
+                        val ins = body.byteStream()
+                        val buf = ByteArray(8_192)
+                        var readTotal = 0
+                        while (readTotal < 17_408) {
+                            val n = ins.read(buf)
+                            if (n <= 0) break
+                            readTotal += n
+                        }
+                        if (readTotal < 17_408) return@use "Stream 16KB stall"
+                    }
+                    null
                 }
             } ?: "Stream Timeout"
             if (result == null && hostKey.isNotBlank()) {
                 if (verifiedMediaHosts.size > 64) verifiedMediaHosts.clear()
-                val okAt = System.currentTimeMillis()
-                verifiedMediaHosts[hostKey] = okAt
-                if (cdnKey.isNotBlank()) verifiedMediaHosts[cdnKey] = okAt
+                verifiedMediaHosts[hostKey] = System.currentTimeMillis()
             }
             result
         } catch (ce: CancellationException) {
@@ -606,9 +620,8 @@ object InnerTubeFallback {
             throw IllegalStateException("Потоки защищены SABR/cipher")
         }
 
-        val isTrustedFast = profile.label == "ANDROID_VR" || profile.label == "IOS" || profile.label == "VISIONOS"
-        if (!DevModeManager.skipStreamProbe.value && !isTrustedFast) {
-            val sample = parsed.qualities.firstOrNull { it.height in 360..1080 } ?: parsed.qualities.first()
+        if (!DevModeManager.skipStreamProbe.value) {
+            val sample = parsed.qualities.firstOrNull { !it.isHls && it.height in 360..1080 } ?: parsed.qualities.first()
             val err = probeStreamErrorSuspend(sample.videoUrl, sample.userAgent, sample.isHls)
             if (err != null) {
                 throw IllegalStateException(err)
@@ -814,7 +827,7 @@ object InnerTubeFallback {
             }
         }
 
-        if (!rawHlsUrl.isNullOrBlank() && qualityMap.keys.none { it >= 720 }) {
+        if (!rawHlsUrl.isNullOrBlank() && (profile.preferHls || qualityMap.keys.none { it >= 720 })) {
             val hlsQualities = parseMasterHlsQualities(rawHlsUrl, ua)
             if (hlsQualities.isNotEmpty()) {
                 verifiedHlsUrl = rawHlsUrl

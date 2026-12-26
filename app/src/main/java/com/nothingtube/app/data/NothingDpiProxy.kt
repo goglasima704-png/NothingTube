@@ -453,13 +453,13 @@ object NothingDpiProxy {
         }
     }
 
-    private fun onProxyConnectionFailure(host: String) {
+    private fun onProxyConnectionFailure(host: String, immediate: Boolean = false) {
         if (activeMode != "native_byedpi" || _isVpnActive.value || loginBypassPaused) return
         val fails = consecutiveFailures.incrementAndGet()
-        if (fails < 3) return
+        if (!immediate && fails < 2) return
         val now = System.currentTimeMillis()
         val prev = lastAutoHealAtMs.get()
-        if (now - prev < 18_000L) return
+        if (now - prev < 12_000L) return
         if (!lastAutoHealAtMs.compareAndSet(prev, now)) return
         consecutiveFailures.set(0)
 
@@ -472,17 +472,21 @@ object NothingDpiProxy {
         val curPreset = NativeByeDpiEngine.activePresetId
         autoScope.launch {
             if (_isVpnActive.value || activeMode != "native_byedpi") return@launch
-            if (NativeByeDpiEngine.getRunningPort() > 0 && NativeByeDpiEngine.checkActiveHealth(mediaProbeHost = lowHost)) {
+            if (!immediate && NativeByeDpiEngine.getRunningPort() > 0 && NativeByeDpiEngine.checkActiveHealth(mediaProbeHost = lowHost)) {
                 NetworkClient.log("Сбой на $host, но узел видео жив — оставляем стратегию")
                 return@launch
             }
-            NetworkClient.log("Сбой на $host -> умный подбор под видеоузел (${networkLabel(curNet)})")
-            NativeByeDpiEngine.autoPickBestPreset(
+            NetworkClient.log("Сбой видео на $host -> подбор стратегии под видеоузел (${networkLabel(curNet)})")
+            val res = NativeByeDpiEngine.autoPickBestPreset(
                 context = ctx,
                 netType = curNet,
                 excludePresetId = curPreset,
                 mediaProbeHost = lowHost
             )
+            if (res.preset != null) {
+                InnerTubeFallback.clearVerifiedHosts()
+                DpiAutoReconnect.notifyExternalReconnect(res.preset.title)
+            }
         }
     }
 
@@ -681,14 +685,14 @@ object NothingDpiProxy {
                     val pipeBufSize = if (isMediaHost) 131_072 else 65_536
                     val firstByteTimeout = when {
                         !isTarget -> 0
-                        isImageHost -> 4_500
-                        isMediaHost -> 7_500
-                        else -> 6_500
+                        isImageHost -> 4_000
+                        isMediaHost -> 4_500
+                        else -> 5_500
                     }
                     val ongoingTimeout = when {
-                        isImageHost -> 10_000
-                        isMediaHost -> 11_000
-                        else -> 24_000
+                        isImageHost -> 8_000
+                        isMediaHost -> 6_000
+                        else -> 20_000
                     }
                     val stallDetected = java.util.concurrent.atomic.AtomicBoolean(false)
                     val tDown = pool.submit<Long> {
@@ -701,14 +705,14 @@ object NothingDpiProxy {
                     val bytesDown = try { tDown.get() } catch (_: Throwable) { 0L }
 
                     if (isTarget) {
-                        val hitTspu16k = isMediaHost && stallDetected.get() && bytesDown in 1L..65_536L
+                        val hitTspu16k = isMediaHost && stallDetected.get() && bytesDown in 1L..98_304L
                         if (hitTspu16k) {
-                            NetworkClient.log("DPI: зависание на $host (${bytesDown / 1024} КБ) — возможен блок 16КБ")
-                            onProxyConnectionFailure(host)
+                            NetworkClient.log("DPI: зависание на $host (${bytesDown / 1024} КБ) — блок 16КБ, меняем стратегию")
+                            onProxyConnectionFailure(host, immediate = true)
                         } else if (bytesDown > 0L) {
                             onProxyConnectionSuccess()
                         } else if (bytesUp > 40L) {
-                            onProxyConnectionFailure(host)
+                            onProxyConnectionFailure(host, immediate = isMediaHost)
                         }
                     }
                 }
@@ -803,14 +807,23 @@ object NothingDpiProxy {
         if (cached != null && now - cached.second < DNS_TTL_MS) {
             return cached.first
         }
-        val sysAddr = try {
-            val addrs = InetAddress.getAllByName(host)
-            val v4 = addrs.firstOrNull { it is Inet4Address } ?: addrs.firstOrNull()
-            if (!isBogusIpv4(v4)) v4 else null
-        } catch (_: Throwable) {
-            null
+        val preferDoh = lastFailedMediaNode != null && host.equals(lastFailedMediaNode, ignoreCase = true)
+        val resolved = if (preferDoh) {
+            resolveViaDoh(host) ?: try {
+                val addrs = InetAddress.getAllByName(host)
+                val v4 = addrs.firstOrNull { it is Inet4Address } ?: addrs.firstOrNull()
+                if (!isBogusIpv4(v4)) v4 else null
+            } catch (_: Throwable) { null }
+        } else {
+            val sysAddr = try {
+                val addrs = InetAddress.getAllByName(host)
+                val v4 = addrs.firstOrNull { it is Inet4Address } ?: addrs.firstOrNull()
+                if (!isBogusIpv4(v4)) v4 else null
+            } catch (_: Throwable) {
+                null
+            }
+            sysAddr ?: resolveViaDoh(host)
         }
-        val resolved = sysAddr ?: resolveViaDoh(host)
         if (resolved != null) {
             dnsCache.put(host, resolved to now)
             return resolved

@@ -121,7 +121,7 @@ object NetworkClient {
         okHttpClient.newBuilder()
             .dispatcher(streamDispatcher)
             .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(22, TimeUnit.SECONDS)
+            .readTimeout(9, TimeUnit.SECONDS)
             .callTimeout(0, TimeUnit.SECONDS)
             .build()
     }

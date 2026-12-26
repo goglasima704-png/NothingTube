@@ -2402,25 +2402,6 @@ private fun NothingTubeApp() {
                         )
                     }
                 }
-                val parallaxHeroOn by com.nothingtube.app.data.UiStyleManager.parallaxHeroEnabled.collectAsState()
-                val parallaxArtTheme by com.nothingtube.app.data.UiStyleManager.parallaxArtTheme.collectAsState()
-                val highResCoverPath by com.nothingtube.app.data.UiStyleManager.highResCoverPath.collectAsState()
-                val showHeroStage = selectedTab == "feed" && !isYoutubePreset && !isSearchOpen && !isFeedScrolled && parallaxHeroOn
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = showHeroStage,
-                    enter = androidx.compose.animation.expandVertically(tween(230, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))) + fadeIn(tween(190)),
-                    exit = androidx.compose.animation.shrinkVertically(tween(190, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))) + fadeOut(tween(140))
-                ) {
-                    com.nothingtube.app.ui.components.ParallaxFeedHeroStage(
-                        themeId = parallaxArtTheme,
-                        customCoverPath = highResCoverPath,
-                        categoryLabel = selectedCategory,
-                        accentColor = NothingColors.Red,
-                        liteMode = liteModeEnabled,
-                        onOpenCustomize = { selectedTab = "system" },
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp)
-                    )
-                }
                 if (isFeedScrolled && !isYoutubePreset) {
                     Box(modifier = Modifier.fillMaxWidth().height(0.7.dp).background(NothingColors.BorderSubtle))
                 }
