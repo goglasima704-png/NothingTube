@@ -178,6 +178,7 @@ fun ChannelScreen(
     var isLoadingMore by remember(channelUrl, channelName) { mutableStateOf(false) }
     var errorText by remember(channelUrl, channelName) { mutableStateOf<String?>(null) }
     var reloadNonce by remember(channelUrl, channelName) { mutableStateOf(0) }
+    var ruTitles by remember(channelUrl, channelName) { mutableStateOf>(emptyMap()) }
 
     BackHandler {
         if (searchOpen) {
@@ -286,12 +287,33 @@ fun ChannelScreen(
         WatchHistoryManager.isSubscribed(resolvedUrl, resolvedName)
     }
 
-    val allShorts = tabVideos["shorts"] ?: details?.homeShorts.orEmpty()
-    val allVideos = tabVideos["videos"] ?: details?.homeVideos.orEmpty()
-    val activeListRaw = when (activeTabKey) {
-        "shorts" -> allShorts
-        "videos" -> allVideos
-        else -> tabVideos[activeTabKey].orEmpty()
+    LaunchedEffect(resolvedUrl, activeTabKey, reloadNonce) {
+        val target = resolvedUrl?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        val map = com.nothingtube.app.data.YouTubeAccountApi.fetchChannelRuTitles(target, activeTabKey)
+        if (map.isNotEmpty()) {
+            ruTitles = ruTitles + map
+        }
+    }
+
+    fun applyRuTitles(src: List<VideoCardItem>): List<VideoCardItem> {
+        if (ruTitles.isEmpty() || src.isEmpty()) return src
+        return src.map { item ->
+            val vid = com.nothingtube.app.data.InnerTubeFallback.extractVideoId(item.url)
+            val ru = if (vid != null) ruTitles[vid] else null
+            if (!ru.isNullOrBlank() && ru != item.title) item.copy(title = ru) else item
+        }
+    }
+
+    val rawShorts = tabVideos["shorts"] ?: details?.homeShorts.orEmpty()
+    val rawVideos = tabVideos["videos"] ?: details?.homeVideos.orEmpty()
+    val allShorts = remember(rawShorts, ruTitles) { applyRuTitles(rawShorts) }
+    val allVideos = remember(rawVideos, ruTitles) { applyRuTitles(rawVideos) }
+    val activeListRaw = remember(activeTabKey, allShorts, allVideos, tabVideos, ruTitles) {
+        when (activeTabKey) {
+            "shorts" -> allShorts
+            "videos" -> allVideos
+            else -> applyRuTitles(tabVideos[activeTabKey].orEmpty())
+        }
     }
     val activeListSorted = remember(activeListRaw, sortMode, searchQuery) {
         val filtered = if (searchQuery.isBlank()) activeListRaw else {

@@ -23,6 +23,221 @@ data class AccountProfileInfo(
 object YouTubeAccountApi {
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     private const val WEB_VERSION = "2.20251201.00.00"
+    private val channelBrowseIdCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val channelRuTitlesCache = java.util.concurrent.ConcurrentHashMap<String, Map<String, String>>()
+
+    private fun forceRuPrefCookie(raw: String?, region: String = AppSettings.contentRegion.value): String {
+        if (raw.isNullOrBlank()) return "PREF=hl=ru&gl=$region&f6=400"
+        val parts = raw.split(";").map { it.trim() }.filter { it.isNotEmpty() }.toMutableList()
+        var found = false
+        for (i in parts.indices) {
+            if (parts[i].startsWith("PREF=", ignoreCase = true)) {
+                found = true
+                val kv = parts[i].substringAfter("=").split("&").filter { it.isNotBlank() }.toMutableList()
+                kv.removeAll { it.startsWith("hl=", ignoreCase = true) || it.startsWith("gl=", ignoreCase = true) }
+                kv.add("hl=ru")
+                kv.add("gl=$region")
+                parts[i] = "PREF=${kv.joinToString("&")}"
+                break
+            }
+        }
+        if (!found) parts.add("PREF=hl=ru&gl=$region&f6=400")
+        return parts.joinToString("; ")
+    }
+
+    suspend fun fetchChannelRuTitles(channelUrl: String?, tabFilter: String = "videos"): Map<String, String> = withContext(Dispatchers.IO) {
+        val cleanUrl = channelUrl?.trim()?.takeIf { it.isNotBlank() } ?: return@withContext emptyMap()
+        try {
+            val browseId = resolveChannelBrowseId(cleanUrl) ?: return@withContext emptyMap()
+            val normTab = tabFilter.lowercase(java.util.Locale.US)
+            val cacheKey = "$browseId|$normTab"
+            channelRuTitlesCache[cacheKey]?.let { if (it.isNotEmpty()) return@withContext it }
+            val result = LinkedHashMap<String, String>()
+            when (normTab) {
+                "home" -> {
+                    fetchBrowseTabRuTitles(browseId, null, result, fetchSecondPage = false)
+                    fetchBrowseTabRuTitles(browseId, "EgZ2aWRlb3PyBgQKAjoA", result, fetchSecondPage = false)
+                    fetchBrowseTabRuTitles(browseId, "EgZzaG9ydHPyBgUKA5oBAA==", result, fetchSecondPage = false)
+                }
+                "videos" -> fetchBrowseTabRuTitles(browseId, "EgZ2aWRlb3PyBgQKAjoA", result, fetchSecondPage = true)
+                "shorts" -> fetchBrowseTabRuTitles(browseId, "EgZzaG9ydHPyBgUKA5oBAA==", result, fetchSecondPage = true)
+                "livestreams", "live", "streams" -> fetchBrowseTabRuTitles(browseId, "EgdzdHJlYW1z8gYECgJ6AA==", result, fetchSecondPage = false)
+                else -> fetchBrowseTabRuTitles(browseId, null, result, fetchSecondPage = false)
+            }
+            if (result.isNotEmpty()) {
+                if (channelRuTitlesCache.size > 40) channelRuTitlesCache.clear()
+                channelRuTitlesCache[cacheKey] = result.toMap()
+            }
+            result
+        } catch (_: Throwable) {
+            emptyMap()
+        }
+    }
+
+    private fun resolveChannelBrowseId(channelUrl: String): String? {
+        val direct = Regex("/channel/(UC[a-zA-Z0-9_-]{20,})").find(channelUrl)?.groupValues?.getOrNull(1)
+        if (!direct.isNullOrBlank()) return direct
+        channelBrowseIdCache[channelUrl]?.let { return it }
+        val clientJson = JSONObject().apply {
+            put("clientName", "WEB")
+            put("clientVersion", WEB_VERSION)
+            put("hl", "ru")
+            put("gl", "RU")
+            put("utcOffsetMinutes", 180)
+        }
+        val payload = JSONObject().apply {
+            put("context", JSONObject().put("client", clientJson))
+            put("url", channelUrl)
+        }
+        val req = Request.Builder()
+            .url("https://www.youtube.com/youtubei/v1/navigation/resolve_url?prettyPrint=false")
+            .post(payload.toString().toRequestBody(JSON_MEDIA))
+            .header("User-Agent", NetworkClient.USER_AGENT)
+            .header("Content-Type", "application/json")
+            .header("Accept-Language", "ru-RU,ru;q=0.9")
+            .header("Cookie", "PREF=hl=ru&gl=RU&f6=400")
+            .header("Origin", "https://www.youtube.com")
+            .header("X-Origin", "https://www.youtube.com")
+            .header("X-YouTube-Client-Name", "1")
+            .header("X-YouTube-Client-Version", WEB_VERSION)
+            .build()
+        NetworkClient.okHttpClient.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful || raw.isBlank()) return null
+            val bid = JSONObject(raw).optJSONObject("endpoint")
+                ?.optJSONObject("browseEndpoint")
+                ?.optString("browseId", "")
+                ?.trim()
+                ?.takeIf { it.startsWith("UC") }
+            if (bid != null) channelBrowseIdCache[channelUrl] = bid
+            return bid
+        }
+    }
+
+    private fun fetchBrowseTabRuTitles(
+        browseId: String,
+        params: String?,
+        out: MutableMap<String, String>,
+        fetchSecondPage: Boolean
+    ) {
+        val firstRoot = postRuChannelBrowse(browseId, params, null) ?: return
+        val contHolder = arrayOfNulls<String>(1)
+        collectRuTitles(firstRoot, out, contHolder)
+        if (fetchSecondPage && !contHolder[0].isNullOrBlank()) {
+            val nextRoot = postRuChannelBrowse(null, null, contHolder[0])
+            if (nextRoot != null) {
+                collectRuTitles(nextRoot, out, arrayOfNulls(1))
+            }
+        }
+    }
+
+    private fun postRuChannelBrowse(browseId: String?, params: String?, continuation: String?): JSONObject? {
+        return try {
+            val clientJson = JSONObject().apply {
+                put("clientName", "WEB")
+                put("clientVersion", WEB_VERSION)
+                put("hl", "ru")
+                put("gl", "RU")
+                put("utcOffsetMinutes", 180)
+            }
+            val payload = JSONObject().apply {
+                put("context", JSONObject().put("client", clientJson))
+                if (!continuation.isNullOrBlank()) {
+                    put("continuation", continuation)
+                } else {
+                    if (!browseId.isNullOrBlank()) put("browseId", browseId)
+                    if (!params.isNullOrBlank()) put("params", params)
+                }
+            }
+            val req = Request.Builder()
+                .url("https://www.youtube.com/youtubei/v1/browse?prettyPrint=false")
+                .post(payload.toString().toRequestBody(JSON_MEDIA))
+                .header("User-Agent", NetworkClient.USER_AGENT)
+                .header("Content-Type", "application/json")
+                .header("Accept-Language", "ru-RU,ru;q=0.9")
+                .header("Cookie", "PREF=hl=ru&gl=RU&f6=400")
+                .header("Origin", "https://www.youtube.com")
+                .header("X-Origin", "https://www.youtube.com")
+                .header("X-YouTube-Client-Name", "1")
+                .header("X-YouTube-Client-Version", WEB_VERSION)
+                .build()
+            NetworkClient.okHttpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful || raw.isBlank()) null else JSONObject(raw)
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun collectRuTitles(node: Any?, out: MutableMap<String, String>, continuationHolder: Array<String?>) {
+        when (node) {
+            is JSONObject -> {
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val value = node.opt(key)
+                    when (key) {
+                        "videoRenderer", "gridVideoRenderer", "compactVideoRenderer" -> {
+                            if (value is JSONObject) {
+                                val vid = value.optString("videoId", "").trim()
+                                val t = extractText(value.optJSONObject("title"))
+                                if (vid.length == 11 && t.isNotBlank()) out[vid] = t
+                            }
+                        }
+                        "reelItemRenderer" -> {
+                            if (value is JSONObject) {
+                                val vid = value.optString("videoId", "").trim()
+                                val t = extractText(value.optJSONObject("headline"))
+                                if (vid.length == 11 && t.isNotBlank()) out[vid] = t
+                            }
+                        }
+                        "lockupViewModel" -> {
+                            if (value is JSONObject) {
+                                val vid = value.optString("contentId", "").trim()
+                                val t = value.optJSONObject("metadata")
+                                    ?.optJSONObject("lockupMetadataViewModel")
+                                    ?.optJSONObject("title")
+                                    ?.optString("content", "")
+                                    ?.trim()
+                                    .orEmpty()
+                                if (vid.length == 11 && t.isNotBlank()) out[vid] = t
+                            }
+                        }
+                        "shortsLockupViewModel" -> {
+                            if (value is JSONObject) {
+                                val vid = value.optJSONObject("onTap")
+                                    ?.optJSONObject("innertubeCommand")
+                                    ?.optJSONObject("reelWatchEndpoint")
+                                    ?.optString("videoId", "")
+                                    ?.trim()
+                                    .orEmpty()
+                                val t = value.optJSONObject("overlayMetadata")
+                                    ?.optJSONObject("primaryText")
+                                    ?.optString("content", "")
+                                    ?.trim()
+                                    .orEmpty()
+                                if (vid.length == 11 && t.isNotBlank()) out[vid] = t
+                            }
+                        }
+                        "continuationItemRenderer" -> {
+                            if (value is JSONObject && continuationHolder[0] == null) {
+                                val tok = value.optJSONObject("continuationEndpoint")
+                                    ?.optJSONObject("continuationCommand")
+                                    ?.optString("token")
+                                    ?.takeIf { it.isNotBlank() }
+                                if (tok != null) continuationHolder[0] = tok
+                            }
+                        }
+                        else -> collectRuTitles(value, out, continuationHolder)
+                    }
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) collectRuTitles(node.opt(i), out, continuationHolder)
+            }
+        }
+    }
 
     suspend fun fetchHomeFeed(continuation: String? = null): AccountFeedPage = withTimeout(22_000L) {
         withContext(Dispatchers.IO) {
@@ -163,11 +378,13 @@ object YouTubeAccountApi {
         if (YouTubeAuthManager.isLoggedIn()) {
             val cookie = YouTubeAuthManager.getCookieString()
             val hash = YouTubeAuthManager.buildSapisidHash("https://www.youtube.com")
-            if (!cookie.isNullOrBlank()) reqBuilder.header("Cookie", cookie)
+            reqBuilder.header("Cookie", forceRuPrefCookie(cookie))
             if (!hash.isNullOrBlank()) {
                 reqBuilder.header("Authorization", hash)
                 reqBuilder.header("X-Goog-AuthUser", "0")
             }
+        } else {
+            reqBuilder.header("Cookie", forceRuPrefCookie(null))
         }
 
         val tag = browseId ?: videoId ?: "next_page"

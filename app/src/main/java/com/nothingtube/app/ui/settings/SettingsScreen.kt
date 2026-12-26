@@ -505,6 +505,20 @@ fun SettingsScreen(
 
                 SettingsSubPage(title = "Настройки мода", isYtMode = isYtMode, primaryFg = primaryFg, isLight = isLight, onBack = { page = "main" }) {
                     item {
+                        GroupLabel("Значок приложения", secondaryFg, isYtMode)
+                        AdaptiveGroupContainer(isYtMode, isLight) {
+                            com.nothingtube.app.ui.settings.AppIconPickerRow(
+                                isLight = isLight,
+                                primaryFg = primaryFg,
+                                secondaryFg = secondaryFg,
+                                accent = switchAccent,
+                                onIconChanged = { label ->
+                                    statusNote = "Значок изменён на «$label»"
+                                }
+                            )
+                        }
+                    }
+                    item {
                         GroupLabel("Режим интерфейса", secondaryFg, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {

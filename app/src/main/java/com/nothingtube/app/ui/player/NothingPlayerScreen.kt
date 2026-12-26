@@ -1103,6 +1103,7 @@ fun NothingPlayerScreen(
     var relatedLoadingMore by remember(initialVideo.url) { mutableStateOf(false) }
     var relatedInfiniteStep by remember(initialVideo.url) { mutableStateOf(0) }
 
+    var effectiveStartSec by remember(initialVideo.url) { mutableStateOf(initialStartSec) }
     var exoIsPlaying by remember(initialVideo.url) { mutableStateOf(false) }
     var exoPositionSec by remember(initialVideo.url) { mutableStateOf(initialStartSec) }
     var exoDurationSec by remember(initialVideo.url) { mutableStateOf(0f) }
@@ -1158,12 +1159,47 @@ fun NothingPlayerScreen(
     val usingExo = playFromLocal || (!useWebFallback && hasNativePlayable)
     val usingWeb = !playFromLocal && useWebFallback && !videoId.isNullOrBlank()
 
-    fun exitFullscreen() {
-        isFullscreen = false
-        MainActivity.isPlayerFullscreenNow = false
-        isZoomFill = false
-        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        activity?.window?.let { win ->
+    fun applyFullscreenSystemBars(hidden: Boolean) {
+        val win = activity?.window ?: return
+        if (hidden) {
+            WindowCompat.setDecorFitsSystemWindows(win, false)
+            @Suppress("DEPRECATION")
+            win.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                win.attributes = win.attributes.apply {
+                    layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    } else {
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    }
+                }
+            }
+            val controller = WindowCompat.getInsetsController(win, win.decorView)
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                win.insetsController?.let { ic ->
+                    ic.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    ic.hide(android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.navigationBars())
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                win.decorView.systemUiVisibility =
+                    android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                        android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or
+                        android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                        android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                        android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                        android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            }
+            win.decorView.post {
+                WindowCompat.getInsetsController(win, win.decorView)
+                    .hide(WindowInsetsCompat.Type.systemBars())
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            win.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 win.attributes = win.attributes.apply {
                     layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
@@ -1171,7 +1207,33 @@ fun NothingPlayerScreen(
             }
             WindowCompat.getInsetsController(win, win.decorView)
                 .show(WindowInsetsCompat.Type.systemBars())
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                win.insetsController?.show(android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.navigationBars())
+            }
         }
+    }
+
+    fun restartFromBeginning() {
+        NothingHaptics.tick()
+        effectiveStartSec = 0f
+        exoPositionSec = 0f
+        if (usingExo) {
+            try { exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC) } catch (_: Throwable) {}
+            exoPlayer.seekTo(0L)
+            exoPlayer.playWhenReady = true
+            if (exoPlayer.playbackState == Player.STATE_IDLE) exoPlayer.prepare()
+            exoPlayer.play()
+        } else if (usingWeb) {
+            webController.seekTo(0f)
+        }
+    }
+
+    fun exitFullscreen() {
+        isFullscreen = false
+        MainActivity.isPlayerFullscreenNow = false
+        isZoomFill = false
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        applyFullscreenSystemBars(false)
     }
 
     LaunchedEffect(appCfg.targetFps, isFullscreen, exoFirstFrame, webHadReady, inPip) {
@@ -1187,17 +1249,7 @@ fun NothingPlayerScreen(
         if (isFullscreen) {
             isZoomFill = hudCfg.defaultZoomFill
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            activity?.window?.let { win ->
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    win.attributes = win.attributes.apply {
-                        layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                    }
-                }
-                val controller = WindowCompat.getInsetsController(win, win.decorView)
-                controller.systemBarsBehavior =
-                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                controller.hide(WindowInsetsCompat.Type.systemBars())
-            }
+            applyFullscreenSystemBars(true)
         } else {
             exitFullscreen()
         }
@@ -1216,11 +1268,27 @@ fun NothingPlayerScreen(
                 if (!exoPlayer.isPlaying) exoPlayer.play()
             }
         }
+        if (isFullscreen && !inPip) {
+            delay(260L)
+            applyFullscreenSystemBars(true)
+        }
+    }
+
+    LaunchedEffect(isFullscreen, inPip, controlsVisible, showSettingsSheet, showCommentsSheet, showWatchPartySheet, showMoreMenuSheet) {
+        if (isFullscreen && !inPip && !showSettingsSheet && !showCommentsSheet && !showWatchPartySheet && !showMoreMenuSheet) {
+            delay(140L)
+            applyFullscreenSystemBars(true)
+        }
     }
 
     LaunchedEffect(screenOrientation, isFullscreen, inPip) {
         if (!isFullscreen && !inPip && screenOrientation == Configuration.ORIENTATION_LANDSCAPE) {
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+        if (isFullscreen && !inPip) {
+            applyFullscreenSystemBars(true)
+            delay(220L)
+            applyFullscreenSystemBars(true)
         }
         if (usingWeb && webHadReady) {
             webController.protectRotation()
@@ -1456,7 +1524,7 @@ fun NothingPlayerScreen(
                 val resumeMs = if (lastPlayedUrl == initialVideo.url && exoPlayer.currentPosition > 500L) {
                     exoPlayer.currentPosition
                 } else {
-                    (initialStartSec * 1000f).toLong().coerceAtLeast(0L)
+                    (effectiveStartSec * 1000f).toLong().coerceAtLeast(0L)
                 }
                 lastPlayedUrl = initialVideo.url
                 useWebFallback = false
@@ -1653,12 +1721,12 @@ fun NothingPlayerScreen(
         }
         val currentDetails = directDetails ?: return@LaunchedEffect
         val sameVideo = lastPlayedUrl == initialVideo.url
-        val resumeMs = if (sameVideo) exoPlayer.currentPosition.coerceAtLeast(0L) else (initialStartSec * 1000f).toLong().coerceAtLeast(0L)
+        val resumeMs = if (sameVideo) exoPlayer.currentPosition.coerceAtLeast(0L) else (effectiveStartSec * 1000f).toLong().coerceAtLeast(0L)
         val keepPlaying = if (sameVideo) exoPlayer.playWhenReady else true
         if (!sameVideo) {
             exoReady = false
             exoFirstFrame = false
-            exoPositionSec = initialStartSec
+            exoPositionSec = effectiveStartSec
             exoDurationSec = 0f
             exoLiveHeight = 0
             exoPlayer.stop()
@@ -1750,6 +1818,8 @@ fun NothingPlayerScreen(
             awaitingSwapFrame = true
             seamlessSwitchInProgress = true
             try { exoPlayer.setSeekParameters(SeekParameters.PREVIOUS_SYNC) } catch (_: Throwable) {}
+        } else {
+            try { exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC) } catch (_: Throwable) {}
         }
         if (resumeMs > 500L) {
             exoPlayer.setMediaSource(finalSource, resumeMs)
@@ -2388,6 +2458,7 @@ fun NothingPlayerScreen(
     val curUsingWeb by rememberUpdatedState(usingWeb)
     val curRoadMode by rememberUpdatedState(isRoadMode)
     val curInPip by rememberUpdatedState(inPip)
+    val curIsFullscreen by rememberUpdatedState(isFullscreen)
     val curPlayingState by rememberUpdatedState(currentlyPlaying)
     val curIsMinimized by rememberUpdatedState(isMinimized)
     val curPipEnabled by rememberUpdatedState(appCfg.pipEnabled)
@@ -2594,6 +2665,9 @@ fun NothingPlayerScreen(
                 Lifecycle.Event.ON_RESUME -> {
                     screenOffFlag = false
                     cancelPendingStop()
+                    if (curIsFullscreen && !curInPip) {
+                        applyFullscreenSystemBars(true)
+                    }
                     val wasTrackSuspended = restoreVideoTrackIfNeeded()
                     val shouldResume = wasPlayingBeforeStop
                     wasPlayingBeforeStop = false
@@ -3205,7 +3279,7 @@ fun NothingPlayerScreen(
                 } else if (usingWeb) {
                     NothingVideoSurface(
                         videoId = videoId!!,
-                        initialStartSec = if (exoPositionSec > 1f) exoPositionSec else initialStartSec,
+                        initialStartSec = if (exoPositionSec > 1f) exoPositionSec else effectiveStartSec,
                         zoomScale = zoomScale,
                         autoSkipAds = appCfg.autoSkipAds,
                         subtitleSizeSp = appCfg.subtitleSizeSp,
@@ -3261,13 +3335,36 @@ fun NothingPlayerScreen(
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
+                        val showRestartBtn = effectiveStartSec > 5f && !compactMini && !inPip && !isWpHostLocked
                         if (isYtUiMode) {
                             Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.42f)))
-                            CircularProgressIndicator(
-                                color = Color.White,
-                                strokeWidth = 3.dp,
-                                modifier = Modifier.size(38.dp)
-                            )
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    strokeWidth = 3.dp,
+                                    modifier = Modifier.size(38.dp)
+                                )
+                                if (showRestartBtn) {
+                                    Spacer(modifier = Modifier.height(14.dp))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(Color(0xD8181818))
+                                            .clickable { restartFromBeginning() }
+                                            .padding(horizontal = 13.dp, vertical = 7.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.SkipPrevious, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text(
+                                            text = "С начала (0:00)",
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Medium,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                }
+                            }
                         } else {
                             Box(
                                 modifier = Modifier
@@ -3283,13 +3380,32 @@ fun NothingPlayerScreen(
                                 )
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Text(
-                                    text = "ЗАГРУЗКА...",
+                                    text = if (showRestartBtn) "Загрузка с ${YouTubeRepository.formatDuration(effectiveStartSec.toLong())}..." else "Загрузка...",
                                     color = Color.White,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 10.sp,
-                                    letterSpacing = 1.6.sp
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 12.sp
                                 )
+                                if (showRestartBtn) {
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(Color(0xDC141720))
+                                            .border(0.8.dp, Color(0x38FFFFFF), CircleShape)
+                                            .clickable { restartFromBeginning() }
+                                            .padding(horizontal = 13.dp, vertical = 7.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.SkipPrevious, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text(
+                                            text = "С начала (0:00)",
+                                            color = Color.White,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
