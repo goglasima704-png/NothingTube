@@ -55,13 +55,27 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.nothingtube.app.data.AppSessionCache
+import com.nothingtube.app.data.InnerTubeFallback
 import com.nothingtube.app.data.NothingHaptics
 import com.nothingtube.app.data.VideoCardItem
 import com.nothingtube.app.data.WatchHistoryManager
+import com.nothingtube.app.data.YouTubeAccountApi
 import com.nothingtube.app.data.YouTubeRepository
 import com.nothingtube.app.ui.components.YouTubeAvatar
 import com.nothingtube.app.ui.theme.NothingColors
 import kotlinx.coroutines.CancellationException
+
+private fun localizeMoreVideoList(
+    src: List<VideoCardItem>,
+    ruMap: Map<String, String>
+): List<VideoCardItem> {
+    if (ruMap.isEmpty() || src.isEmpty()) return src
+    return src.map { item ->
+        val vid = InnerTubeFallback.extractVideoId(item.url)
+        val ru = if (vid != null) ruMap[vid] else null
+        if (ru != null && ru.isNotBlank() && ru != item.title) item.copy(title = ru) else item
+    }
+}
 
 @Composable
 fun MoreVideosDrawerOverlay(
@@ -79,8 +93,8 @@ fun MoreVideosDrawerOverlay(
     val currentKey = remember(currentVideoUrl) { WatchHistoryManager.canonicalKey(currentVideoUrl) }
 
     var selectedTab by remember(currentVideoUrl) { mutableStateOf("all") }
-    var authorVideos by remember(currentVideoUrl) { mutableStateOf<List<VideoCardItem>>(emptyList()) }
-    var authorRuTitles by remember(currentVideoUrl) { mutableStateOf>(emptyMap()) }
+    var authorVideos by remember(currentVideoUrl) { mutableStateOf(emptyList<VideoCardItem>()) }
+    var authorRuTitles by remember(currentVideoUrl) { mutableStateOf(emptyMap<String, String>()) }
     var authorLoading by remember(currentVideoUrl) { mutableStateOf(false) }
     var authorFetched by remember(currentVideoUrl) { mutableStateOf(false) }
 
@@ -123,7 +137,7 @@ fun MoreVideosDrawerOverlay(
                 authorVideos = merged
             }
             if (!resolvedChUrl.isNullOrBlank()) {
-                val ruMap = com.nothingtube.app.data.YouTubeAccountApi.fetchChannelRuTitles(resolvedChUrl, "videos")
+                val ruMap = YouTubeAccountApi.fetchChannelRuTitles(resolvedChUrl, "videos")
                 if (ruMap.isNotEmpty()) {
                     authorRuTitles = authorRuTitles + ruMap
                 }
@@ -137,24 +151,15 @@ fun MoreVideosDrawerOverlay(
         }
     }
 
-    fun localizeVideoList(src: List<VideoCardItem>, ruMap: Map<String, String>): List<VideoCardItem> {
-        if (ruMap.isEmpty() || src.isEmpty()) return src
-        return src.map { item ->
-            val vid = com.nothingtube.app.data.InnerTubeFallback.extractVideoId(item.url)
-            val ru = if (vid != null) ruMap[vid] else null
-            if (!ru.isNullOrBlank() && ru != item.title) item.copy(title = ru) else item
-        }
-    }
-
     val allTabItems = remember(relatedItems, fallbackVideos, currentKey, authorRuTitles) {
         val seen = HashSet<String>().apply { add(currentKey) }
         val list = (relatedItems + fallbackVideos).filter { !it.isShort && seen.add(WatchHistoryManager.canonicalKey(it.url)) }
-        localizeVideoList(list, authorRuTitles)
+        localizeMoreVideoList(list, authorRuTitles)
     }
 
     val authorTabItems = remember(authorVideos, localAuthorMatches, authorRuTitles) {
         val base = if (authorVideos.isNotEmpty()) authorVideos else localAuthorMatches
-        localizeVideoList(base, authorRuTitles)
+        localizeMoreVideoList(base, authorRuTitles)
     }
 
     val similarTabItems = remember(relatedItems, fallbackVideos, cleanChannel, currentKey) {
