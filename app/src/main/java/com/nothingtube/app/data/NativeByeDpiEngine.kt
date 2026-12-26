@@ -1,6 +1,7 @@
 package com.nothingtube.app.data
 
 import android.content.Context
+import android.content.SharedPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -21,6 +22,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -43,181 +45,204 @@ data class AutoPickResult(
 )
 
 object NativeByeDpiEngine {
+    private const val SCORE_PREFS = "nothingtube_dpi_scores_v1"
+
+    @Volatile private var scorePrefs: SharedPreferences? = null
+    private val scoreCache = ConcurrentHashMap<String, Int>()
+
+    fun init(context: Context) {
+        if (scorePrefs != null) return
+        synchronized(this) {
+            if (scorePrefs != null) return
+            val sp = context.applicationContext.getSharedPreferences(SCORE_PREFS, Context.MODE_PRIVATE)
+            scorePrefs = sp
+            for ((k, v) in sp.all) {
+                if (v is Int) scoreCache[k] = v
+            }
+        }
+    }
+
+    fun getPresetScore(netType: String, presetId: String): Int {
+        return scoreCache["${netType}_$presetId"] ?: 0
+    }
+
+    fun recordPresetOutcome(netType: String, presetId: String?, ok: Boolean) {
+        if (presetId.isNullOrBlank() || presetId == "custom") return
+        val key = "${netType}_$presetId"
+        val cur = scoreCache[key] ?: 0
+        val next = if (ok) (cur + 3).coerceAtMost(30) else (cur - 4).coerceAtLeast(-20)
+        scoreCache[key] = next
+        scorePrefs?.edit()?.putInt(key, next)?.apply()
+    }
+
     val presets: List<ByeDpiPreset> = listOf(
+        ByeDpiPreset(
+            id = "atomic_disoob_sni",
+            title = "4G DisOOB + SNI",
+            desc = "Мгновенный старт с 1-го пакета: DisOOB + TLSRec + срез внутри SNI",
+            args = listOf("-q1+s", "-r1+s", "-s1+s", "-a1"),
+            mobilePriority = 1
+        ),
+        ByeDpiPreset(
+            id = "atomic_disoob_end",
+            title = "4G DisOOB Конец SNI",
+            desc = "Мгновенный старт: DisOOB + срез конца SNI (устойчив к TLS 1.3 PQ)",
+            args = listOf("-q1+s", "-r-5+se", "-s-1+se", "-a1"),
+            mobilePriority = 1
+        ),
+        ByeDpiPreset(
+            id = "atomic_disorder_tls",
+            title = "Disorder + TLSRec",
+            desc = "Мгновенный старт: перестановка + TLSRec + двойной срез SNI (Wi-Fi и 4G)",
+            args = listOf("-d1", "-r1+s", "-s1+s", "-s4+s", "-a1"),
+            mobilePriority = 1
+        ),
+        ByeDpiPreset(
+            id = "atomic_split_tls_deep",
+            title = "Чистый TLSRec + Split",
+            desc = "Без OOB/TTL: многослойная нарезка SNI для любых операторов и CGNAT",
+            args = listOf("-r1+s", "-r3+s", "-s1+s", "-s3+s", "-s8+s", "-a1"),
+            mobilePriority = 1
+        ),
+        ByeDpiPreset(
+            id = "atomic_oob_end",
+            title = "OOB Конец SNI",
+            desc = "Мгновенный старт: TCP OOB + срез конца SNI",
+            args = listOf("-o1", "-r-5+se", "-s-1+se", "-a1"),
+            mobilePriority = 2
+        ),
+        ByeDpiPreset(
+            id = "atomic_fake_ttl4",
+            title = "Fake TTL4 + Disorder",
+            desc = "Мгновенный старт: фейк TTL 4 + подмена SNI + Disorder + TLSRec",
+            args = listOf("-f-1", "-t4", "-n", "www.google.com", "-d1", "-r1+s", "-a1"),
+            mobilePriority = 2
+        ),
+        ByeDpiPreset(
+            id = "atomic_fake_md5",
+            title = "Fake MD5 + Disorder",
+            desc = "Мгновенный старт: фейк с невалидной MD5-подписью + Disorder + TLSRec",
+            args = listOf("-f-1", "-S", "-d1", "-r1+s", "-a1"),
+            mobilePriority = 2
+        ),
         ByeDpiPreset(
             id = "ru_mobile_4g_2026",
             title = "4G/LTE Анти-16КБ 2026",
-            desc = "Для мобильного интернета: OOB + TLSRec -> Disorder + Split SNI -> DisOOB -> чистый срез",
+            desc = "Каскад: OOB + TLSRec -> Disorder + Split SNI -> DisOOB -> чистый срез",
             args = listOf("-o1", "-r1+s", "-a1", "-At,r,s", "-d1", "-r1+s", "-s2+s", "-a1", "-At,r,s", "-q1+s", "-r1+s", "-a1", "-At,r,s", "-r1+s", "-s1+s", "-s5+s", "-s11+s", "-a1"),
-            mobilePriority = 1
+            mobilePriority = 2
         ),
         ByeDpiPreset(
             id = "ru_fake_sni_2026",
             title = "Fake SNI + OOB (Универсал)",
-            desc = "Fake TTL4 + TLSRec + Disorder -> OOB конец SNI -> Fake MD5",
+            desc = "Каскад: Fake TTL4 + Disorder -> OOB конец SNI -> Fake MD5",
             args = listOf("-f-1", "-t4", "-n", "www.google.com", "-r1+s", "-d1", "-a1", "-At,r,s", "-o1", "-r-5+se", "-s-1+se", "-a1", "-At,r,s", "-f-1", "-S", "-d1", "-r1+s", "-a1"),
-            mobilePriority = 2
+            mobilePriority = 3
         ),
         ByeDpiPreset(
             id = "ru_cascade_2026",
             title = "РФ Универсал 2026",
-            desc = "Каскад: TLSRec + Split внутри SNI + Disorder -> OOB -> DisOOB + конец SNI -> Fake TTL3/5",
+            desc = "Каскад: TLSRec + Split внутри SNI + Disorder -> OOB -> DisOOB -> Fake TTL3",
             args = listOf("-r1+s", "-s1+s", "-d1", "-a1", "-At,r,s", "-o1", "-r1+s", "-s2+s", "-a1", "-At,r,s", "-q1+s", "-r-3+se", "-s1+s", "-a1", "-At,r,s", "-f-1", "-t3", "-n", "www.google.com", "-d1", "-r1+s", "-a1"),
-            mobilePriority = 1
+            mobilePriority = 3
         ),
         ByeDpiPreset(
             id = "turbo_sni_2026",
             title = "Турбо SNI 2026",
             desc = "Срез внутри SNI (+1/+2) + Disorder + TLSRec + авто-откат на OOB и Fake TTL4",
             args = listOf("-r1+s", "-s1+s", "-d1", "-a1", "-At,r,s", "-o1", "-r1+s", "-s2+s", "-a1", "-At,r,s", "-f-1", "-t4", "-n", "www.google.com", "-d1", "-r1+s", "-a1"),
-            mobilePriority = 1
+            mobilePriority = 3
         ),
         ByeDpiPreset(
             id = "oob_tlsrec_2026",
             title = "OOB + TLSRec Универсал",
-            desc = "TCP OOB + двойной срез TLSRec внутри SNI + откат на DisOOB (РФ Wi-Fi и 4G)",
+            desc = "TCP OOB + двойной срез TLSRec внутри SNI + откат на DisOOB",
             args = listOf("-o1", "-r1+s", "-r3+s", "-s1+s", "-a1", "-At,r,s", "-q1+s", "-r-5+se", "-s-1+se", "-a1"),
-            mobilePriority = 1
+            mobilePriority = 3
         ),
         ByeDpiPreset(
             id = "best_13_13",
             title = "Турбо 13/13 (SNI Fix)",
             desc = "TLSRec + Split внутри SNI + авто-откат на Disorder и широкий срез",
             args = listOf("-r1+s", "-s2+s", "-s6+s", "-a1", "-At,r,s", "-d1", "-r1+s", "-s3+s", "-s12+s", "-a1"),
-            mobilePriority = 2
+            mobilePriority = 3
         ),
         ByeDpiPreset(
             id = "tspu_16kb_breaker",
             title = "Анти-16КБ Каскад",
             desc = "Дробный TLSRec + Disorder + OOB-откат против зависания ТСПУ после 16 КБ",
             args = listOf("-d1", "-r1+s", "-r2+s", "-s1+s", "-s4+s", "-a1", "-At,r,s", "-o1+s", "-r1+s", "-d2+s", "-a1", "-At,r,s", "-f-1", "-t5", "-n", "www.google.com", "-o1", "-r1+s", "-a1"),
-            mobilePriority = 1
+            mobilePriority = 2
         ),
         ByeDpiPreset(
             id = "split_ladder_13",
             title = "Лесенка 4G/LTE",
-            desc = "Disorder + нарезка SNI от +1 до +30 (отлично для 4G/LTE/5G)",
+            desc = "Disorder + нарезка SNI от +1 до +30 (для 4G/LTE/5G)",
             args = listOf("-d1", "-s1+s", "-s3+s", "-s6+s", "-s9+s", "-s12+s", "-s15+s", "-s20+s", "-s30+s", "-a1"),
-            mobilePriority = 1
+            mobilePriority = 2
         ),
         ByeDpiPreset(
             id = "disorder_ladder_13",
             title = "Disorder-микс",
             desc = "Перестановка + нарезка SNI до +30 (Wi-Fi и 4G/5G)",
             args = listOf("-d1", "-s1+s", "-s2+s", "-s3+s", "-d6+s", "-s12+s", "-d14+s", "-s20+s", "-d24+s", "-s30+s", "-a1"),
-            mobilePriority = 3
+            mobilePriority = 4
         ),
         ByeDpiPreset(
             id = "mobile_pq_sni_end",
             title = "4G PQ SNI-End",
-            desc = "OOB + TLSRec от конца SNI (для большого TLS 1.3 в WebView 159)",
+            desc = "OOB + TLSRec от конца SNI (для большого TLS 1.3)",
             args = listOf("-o1", "-r-5+se", "-s-1+se", "-a1", "-At,r,s", "-d1", "-r1+s", "-a1"),
-            mobilePriority = 2
+            mobilePriority = 4
         ),
         ByeDpiPreset(
             id = "ggc_fake_sni_oob",
             title = "GGC Fake TTL4",
-            desc = "Фейк TTL 4 + SNI + OOB + Split (для видеоузлов rr*---sn-*.googlevideo.com)",
+            desc = "Фейк TTL 4 + SNI + OOB + Split (для видеоузлов googlevideo)",
             args = listOf("-f-1", "-t4", "-n", "www.google.com", "-o1", "-r1+s", "-s1+s", "-a1"),
-            mobilePriority = 3
-        ),
-        ByeDpiPreset(
-            id = "ggc_disoob_sni_end",
-            title = "GGC DisOOB End",
-            desc = "DisOOB + срез конца SNI + авто-откат на Fake MD5",
-            args = listOf("-q1+s", "-r-5+se", "-s-1+se", "-a1", "-At,r,s", "-f-1", "-S", "-d1", "-r1+s", "-a1"),
             mobilePriority = 4
-        ),
-        ByeDpiPreset(
-            id = "mobile_oob_fake",
-            title = "4G OOB + Fake",
-            desc = "TCP OOB + TLSRec + фейк TTL 5 с подменой SNI (мобильный ТСПУ)",
-            args = listOf("-o1", "-r1+s", "-a1", "-At,r,s", "-f-1", "-t5", "-n", "www.google.com", "-d1", "-r1+s"),
-            mobilePriority = 5
-        ),
-        ByeDpiPreset(
-            id = "disorder_wide_13",
-            title = "Широкий 5G/LTE",
-            desc = "Расширенная нарезка Disorder/Split до +35",
-            args = listOf("-d1", "-s1+s", "-d3+s", "-s6+s", "-d9+s", "-s12+s", "-d15+s", "-s20+s", "-d25+s", "-s30+s", "-d35+s", "-a1"),
-            mobilePriority = 5
-        ),
-        ByeDpiPreset(
-            id = "mobile_disoob",
-            title = "Мобильный DisOOB",
-            desc = "DisOOB + двойной TLSRec с автопереключением на Disorder",
-            args = listOf("-q1+s", "-r1+s", "-r3+s", "-a1", "-At,r,s", "-d1", "-s1+s", "-r1+s"),
-            mobilePriority = 6
         ),
         ByeDpiPreset(
             id = "mobile_ttl3_sni",
             title = "4G/5G TTL3 SNI",
             desc = "Короткий фейк TTL 3 + подмена SNI + Split + TLSRec",
             args = listOf("-f-1", "-t3", "-n", "www.google.com", "-s1+s", "-r1+s", "-a1"),
-            mobilePriority = 7
+            mobilePriority = 5
         ),
         ByeDpiPreset(
             id = "mobile_ttl8_dis",
             title = "Fake TTL8 + Dis",
             desc = "Фейк TTL 8 + подмена SNI + Disorder + TLSRec",
             args = listOf("-f-1", "-t8", "-n", "www.google.com", "-d1", "-r1+s", "-a1"),
-            mobilePriority = 8
+            mobilePriority = 6
         ),
         ByeDpiPreset(
             id = "oob_sni_split",
             title = "OOB SNI + Split",
             desc = "Срочный байт TCP OOB внутри SNI + двойной TLSRec",
             args = listOf("-o1+s", "-s1", "-r1+s", "-r3+s", "-a1"),
-            mobilePriority = 9
-        ),
-        ByeDpiPreset(
-            id = "fake_md5_dis",
-            title = "Fake MD5 + Dis",
-            desc = "Фейк с невалидной MD5-подписью + Disorder + TLSRec",
-            args = listOf("-f-1", "-S", "-d1", "-r1+s", "-a1"),
-            mobilePriority = 10
-        ),
-        ByeDpiPreset(
-            id = "universal_cascade_26",
-            title = "Универсал Каскад",
-            desc = "3-ступенчатый автокаскад: TLSRec+Disorder -> OOB SNI-End -> Fake TTL4",
-            args = listOf("-r1+s", "-s1+s", "-d1", "-a1", "-At,r,s", "-o1", "-r-5+se", "-s-1+se", "-a1", "-At,r,s", "-f-1", "-t4", "-n", "www.google.com", "-d1", "-r1+s", "-a1"),
-            mobilePriority = 1
+            mobilePriority = 6
         ),
         ByeDpiPreset(
             id = "deep_tlsrec_universal",
             title = "Глубокий TLSRec",
-            desc = "Многослойная фрагментация TLS-записей (работает на любых ядрах Android)",
+            desc = "Многослойная фрагментация TLS-записей (для любых ядер Android)",
             args = listOf("-r1+s", "-r2+s", "-r4+s", "-r8+s", "-s1+s", "-s3+s", "-a1", "-At,r,s", "-d1", "-r1+s", "-r5+s", "-s2+s", "-a1"),
-            mobilePriority = 1
+            mobilePriority = 3
         ),
         ByeDpiPreset(
             id = "pure_userspace_sni",
             title = "Чистый SNI-Срез",
-            desc = "Без OOB/TTL/MD5 — максимальная совместимость со всеми смартфонами и провайдерами",
+            desc = "Без OOB/TTL/MD5 — максимальная совместимость со всеми провайдерами",
             args = listOf("-r1+s", "-s1+s", "-s3+s", "-s7+s", "-s14+s", "-s24+s", "-a1", "-At,r,s", "-r3+s", "-s2+s", "-s10+s", "-s20+s", "-a1"),
-            mobilePriority = 2
+            mobilePriority = 3
         ),
         ByeDpiPreset(
             id = "ttl_ladder_auto",
             title = "Авто-TTL 3/5/7",
             desc = "Автоматический перебор TTL 3 -> 5 -> 7 с подменой SNI и Disorder",
             args = listOf("-f-1", "-t3", "-n", "www.google.com", "-d1", "-r1+s", "-a1", "-At,r,s", "-f-1", "-t5", "-n", "www.google.com", "-d1", "-r1+s", "-a1", "-At,r,s", "-f-1", "-t7", "-n", "www.google.com", "-s1+s", "-r1+s", "-a1"),
-            mobilePriority = 2
-        ),
-        ByeDpiPreset(
-            id = "oob_disorder_cascade",
-            title = "OOB + DisOOB + MD5",
-            desc = "Каскад OOB+Disorder -> DisOOB -> Fake MD5 для жёсткого мобильного ТСПУ",
-            args = listOf("-o1", "-d1", "-r1+s", "-s2+s", "-a1", "-At,r,s", "-q1+s", "-r1+s", "-s1+s", "-a1", "-At,r,s", "-f-1", "-S", "-d1", "-r1+s", "-a1"),
-            mobilePriority = 3
-        ),
-        ByeDpiPreset(
-            id = "ggc_mega_split",
-            title = "GGC Мега-Сплит",
-            desc = "Нарезка начала и конца SNI + авто-откат на Fake TTL6 + OOB",
-            args = listOf("-r1+s", "-s1+s", "-s-1+se", "-d1", "-a1", "-At,r,s", "-f-1", "-t6", "-n", "www.google.com", "-o1", "-r-5+se", "-a1"),
-            mobilePriority = 3
+            mobilePriority = 4
         )
     )
 
@@ -291,17 +316,19 @@ object NativeByeDpiEngine {
     }
 
     fun orderedPresetsForNetwork(netType: String, preferredId: String? = null): List<ByeDpiPreset> {
-        val base = if (netType == "mobile") {
-            presets.sortedBy { it.mobilePriority }
-        } else {
-            presets
-        }
+        val base = presets.sortedWith(
+            compareByDescending<ByeDpiPreset> { getPresetScore(netType, it.id) }
+                .thenBy { if (netType == "mobile") it.mobilePriority else 5 }
+                .thenBy { it.args.any { a -> a.startsWith("-A") || a.startsWith("--auto") } }
+        )
         val list = ArrayList<ByeDpiPreset>()
         val customRaw = AppSettings.nativeDpiCustomArgs.value.trim()
         if (preferredId == "custom" && customRaw.isNotBlank() && parseCustomArgs(customRaw).isNotEmpty()) {
             list.add(findPreset("custom"))
         } else if (!preferredId.isNullOrBlank()) {
-            base.firstOrNull { it.id == preferredId }?.let { list.add(it) }
+            base.firstOrNull { it.id == preferredId }?.let {
+                if (getPresetScore(netType, it.id) >= 0) list.add(it)
+            }
         }
         for (p in base) {
             if (list.none { it.id == p.id }) list.add(p)
@@ -323,6 +350,7 @@ object NativeByeDpiEngine {
 
     @Synchronized
     fun hotSwap(context: Context, presetId: String): Int {
+        init(context)
         val preset = findPreset(presetId)
         val customNow = if (preset.id == "custom") AppSettings.nativeDpiCustomArgs.value.trim() else ""
         val cur = process
@@ -366,7 +394,7 @@ object NativeByeDpiEngine {
         if (oldProc != null && oldProc != newProc) {
             Thread({
                 try {
-                    Thread.sleep(5_000L)
+                    Thread.sleep(4_000L)
                 } catch (_: InterruptedException) {
                 }
                 killProcess(oldProc)
@@ -383,6 +411,19 @@ object NativeByeDpiEngine {
     fun getRunningPort(): Int {
         val cur = process
         return if (cur != null && cur.isAlive) activePort else 0
+    }
+
+    fun warmUpLivePort() {
+        val port = getRunningPort()
+        if (port <= 0) return
+        val preset = activePresetId?.let { findPreset(it) }
+        val autoCount = preset?.args?.count { it.startsWith("-A") || it.startsWith("--auto") } ?: 0
+        val tries = if (autoCount > 0) (autoCount + 1).coerceAtMost(3) else 1
+        val hosts = listOf("www.youtube.com", "youtubei.googleapis.com", "manifest.googlevideo.com")
+        for (h in hosts) {
+            val ip = NothingDpiProxy.resolveHostForProbe(h)
+            probeHttpsThroughSocks5(port, h, ip, 2_400, tries)
+        }
     }
 
     @Synchronized
@@ -481,19 +522,20 @@ object NativeByeDpiEngine {
         val ok: Boolean,
         val ms: Long,
         val code: Int,
-        val error: String?
+        val error: String?,
+        val attemptsUsed: Int = 1
     )
 
     private fun probeHttpsThroughSocks5(
         proxyPort: Int,
         host: String,
         resolvedIpv4: InetAddress?,
-        timeoutMs: Int = 3_600,
+        timeoutMs: Int = 3_400,
         attempts: Int = 1,
         path: String = "/generate_204",
         minPayloadBytes: Int = 0
     ): ProbeOutcome {
-        var last = ProbeOutcome(false, 0L, 0, "No attempt")
+        var last = ProbeOutcome(false, 0L, 0, "No attempt", 1)
         for (attempt in 0 until attempts.coerceAtLeast(1)) {
             val started = System.currentTimeMillis()
             var rawSock: Socket? = null
@@ -538,13 +580,13 @@ object NativeByeDpiEngine {
                 }
                 val ms = System.currentTimeMillis() - started
                 when {
-                    code !in 200..499 -> ProbeOutcome(false, ms, code, "HTTP $code")
-                    !payloadOk -> ProbeOutcome(false, ms, code, "16KB stall")
-                    else -> ProbeOutcome(true, ms, code, null)
+                    code !in 200..499 -> ProbeOutcome(false, ms, code, "HTTP $code", attempt + 1)
+                    !payloadOk -> ProbeOutcome(false, ms, code, "16KB stall", attempt + 1)
+                    else -> ProbeOutcome(true, ms, code, null, attempt + 1)
                 }
             } catch (t: Throwable) {
                 val ms = System.currentTimeMillis() - started
-                ProbeOutcome(false, ms, 0, t.javaClass.simpleName + (t.message?.let { ": ${it.take(36)}" } ?: ""))
+                ProbeOutcome(false, ms, 0, t.javaClass.simpleName + (t.message?.let { ": ${it.take(36)}" } ?: ""), attempt + 1)
             } finally {
                 try { sslSock?.close() } catch (_: Throwable) {}
                 try { rawSock?.close() } catch (_: Throwable) {}
@@ -561,24 +603,24 @@ object NativeByeDpiEngine {
         val ytIp = NothingDpiProxy.resolveHostForProbe("www.youtube.com")
         val gvIp = NothingDpiProxy.resolveHostForProbe("manifest.googlevideo.com")
         val imgIp = NothingDpiProxy.resolveHostForProbe("i.ytimg.com")
-        val yt = probeHttpsThroughSocks5(port, "www.youtube.com", ytIp, 3_200, 2)
+        val yt = probeHttpsThroughSocks5(port, "www.youtube.com", ytIp, 3_000, 2)
         if (!yt.ok) return false
         val img = probeHttpsThroughSocks5(
             proxyPort = port,
             host = "i.ytimg.com",
             resolvedIpv4 = imgIp,
-            timeoutMs = 3_600,
+            timeoutMs = 3_400,
             attempts = 2,
             path = "/vi/dQw4w9WgXcQ/sddefault.jpg",
             minPayloadBytes = 24_576
         )
         if (!img.ok) return false
-        val gv = probeHttpsThroughSocks5(port, "manifest.googlevideo.com", gvIp, 3_200, 2)
+        val gv = probeHttpsThroughSocks5(port, "manifest.googlevideo.com", gvIp, 3_000, 2)
         if (!gv.ok) return false
         val nodeHost = NothingDpiProxy.getSmartMediaProbeHost(mediaProbeHost)
         if (nodeHost != "manifest.googlevideo.com") {
             val nodeIp = NothingDpiProxy.resolveHostForProbe(nodeHost)
-            val node = probeHttpsThroughSocks5(port, nodeHost, nodeIp, 3_600, 2)
+            val node = probeHttpsThroughSocks5(port, nodeHost, nodeIp, 3_200, 2)
             if (!node.ok) return false
         }
         return true
@@ -592,6 +634,7 @@ object NativeByeDpiEngine {
         onProgress: ((String) -> Unit)? = null
     ): AutoPickResult = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
+        init(appCtx)
         val bin = resolveBinary(appCtx)
             ?: return@withContext AutoPickResult(
                 preset = null,
@@ -624,8 +667,8 @@ object NativeByeDpiEngine {
 
         try {
             val nodeHost = NothingDpiProxy.getSmartMediaProbeHost(mediaProbeHost)
-            val nodeShort = nodeHost.substringBefore(".googlevideo.com").take(16)
-            emitStatus("Автопилот ($netLabel): тест YT + узел $nodeShort...")
+            val nodeShort = nodeHost.substringBefore(".googlevideo.com").take(14)
+            emitStatus("Автопилот ($netLabel): подбор обхода...")
             val ytIp = NothingDpiProxy.resolveHostForProbe("www.youtube.com")
             val imgIp = NothingDpiProxy.resolveHostForProbe("i.ytimg.com")
             val gvIp = NothingDpiProxy.resolveHostForProbe("manifest.googlevideo.com")
@@ -649,9 +692,11 @@ object NativeByeDpiEngine {
                 val launchErr: String?,
                 val yt: ProbeOutcome?,
                 val gv: ProbeOutcome?,
-                val node: ProbeOutcome?
+                val node: ProbeOutcome?,
+                val firstShotClean: Boolean
             )
 
+            var cascadeWinner: CandidateEval? = null
             var manifestWinner: CandidateEval? = null
             var partialWinner: CandidateEval? = null
             val doneCounter = AtomicInteger(0)
@@ -665,22 +710,22 @@ object NativeByeDpiEngine {
                         async(Dispatchers.IO) {
                             val testPort = allocateFreePort()
                             if (testPort <= 0) {
-                                return@async CandidateEval(preset, "Нет порта", null, null, null)
+                                return@async CandidateEval(preset, "Нет порта", null, null, null, false)
                             }
                             val outBuf = StringBuilder()
                             val testProc = launchProcess(bin, testPort, preset.args, outBuf)
                             if (testProc == null) {
-                                return@async CandidateEval(preset, lastLaunchError ?: "exec error", null, null, null)
+                                return@async CandidateEval(preset, lastLaunchError ?: "exec error", null, null, null, false)
                             }
                             try {
-                                if (!waitForPortReady(testProc, testPort, 1_800L)) {
+                                if (!waitForPortReady(testProc, testPort, 1_600L)) {
                                     val code = try {
                                         if (!testProc.isAlive) "exit=${testProc.exitValue()}" else "timeout port"
                                     } catch (_: Throwable) {
                                         "no port"
                                     }
                                     val msg = outBuf.toString().trim().take(80)
-                                    return@async CandidateEval(preset, if (msg.isNotBlank()) "$code ($msg)" else code, null, null, null)
+                                    return@async CandidateEval(preset, if (msg.isNotBlank()) "$code ($msg)" else code, null, null, null, false)
                                 }
                                 val autoCount = preset.args.count { it.startsWith("-A") || it.startsWith("--auto") }
                                 val tries = when {
@@ -688,13 +733,13 @@ object NativeByeDpiEngine {
                                     autoCount == 1 -> 2
                                     else -> 1
                                 }
-                                val ytRes = probeHttpsThroughSocks5(testPort, "www.youtube.com", ytIp, 3_400, tries)
+                                val ytRes = probeHttpsThroughSocks5(testPort, "www.youtube.com", ytIp, 3_000, tries)
                                 val imgRes = if (ytRes.ok) {
                                     probeHttpsThroughSocks5(
                                         proxyPort = testPort,
                                         host = "i.ytimg.com",
                                         resolvedIpv4 = imgIp,
-                                        timeoutMs = 3_800,
+                                        timeoutMs = 3_400,
                                         attempts = tries,
                                         path = "/vi/dQw4w9WgXcQ/sddefault.jpg",
                                         minPayloadBytes = 24_576
@@ -703,7 +748,7 @@ object NativeByeDpiEngine {
                                     null
                                 }
                                 val gvRes = if (imgRes?.ok == true) {
-                                    probeHttpsThroughSocks5(testPort, "manifest.googlevideo.com", gvIp, 3_400, tries)
+                                    probeHttpsThroughSocks5(testPort, "manifest.googlevideo.com", gvIp, 3_000, tries)
                                 } else if (ytRes.ok && imgRes != null) {
                                     imgRes
                                 } else {
@@ -711,13 +756,14 @@ object NativeByeDpiEngine {
                                 }
                                 val nodeRes = if (imgRes?.ok == true && gvRes?.ok == true) {
                                     if (nodeHost == "manifest.googlevideo.com") gvRes
-                                    else probeHttpsThroughSocks5(testPort, nodeHost, nodeIp, 3_600, tries)
+                                    else probeHttpsThroughSocks5(testPort, nodeHost, nodeIp, 3_200, tries)
                                 } else {
                                     null
                                 }
                                 val n = doneCounter.incrementAndGet()
                                 emitStatus("Автопилот ($netLabel): $n/${candidates.size} (${preset.title})...")
-                                CandidateEval(preset, null, ytRes, gvRes, nodeRes)
+                                val cleanFirstShot = ytRes.ok && ytRes.attemptsUsed == 1 && (gvRes?.attemptsUsed ?: 1) == 1
+                                CandidateEval(preset, null, ytRes, gvRes, nodeRes, cleanFirstShot)
                             } finally {
                                 killProcess(testProc)
                             }
@@ -727,35 +773,32 @@ object NativeByeDpiEngine {
 
                 for (ev in evals) {
                     if (ev.launchErr != null) {
-                        NetworkClient.log("Автопилот [${ev.preset.title}]: запуск ERR ${ev.launchErr}")
+                        recordPresetOutcome(netType, ev.preset.id, ok = false)
                         continue
                     }
                     val yt = ev.yt ?: continue
                     val gv = ev.gv
                     val nd = ev.node
-                    NetworkClient.log(
-                        "Автопилот ($netLabel) [${ev.preset.title}]: YT=${if (yt.ok) "OK(${yt.ms}мс)" else yt.error} • MF=${when {
-                            gv == null -> "—"
-                            gv.ok -> "OK(${gv.ms}мс)"
-                            else -> gv.error
-                        }} • NODE($nodeShort)=${when {
-                            nd == null -> "—"
-                            nd.ok -> "OK(${nd.ms}мс)"
-                            else -> nd.error
-                        }}"
-                    )
                     if (yt.ok && gv?.ok == true && nd?.ok == true) {
-                        if (NothingDpiProxy.isVpnActive.value || AppSettings.dpiBypassMode.value == "off") {
-                            return@withContext AutoPickResult(null, "Отменено (активен VPN)", false)
+                        if (ev.firstShotClean) {
+                            if (NothingDpiProxy.isVpnActive.value || AppSettings.dpiBypassMode.value == "off") {
+                                return@withContext AutoPickResult(null, "Отменено (активен VPN)", false)
+                            }
+                            recordPresetOutcome(netType, ev.preset.id, ok = true)
+                            AppSettings.setPresetForNetwork(netType, ev.preset.id, triggerRestart = false)
+                            hotSwap(appCtx, ev.preset.id)
+                            warmUpLivePort()
+                            NothingDpiProxy.clearFailedMediaNode()
+                            NetworkClient.evictAllConnections(prewarm = false)
+                            YouTubeRepository.resetDirectFailureHint()
+                            val msg = "YouTube ${yt.ms} мс · Видео OK (${nd.ms} мс) · ${ev.preset.title}"
+                            NetworkClient.log("Автопилот ($netLabel) 1-SHOT ГОТОВ: $msg")
+                            return@withContext AutoPickResult(ev.preset, msg, true)
+                        } else if (cascadeWinner == null || yt.ms < (cascadeWinner.yt?.ms ?: Long.MAX_VALUE)) {
+                            cascadeWinner = ev
                         }
-                        AppSettings.setPresetForNetwork(netType, ev.preset.id, triggerRestart = false)
-                        hotSwap(appCtx, ev.preset.id)
-                        NothingDpiProxy.clearFailedMediaNode()
-                        NetworkClient.evictAllConnections(prewarm = false)
-                        YouTubeRepository.resetDirectFailureHint()
-                        val msg = "YouTube ${yt.ms} мс • Видео-узел OK (${nd.ms} мс) • ${ev.preset.title}"
-                        NetworkClient.log("Автопилот ($netLabel) 3/3 ГОТОВ: $msg")
-                        return@withContext AutoPickResult(ev.preset, msg, true)
+                    } else {
+                        recordPresetOutcome(netType, ev.preset.id, ok = false)
                     }
                     if (yt.ok && gv?.ok == true && (manifestWinner == null || gv.ms < (manifestWinner.gv?.ms ?: Long.MAX_VALUE))) {
                         manifestWinner = ev
@@ -766,20 +809,25 @@ object NativeByeDpiEngine {
                 }
             }
 
-            val bestFallback = manifestWinner ?: partialWinner
+            val bestFallback = cascadeWinner ?: manifestWinner ?: partialWinner
             if (bestFallback != null && !NothingDpiProxy.isVpnActive.value && AppSettings.dpiBypassMode.value != "off") {
                 val yt = bestFallback.yt!!
-                val nodeErr = bestFallback.node?.error?.substringBefore(":") ?: bestFallback.gv?.error?.substringBefore(":") ?: "Timeout"
+                val fullyOk = bestFallback.gv?.ok == true
+                recordPresetOutcome(netType, bestFallback.preset.id, ok = fullyOk)
                 AppSettings.setPresetForNetwork(netType, bestFallback.preset.id, triggerRestart = false)
                 hotSwap(appCtx, bestFallback.preset.id)
+                warmUpLivePort()
                 NetworkClient.evictAllConnections(prewarm = false)
-                val msg = if (bestFallback.gv?.ok == true) {
-                    "YouTube ${yt.ms} мс • Видео OK, узел $nodeShort БЛОК ($nodeErr) • ${bestFallback.preset.title}"
+                YouTubeRepository.resetDirectFailureHint()
+                val msg = if (bestFallback.node?.ok == true) {
+                    "YouTube ${yt.ms} мс · Видео OK · ${bestFallback.preset.title}"
+                } else if (fullyOk) {
+                    "YouTube ${yt.ms} мс · Видео OK, узел $nodeShort медленный · ${bestFallback.preset.title}"
                 } else {
-                    "YouTube ${yt.ms} мс • Видео БЛОК ($nodeErr) • ${bestFallback.preset.title}"
+                    "YouTube ${yt.ms} мс · Видео ограничено · ${bestFallback.preset.title}"
                 }
-                NetworkClient.log("Автопилот ($netLabel) частично: $msg")
-                return@withContext AutoPickResult(bestFallback.preset, msg, bestFallback.gv?.ok == true)
+                NetworkClient.log("Автопилот ($netLabel) выбран: $msg")
+                return@withContext AutoPickResult(bestFallback.preset, msg, fullyOk)
             }
 
             AutoPickResult(

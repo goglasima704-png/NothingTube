@@ -39,6 +39,7 @@ object DpiAutoReconnect {
 
     fun init(context: Context) {
         appContext = context.applicationContext
+        NativeByeDpiEngine.init(context.applicationContext)
     }
 
     fun onYouTubeSuccess() {
@@ -101,10 +102,13 @@ object DpiAutoReconnect {
                 }
                 val netType = NothingDpiProxy.currentNetType()
                 val curPresetId = NativeByeDpiEngine.activePresetId ?: AppSettings.getPresetForNetwork(netType)
+                if (forceRotate) {
+                    NativeByeDpiEngine.recordPresetOutcome(netType, curPresetId, ok = false)
+                }
 
                 _state.value = _state.value.copy(
                     isReconnecting = true,
-                    statusText = "Проверка ядра обхода..."
+                    statusText = "Подбираем стабильный обход..."
                 )
 
                 if (!forceRotate) {

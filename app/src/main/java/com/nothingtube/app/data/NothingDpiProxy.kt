@@ -103,6 +103,9 @@ object NothingDpiProxy {
     @Volatile
     private var lastFailedMediaNode: String? = null
 
+    @Volatile
+    private var preferDohForTargets: Boolean = false
+
     fun recordObservedMediaNode(host: String) {
         val low = host.lowercase(Locale.US)
         if (low.endsWith(".googlevideo.com") && low.contains("---sn-")) {
@@ -199,6 +202,7 @@ object NothingDpiProxy {
     fun init(context: Context) {
         val ctx = context.applicationContext
         appContext = ctx
+        NativeByeDpiEngine.init(ctx)
         _isVpnActive.value = detectVpnActive(ctx)
         _networkType.value = detectPhysicalNetworkType(ctx)
         lastNetworkSignature = currentNetworkSignature(ctx)
@@ -389,6 +393,7 @@ object NothingDpiProxy {
         }
 
         if (modeChanged || networkChanged || netTypeChanged) {
+            preferDohForTargets = false
             dnsCache.evictAll()
             NetworkClient.evictAllConnections(prewarm = true)
             YouTubeRepository.clearStreamCache()
@@ -470,13 +475,15 @@ object NothingDpiProxy {
         val ctx = appContext ?: return
         val curNet = _networkType.value
         val curPreset = NativeByeDpiEngine.activePresetId
+        if (curNet == "mobile") preferDohForTargets = true
+        NativeByeDpiEngine.recordPresetOutcome(curNet, curPreset, ok = false)
         autoScope.launch {
             if (_isVpnActive.value || activeMode != "native_byedpi") return@launch
             if (!immediate && NativeByeDpiEngine.getRunningPort() > 0 && NativeByeDpiEngine.checkActiveHealth(mediaProbeHost = lowHost)) {
                 NetworkClient.log("Сбой на $host, но узел видео жив — оставляем стратегию")
                 return@launch
             }
-            NetworkClient.log("Сбой видео на $host -> подбор стратегии под видеоузел (${networkLabel(curNet)})")
+            NetworkClient.log("Сбой на $host -> самонастройка обхода (${networkLabel(curNet)})")
             val res = NativeByeDpiEngine.autoPickBestPreset(
                 context = ctx,
                 netType = curNet,
@@ -807,7 +814,7 @@ object NothingDpiProxy {
         if (cached != null && now - cached.second < DNS_TTL_MS) {
             return cached.first
         }
-        val preferDoh = lastFailedMediaNode != null && host.equals(lastFailedMediaNode, ignoreCase = true)
+        val preferDoh = (preferDohForTargets && isSniTargetHost(host)) || (lastFailedMediaNode != null && host.equals(lastFailedMediaNode, ignoreCase = true))
         val resolved = if (preferDoh) {
             resolveViaDoh(host) ?: try {
                 val addrs = InetAddress.getAllByName(host)

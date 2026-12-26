@@ -103,6 +103,27 @@ object NetworkClient {
                     }
                     resp
                 } catch (t: Throwable) {
+                    val canRetryNet = !isInternalProbe &&
+                        isBypassHost &&
+                        !NothingDpiProxy.isVpnActive.value &&
+                        AppSettings.dpiBypassMode.value != "off" &&
+                        (req.body == null || !req.body!!.isOneShot()) &&
+                        (t is javax.net.ssl.SSLException || t is java.net.SocketException || t is java.io.EOFException)
+                    if (canRetryNet) {
+                        try { Thread.sleep(120L) } catch (_: InterruptedException) {}
+                        try {
+                            val retryResp = chain.proceed(req)
+                            val ms = (System.nanoTime() - started) / 1_000_000L
+                            totalLatencyMs.addAndGet(ms)
+                            timedRequests.incrementAndGet()
+                            if (retryResp.isSuccessful) DpiAutoReconnect.onYouTubeSuccess()
+                            return@addInterceptor retryResp
+                        } catch (t2: Throwable) {
+                            failedRequests.incrementAndGet()
+                            DpiAutoReconnect.onYouTubeNetworkFailure(t2)
+                            throw t2
+                        }
+                    }
                     failedRequests.incrementAndGet()
                     if (!isInternalProbe && isBypassHost) {
                         DpiAutoReconnect.onYouTubeNetworkFailure(t)

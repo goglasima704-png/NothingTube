@@ -860,6 +860,8 @@ private fun NothingTubeApp() {
     val dpiReconnectState by com.nothingtube.app.data.DpiAutoReconnect.state.collectAsState()
     LaunchedEffect(dpiReconnectState.reconnectedNonce) {
         if (dpiReconnectState.reconnectedNonce > 0 && (feedError != null || feedItems.isEmpty())) {
+            feedError = null
+            delay(220L)
             feedRefreshNonce++
         }
     }
@@ -4637,36 +4639,44 @@ private fun ErrorCard(
                 Text(text = dpiState.statusText, color = Color(0xFF30D158), fontSize = 13.sp, fontWeight = FontWeight.Medium)
             }
             Spacer(modifier = Modifier.height(16.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 NothingPillTag(
-                    text = if (dpiState.isReconnecting) "Подбираем..." else "Починить обход",
+                    text = if (dpiState.isReconnecting) "Подбираем обход..." else "Починить обход",
                     accent = true,
                     onClick = { com.nothingtube.app.data.DpiAutoReconnect.forceReconnectAndSwitchAsync() }
                 )
-                Text(
-                    text = "Повторить",
-                    color = NothingColors.TextPrimary,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 14.sp,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onRetry)
-                        .padding(horizontal = 4.dp, vertical = 6.dp)
-                )
-                Text(
-                    text = "Настройки",
-                    color = NothingColors.TextSecondary,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 14.sp,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onDiagnostics)
-                        .padding(horizontal = 4.dp, vertical = 6.dp)
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(20.dp)
+                ) {
+                    Text(
+                        text = "Повторить",
+                        color = NothingColors.TextPrimary,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onRetry)
+                            .padding(horizontal = 2.dp, vertical = 4.dp)
+                    )
+                    Text(
+                        text = "Настройки",
+                        color = NothingColors.TextSecondary,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onDiagnostics)
+                            .padding(horizontal = 2.dp, vertical = 4.dp)
+                    )
+                }
             }
         }
     }
