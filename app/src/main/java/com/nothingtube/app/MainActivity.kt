@@ -2655,7 +2655,7 @@ private fun NothingTubeApp() {
                         val feedHorizPad = if (effectiveFeedIsYt) 0.dp else 16.dp
                         LazyColumn(
                             state = feedListState,
-                            contentPadding = PaddingValues(start = feedHorizPad, end = feedHorizPad, bottom = if (activeVideo != null && isPlayerMinimized) 186.dp else 108.dp),
+                            contentPadding = PaddingValues(start = feedHorizPad, end = feedHorizPad, bottom = if (activeVideo != null && isPlayerMinimized) 232.dp else 112.dp),
                             verticalArrangement = Arrangement.spacedBy(if (effectiveFeedIsYt) 16.dp else 14.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
@@ -2834,7 +2834,7 @@ private fun NothingTubeApp() {
 
                     "downloads" -> {
                         LazyColumn(
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = if (activeVideo != null && isPlayerMinimized) 186.dp else 108.dp),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = if (activeVideo != null && isPlayerMinimized) 232.dp else 112.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier
                                 .fillMaxSize()
@@ -3487,6 +3487,7 @@ private fun NothingTubeApp() {
                         SettingsScreen(
                             appVersion = appVersion,
                             isLoggedIn = isLoggedIn,
+                            hasMiniPlayer = activeVideo != null && isPlayerMinimized,
                             onBack = { selectedTab = lastNonSystemTab },
                             onOpenLogin = { showLoginScreen = true },
                             onLogout = {

@@ -510,13 +510,31 @@ object YouTubeAccountApi {
         }
     }
 
+    private val movieYearRegex = Regex("\\b(19|20)\\d{2}\\b")
+    private val primetimeChannels = setOf(
+        "youtube movies", "youtube фильмы", "movies & tv", "фильмы и сериалы",
+        "paramount plus", "paramount+", "hallmark+", "hallmark", "starz",
+        "showtime", "amc+", "mgm+", "freevee", "britbox", "acorn tv",
+        "shudder", "cinemax", "discovery+", "max", "crunchyroll"
+    )
+    private val movieGenrePrefixes = listOf(
+        "мультфильм", "боевик", "экшен", "праздник", "комеди", "драм",
+        "триллер", "ужас", "фантастик", "мелодрам", "приключени", "семейн",
+        "криминал", "документальн", "action", "holiday", "comedy", "drama",
+        "thriller", "horror", "sci-fi", "romance", "family", "animation"
+    )
+
     internal fun isPaidOrMovieContent(channel: String, meta: String, rawObj: JSONObject? = null): Boolean {
         val ch = channel.trim().lowercase(java.util.Locale.US)
         val mt = meta.trim().lowercase(java.util.Locale.US)
-        if (ch == "youtube movies" || ch == "youtube фильмы" || ch == "movies & tv" || ch == "фильмы и сериалы") return true
-        if (mt.contains("youtube movies") || mt.contains("бесплатно с рекламой") || mt.contains("free with ads") || mt.contains("купить или взять напрокат") || mt.contains("buy or rent")) return true
-        val movieGenres = listOf("мультфильмы", "боевики и приключения", "комедии", "драмы", "триллеры", "ужасы", "фантастика и фэнтези", "семейные фильмы", "action & adventure", "animation")
-        if (movieGenres.any { ch == it || mt.startsWith(it) } && (mt.contains("youtube") || Regex("\\b(19|20)\\d{2}\\b").containsMatchIn(mt))) {
+        if (ch in primetimeChannels) return true
+        if (mt.contains("youtube movies") || mt.contains("бесплатно с рекламой") || mt.contains("free with ads") || mt.contains("купить или взять напрокат") || mt.contains("buy or rent") || mt.contains("primetime")) return true
+        val hasYear = movieYearRegex.containsMatchIn(mt)
+        val hasRegularStats = mt.contains("просм") || mt.contains("view") || mt.contains("назад") || mt.contains("ago") || mt.contains("эфир") || mt.contains("live")
+        if (hasYear && !hasRegularStats && (mt.contains("youtube") || mt.contains("•") || mt.contains("·"))) {
+            return true
+        }
+        if (movieGenrePrefixes.any { ch.startsWith(it) || mt.startsWith(it) } && (mt.contains("youtube") || hasYear)) {
             return true
         }
         if (rawObj != null) {
@@ -526,7 +544,7 @@ object YouTubeAccountApi {
                     val br = badges.optJSONObject(i)?.optJSONObject("metadataBadgeRenderer") ?: continue
                     val style = br.optString("style", "").uppercase(java.util.Locale.US)
                     val label = br.optString("label", "").lowercase(java.util.Locale.US)
-                    if (style.contains("YPC") || label.contains("купить") || label.contains("напрокат") || label.contains("бесплатно с рекламой") || label.contains("free with ads") || label.contains("buy or rent")) {
+                    if (style.contains("YPC") || label.contains("купить") || label.contains("напрокат") || label.contains("бесплатно с рекламой") || label.contains("free with ads") || label.contains("buy or rent") || label.contains("подписк")) {
                         return true
                     }
                 }
@@ -658,7 +676,11 @@ object YouTubeAccountApi {
         val contentType = obj.optString("contentType", "")
         if (contentType.contains("PLAYLIST", ignoreCase = true) ||
             contentType.contains("CHANNEL", ignoreCase = true) ||
-            contentType.contains("SHORT", ignoreCase = true)
+            contentType.contains("SHORT", ignoreCase = true) ||
+            contentType.contains("MOVIE", ignoreCase = true) ||
+            contentType.contains("SHOW", ignoreCase = true) ||
+            contentType.contains("EPISODE", ignoreCase = true) ||
+            contentType.contains("FILM", ignoreCase = true)
         ) return null
 
         val metaVm = obj.optJSONObject("metadata")?.optJSONObject("lockupMetadataViewModel") ?: return null

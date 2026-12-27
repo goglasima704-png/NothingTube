@@ -161,10 +161,13 @@ private fun formatQualityShort(height: Int): String = when {
     else -> "${height}p"
 }
 
+private val LocalSettingsHasMiniPlayer = androidx.compose.runtime.compositionLocalOf { false }
+
 @Composable
 fun SettingsScreen(
     appVersion: String,
     isLoggedIn: Boolean,
+    hasMiniPlayer: Boolean = false,
     onBack: (() -> Unit)? = null,
     onOpenLogin: () -> Unit,
     onLogout: () -> Unit,
@@ -423,6 +426,7 @@ fun SettingsScreen(
         }
     }
 
+    androidx.compose.runtime.CompositionLocalProvider(LocalSettingsHasMiniPlayer provides hasMiniPlayer) {
     AnimatedContent(
         targetState = page,
         transitionSpec = {
@@ -1408,6 +1412,7 @@ fun SettingsScreen(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -1611,13 +1616,14 @@ private fun MainSettingsHub(
             }
         }
 
+        val hasMini = LocalSettingsHasMiniPlayer.current
         LazyColumn(
             state = mainListState,
             contentPadding = PaddingValues(
                 start = if (isYtMode) 0.dp else 16.dp,
                 end = if (isYtMode) 0.dp else 16.dp,
                 top = 8.dp,
-                bottom = if (isYtMode) 36.dp else 148.dp
+                bottom = if (isYtMode) (if (hasMini) 156.dp else 44.dp) else (if (hasMini) 248.dp else 148.dp)
             ),
             verticalArrangement = Arrangement.spacedBy(if (isYtMode) 0.dp else 14.dp),
             modifier = Modifier.weight(1f).fillMaxWidth()
@@ -2141,9 +2147,10 @@ private fun SettingsSubPage(
         if (isYtMode) {
             Box(modifier = Modifier.fillMaxWidth().height(0.6.dp).background(ytDiv))
         }
+        val hasMiniSub = LocalSettingsHasMiniPlayer.current
         LazyColumn(
             state = subListState,
-            contentPadding = PaddingValues(start = if (isYtMode) 0.dp else 16.dp, end = if (isYtMode) 0.dp else 16.dp, top = if (isYtMode) 8.dp else 2.dp, bottom = if (isYtMode) 36.dp else 152.dp),
+            contentPadding = PaddingValues(start = if (isYtMode) 0.dp else 16.dp, end = if (isYtMode) 0.dp else 16.dp, top = if (isYtMode) 8.dp else 2.dp, bottom = if (isYtMode) (if (hasMiniSub) 156.dp else 44.dp) else (if (hasMiniSub) 248.dp else 152.dp)),
             verticalArrangement = Arrangement.spacedBy(if (isYtMode) 4.dp else 14.dp),
             modifier = Modifier.weight(1f).fillMaxWidth()
         ) {

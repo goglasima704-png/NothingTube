@@ -55,7 +55,7 @@ object InnerTubeFallback {
 
     fun isBotCheckActive(): Boolean {
         val ts = botCheckDetectedAtMs
-        return ts > 0L && (System.currentTimeMillis() - ts) < 300_000L
+        return ts > 0L && (System.currentTimeMillis() - ts) < 1_800_000L
     }
 
     fun clearVerifiedHosts() {
@@ -599,15 +599,38 @@ object InnerTubeFallback {
         val resultChannel = Channel<Pair<String, StreamDetails>?>(activeProfiles.size)
         val errors = Collections.synchronizedList(ArrayList<String>())
 
+        val botCheckSignal = kotlinx.coroutines.CompletableDeferred<Unit>()
         val jobs = activeProfiles.mapIndexed { idx, profile ->
             launch(Dispatchers.IO) {
+                var sent = false
                 try {
                     if (idx >= 2) {
-                        delay(if (idx == 2) 180L else 320L)
+                        delay(if (idx == 2) 140L else 260L)
                     }
-                    val res = withTimeoutOrNull(2_000L) {
-                        fetchSingleProfile(videoUrl, videoId, profile)
-                    } ?: throw IllegalStateException("Timeout 2.0s")
+                    if (!profile.supportsWebAuth && (isBotCheckActive() || botCheckSignal.isCompleted)) {
+                        return@launch
+                    }
+                    val res = coroutineScope {
+                        val fetchDef = async {
+                            withTimeoutOrNull(1_500L) {
+                                fetchSingleProfile(videoUrl, videoId, profile)
+                            }
+                        }
+                        val abortJob = if (!profile.supportsWebAuth) {
+                            launch {
+                                botCheckSignal.await()
+                                fetchDef.cancel()
+                            }
+                        } else null
+                        try {
+                            fetchDef.await()
+                        } catch (ce: CancellationException) {
+                            if (!profile.supportsWebAuth && botCheckSignal.isCompleted) null else throw ce
+                        } finally {
+                            abortJob?.cancel()
+                        }
+                    } ?: throw IllegalStateException(if (!profile.supportsWebAuth && botCheckSignal.isCompleted) "Пропуск (бот-проверка)" else "Timeout 1.5s")
+                    sent = true
                     resultChannel.trySend(profile.label to res)
                 } catch (ce: CancellationException) {
                     throw ce
@@ -620,11 +643,13 @@ object InnerTubeFallback {
                         )
                     ) {
                         botCheckDetectedAtMs = System.currentTimeMillis()
+                        botCheckSignal.complete(Unit)
                     }
                     val msg = "${profile.label}: $rawErr"
                     errors.add(msg)
                     NetworkClient.log(msg)
-                    resultChannel.trySend(null)
+                } finally {
+                    if (!sent) resultChannel.trySend(null)
                 }
             }
         }

@@ -282,7 +282,7 @@ object YouTubeRepository {
 
     fun shouldStartWebImmediately(): Boolean {
         val ts = lastDirectFailureAt
-        return ts > 0L && consecutiveDirectFailures >= 1 && (System.currentTimeMillis() - ts) < 300_000L
+        return ts > 0L && consecutiveDirectFailures >= 1 && (System.currentTimeMillis() - ts) < 1_500_000L
     }
 
     fun resetDirectFailureHint() {
@@ -711,7 +711,7 @@ object YouTubeRepository {
             }
         }
         ensureInitialized()
-        val raceTimeoutMs = if (forceRefresh) 5_000L else 2_400L
+        val raceTimeoutMs = if (forceRefresh) 4_500L else 1_750L
         var stage1Err: String? = null
         val innerFailedSignal = kotlinx.coroutines.CompletableDeferred<Unit>()
         val winner = withTimeoutOrNull(raceTimeoutMs) {

@@ -1443,7 +1443,7 @@ fun NothingPlayerScreen(
 
     LaunchedEffect(initialVideo.url, directLoading, directDetails, useWebFallback, playFromLocal) {
         if (!playFromLocal && directLoading && directDetails == null && !useWebFallback && !videoId.isNullOrBlank()) {
-            delay(2_700L)
+            delay(2_000L)
             if (directDetails == null && !useWebFallback) {
                 NetworkClient.log("Быстрый старт: запуск WebView без ожидания")
                 useWebFallback = true
@@ -2085,8 +2085,22 @@ fun NothingPlayerScreen(
         ?: webChannelId.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/channel/$it" }
         ?: initialVideo.channelUrl?.takeIf { it.isNotBlank() }
 
-    if (webState.isReady && !webState.isAd && ((webState.actualHeight > 0 && webState.currentSec > 0.01f) || webState.currentSec > 0.25f)) {
+    val webVidMatches = webState.videoId.isBlank() || webState.videoId == videoId
+    if (webVidMatches && webState.isReady && !webState.isAd && webState.actualHeight > 0 && webState.currentSec > 0.01f) {
         webHadReady = true
+    }
+    var webBlackHealTried by remember(initialVideo.url) { mutableStateOf(false) }
+    LaunchedEffect(usingWeb, webState.isPlaying, webState.actualHeight, webState.currentSec, webBlackHealTried) {
+        if (usingWeb && !webBlackHealTried && !videoId.isNullOrBlank() && webState.actualHeight == 0 && (webState.isPlaying || webState.currentSec > 0.5f)) {
+            delay(2_200L)
+            if (usingWeb && webState.actualHeight == 0 && !webBlackHealTried) {
+                webBlackHealTried = true
+                NetworkClient.log("WebView чёрный кадр -> авто-перезагрузка поверхности")
+                webHadReady = false
+                everRenderedFrame = false
+                webController.reload(videoId)
+            }
+        }
     }
     val isVideoReady = when {
         usingExo -> exoFirstFrame || (playFromLocal && exoReady)
@@ -2487,13 +2501,19 @@ fun NothingPlayerScreen(
         }
     }
 
-    LaunchedEffect(isMinimized, inPip, usingWeb) {
+    LaunchedEffect(isMinimized, inPip, usingWeb, usingExo) {
         if (usingWeb) {
             val miniNow = isMinimized && !inPip
             webController.setMiniMode(miniNow)
             if (!miniNow) {
                 delay(60L)
                 webController.refit()
+            }
+        } else if (usingExo) {
+            delay(50L)
+            playerViewRef?.let { pv ->
+                if (pv.player !== exoPlayer) pv.player = exoPlayer
+                pv.requestLayout()
             }
         }
     }
